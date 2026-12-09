@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Diploma Study Hub</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="hero" style="padding-bottom: 36px;">
+    <nav class="nav container">
+      <div class="brand">
+        <span class="brand-mark">DSH</span>
+        <span class="brand-name">Diploma Study Hub</span>
+      </div>
+      <div class="nav-links">
+        <a href="index.html">Home</a>
+      </div>
+    </nav>
+    <div class="hero-body container" style="padding-top: 16px;">
+      <h1>Privacy Policy</h1>
+      <p class="lead">Transparent, least-privilege data practices for Diploma Study Hub users.</p>
+    </div>
+  </header>
+
+  <main class="section container">
+    <article class="card" style="margin-bottom: 20px;">
+      <h3>1. Account &amp; Academic Profile Data</h3>
+      <p>When you sign in with Google, we store your display name, email address, user identifier, and your chosen Indian State/UT, Diploma Education Board, College, Branch, and Semester in Cloud Firestore to personalize your study materials.</p>
+    </article>
+    <article class="card" style="margin-bottom: 20px;">
+      <h3>2. Bookmarks &amp; Local Caching</h3>
+      <p>Your bookmarks are synchronized to your private Cloud Firestore collection and cached locally in an on-device SQLite (Room) database so you can view your saved catalog quickly. PDF documents are streamed directly from our authenticated backend and are not saved to public shared storage.</p>
+    </article>
+    <article class="card" style="margin-bottom: 20px;">
+      <h3>3. File Picking &amp; Permissions</h3>
+      <p>Diploma Study Hub does not request broad external storage permissions. Staff and Super Admins select PDF files exclusively through the Android Storage Access Framework (SAF) system picker.</p>
+    </article>
+    <article class="card">
+      <h3>4. Data Security &amp; Contact</h3>
+      <p>Access to user profiles, staff assignments, and unpublished documents is restricted through zero-trust Cloud Firestore security rules and Firebase Authentication. For account deletion or privacy inquiries, email <a href="mailto:support@diplomastudyhub.example.com">support@diplomastudyhub.example.com</a>.</p>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>Diploma Study Hub Privacy Policy</p>
+      <a href="index.html" style="color: #fff; text-decoration: none;">Back to Home</a>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,46 @@
+name: Security & Secret Scan
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-and-static-checks:
+    name: Secret Scan, Auth Audit & Backend Dependency Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan for Accidentally Committed Secrets (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Audit Android Source for Prohibited Auth or Hardcoded Client IDs
+        run: |
+          if grep -rnE 'signInAnonymously|signInWithEmailAndPassword|\.apps\.googleusercontent\.com|BEGIN PRIVATE KEY|AIzaSy[0-9A-Za-z_-]{33}' app/src/main/; then
+            echo "Security audit failed: prohibited pattern found in app/src/main/"
+            exit 1
+          fi
+          echo "Android source security audit passed."
+
+      - name: Audit Backend Dependencies
+        working-directory: backend
+        run: |
+          if [ -f package-lock.json ]; then
+            npm audit --audit-level=high
+          else
+            echo "Run npm install in backend/ to generate package-lock.json for full npm audit."
+          fi

@@ -1,0 +1,458 @@
+package com.diplomastudyhub.navigation
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.diplomastudyhub.admin.AdminDashboardScreen
+import com.diplomastudyhub.admin.AdminViewModel
+import com.diplomastudyhub.authentication.AccountSuspendedScreen
+import com.diplomastudyhub.authentication.AuthScreen
+import com.diplomastudyhub.authentication.OnboardingScreen
+import com.diplomastudyhub.authentication.authStateFlow
+import com.diplomastudyhub.authentication.signOutUser
+import com.diplomastudyhub.core.model.UserProfile
+import com.diplomastudyhub.core.model.UserRole
+import com.diplomastudyhub.core.theme.DiplomaStudyHubTheme
+import com.diplomastudyhub.core.theme.ThemePreference
+import com.diplomastudyhub.core.ui.ErrorRetryCard
+import com.diplomastudyhub.notifications.NotificationCenterScreen
+import com.diplomastudyhub.pdf.SecurePdfViewerScreen
+import com.diplomastudyhub.security.RoleGuard
+import com.diplomastudyhub.staff.StaffDashboardScreen
+import com.diplomastudyhub.staff.StaffViewModel
+import com.diplomastudyhub.student.StudentShell
+import com.diplomastudyhub.student.StudentViewModel
+import com.diplomastudyhub.updater.AppUpdateDialog
+import com.diplomastudyhub.updater.AppUpdateUiState
+import com.diplomastudyhub.updater.AppUpdateViewModel
+import com.diplomastudyhub.updater.GitHubReleaseInfo
+import com.diplomastudyhub.updater.UpdateChannel
+import com.example.BuildConfig
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+
+private enum class ActivePortal {
+    STUDENT,
+    STAFF,
+    ADMIN,
+    NOTIFICATIONS,
+    PDF_VIEWER,
+}
+
+@Composable
+fun DiplomaStudyHubApp(container: AppContainer) {
+    val context = LocalContext.current
+    val auth = remember { Firebase.auth }
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val themePreference by container.preferencesDataStore.themePreferenceFlow
+        .collectAsStateWithLifecycle(initialValue = ThemePreference.SYSTEM)
+    val scope = rememberCoroutineScope()
+
+    // Hoisted at root so automatic GitHub Release check & download/install pop-up appear
+    // immediately when opening the app (Auth, Onboarding, Student, Staff, or Admin).
+    val appUpdateViewModel: AppUpdateViewModel = viewModel(
+        key = "app_updater_root",
+        factory = viewModelFactory {
+            initializer {
+                AppUpdateViewModel(updater = container.releaseUpdater)
+            }
+        }
+    )
+    val updateUiState by appUpdateViewModel.uiState.collectAsStateWithLifecycle()
+    val showUpdatePopup by appUpdateViewModel.showPopup.collectAsStateWithLifecycle()
+
+    LaunchedEffect(BuildConfig.GITHUB_RELEASES_REPO) {
+        if (BuildConfig.GITHUB_RELEASES_REPO.isNotBlank()) {
+            appUpdateViewModel.checkAutomaticallyIfNeeded(
+                repoSlug = BuildConfig.GITHUB_RELEASES_REPO,
+                minRequiredVersionCode = 1,
+                channel = UpdateChannel.STABLE,
+            )
+        }
+    }
+
+    LaunchedEffect(currentUser?.uid) {
+        if (currentUser == null) {
+            appUpdateViewModel.clearPreReleaseIfSignedOut()
+        }
+    }
+
+    DiplomaStudyHubTheme(themePreference = themePreference) {
+        val user = currentUser
+        if (user == null) {
+            AuthScreen(onAuthSuccess = {})
+        } else {
+            key(user.uid) {
+                AuthenticatedWorkspace(
+                    firebaseUser = user,
+                    container = container,
+                    appUpdateViewModel = appUpdateViewModel,
+                    themePreference = themePreference,
+                    onThemeChange = { pref ->
+                        scope.launch { container.preferencesDataStore.setThemePreference(pref) }
+                    },
+                )
+            }
+        }
+
+        if (showUpdatePopup && updateUiState !is AppUpdateUiState.Idle) {
+            AppUpdateDialog(
+                uiState = updateUiState,
+                onStartDownload = { release ->
+                    appUpdateViewModel.startDownloadAndInstall(
+                        activityContext = context,
+                        release = release,
+                    )
+                },
+                onInstallApk = { release, apkFile ->
+                    appUpdateViewModel.triggerInstall(
+                        activityContext = context,
+                        release = release,
+                        apkFile = apkFile,
+                    )
+                },
+                onDismiss = appUpdateViewModel::dismissPopup,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedWorkspace(
+    firebaseUser: FirebaseUser,
+    container: AppContainer,
+    appUpdateViewModel: AppUpdateViewModel,
+    themePreference: ThemePreference,
+    onThemeChange: (ThemePreference) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    var registrationError by remember { mutableStateOf<String?>(null) }
+    var registrationAttempt by remember { mutableStateOf(0) }
+    var profileReady by remember { mutableStateOf(false) }
+
+    LaunchedEffect(firebaseUser.uid, registrationAttempt) {
+        registrationError = null
+        val result = container.userRepository.ensureUserProfile(firebaseUser)
+        result.onSuccess {
+            profileReady = true
+        }.onFailure { err ->
+            registrationError = err.message ?: "Unable to load your Diploma Study Hub profile."
+        }
+    }
+
+    val userProfileFlow = remember(firebaseUser.uid) {
+        container.userRepository.observeUserProfile(firebaseUser.uid)
+            .catch { emit(null) }
+    }
+    val userProfile by userProfileFlow.collectAsStateWithLifecycle(initialValue = null)
+
+    val appConfigFlow = remember(firebaseUser.uid) {
+        container.staffAdminRepository.observeAppConfig()
+    }
+    val appConfig by appConfigFlow.collectAsStateWithLifecycle(initialValue = com.diplomastudyhub.core.model.AppConfig())
+
+    LaunchedEffect(appConfig.backendBaseUrl) {
+        if (appConfig.backendBaseUrl.isNotBlank()) {
+            container.dynamicBackendBaseUrl = appConfig.backendBaseUrl
+        }
+    }
+
+    val handleSignOut: () -> Unit = {
+        signOutUser(credentialManager = credentialManager, scope = scope)
+    }
+
+    if (registrationError != null) {
+        Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                ErrorRetryCard(
+                    message = registrationError!!,
+                    onRetry = { registrationAttempt++ },
+                    modifier = Modifier.widthIn(max = 520.dp),
+                )
+            }
+        }
+        return
+    }
+
+    val profile: UserProfile? = userProfile
+    if (!profileReady || profile == null) {
+        Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator()
+                    Text("Verifying your academic account...", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        return
+    }
+
+    if (!profile.active) {
+        AccountSuspendedScreen(email = profile.email, onSignOut = handleSignOut)
+        return
+    }
+
+    // Keyed per authenticated user UID so account switching recreates ViewModels cleanly
+    val studentViewModel: StudentViewModel = viewModel(
+        key = "student_${profile.uid}",
+        factory = viewModelFactory {
+            initializer {
+                StudentViewModel(
+                    currentUserId = profile.uid,
+                    userRepository = container.userRepository,
+                    catalogRepository = container.catalogRepository,
+                    materialRepository = container.materialRepository,
+                    bookmarkRepository = container.bookmarkRepository,
+                    staffAdminRepository = container.staffAdminRepository,
+                )
+            }
+        }
+    )
+
+    val effectiveGithubRepo = appConfig.githubRepo.trim().ifBlank { BuildConfig.GITHUB_RELEASES_REPO }
+    val effectiveUpdateChannel = if (
+        profile.parsedRole == UserRole.SUPER_ADMIN || profile.parsedRole == UserRole.STAFF
+    ) {
+        UpdateChannel.ADMIN_STAFF_TEST
+    } else {
+        UpdateChannel.STABLE
+    }
+    val updateUiState by appUpdateViewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(effectiveGithubRepo, appConfig.minAppVersionCode, effectiveUpdateChannel) {
+        if (effectiveGithubRepo.isNotBlank()) {
+            appUpdateViewModel.checkAutomaticallyIfNeeded(
+                repoSlug = effectiveGithubRepo,
+                minRequiredVersionCode = appConfig.minAppVersionCode,
+                channel = effectiveUpdateChannel,
+            )
+        }
+    }
+
+    val manualUpdateCheck: () -> Unit = {
+        appUpdateViewModel.checkForUpdates(
+            repoSlug = effectiveGithubRepo,
+            minRequiredVersionCode = appConfig.minAppVersionCode,
+            manualTrigger = true,
+            channel = effectiveUpdateChannel,
+        )
+    }
+
+    val availableUpdateRelease: GitHubReleaseInfo? = when (val state = updateUiState) {
+        is AppUpdateUiState.UpdateAvailable -> state.release
+        is AppUpdateUiState.Downloading -> state.release
+        is AppUpdateUiState.VerifyingChecksum -> state.release
+        is AppUpdateUiState.ReadyToInstall -> state.release
+        is AppUpdateUiState.NeedsInstallPermission -> state.release
+        is AppUpdateUiState.Error -> state.release
+        else -> null
+    }
+
+    // First-login student onboarding
+    if (profile.parsedRole == UserRole.STUDENT && !profile.onboardingCompleted) {
+        val states by studentViewModel.states.collectAsStateWithLifecycle()
+        val boards by studentViewModel.boards.collectAsStateWithLifecycle()
+        val colleges by studentViewModel.colleges.collectAsStateWithLifecycle()
+        val branches by studentViewModel.branches.collectAsStateWithLifecycle()
+        val isSaving by studentViewModel.isSavingProfile.collectAsStateWithLifecycle()
+        val msg by studentViewModel.actionMessage.collectAsStateWithLifecycle()
+
+        OnboardingScreen(
+            userProfile = profile,
+            states = states,
+            boards = boards,
+            colleges = colleges,
+            branches = branches,
+            isSaving = isSaving,
+            errorMessage = msg,
+            onSavePreferences = { name, stateId, boardId, collegeId, branchId, sem ->
+                studentViewModel.updateAcademicPreferences(name, stateId, boardId, collegeId, branchId, sem)
+            },
+            onSkip = {
+                studentViewModel.updateAcademicPreferences(
+                    displayName = profile.displayName,
+                    stateId = profile.stateId,
+                    boardId = profile.boardId,
+                    collegeId = profile.collegeId,
+                    branchId = profile.branchId,
+                    semester = profile.semester,
+                )
+            },
+        )
+        return
+    }
+
+    var activePortal by rememberSaveable {
+        mutableStateOf(
+            when (profile.parsedRole) {
+                UserRole.SUPER_ADMIN -> ActivePortal.ADMIN
+                UserRole.STAFF -> ActivePortal.STAFF
+                UserRole.STUDENT -> ActivePortal.STUDENT
+            }
+        )
+    }
+    var previousPortal by rememberSaveable { mutableStateOf(ActivePortal.STUDENT) }
+    var activePdfId by rememberSaveable { mutableStateOf("") }
+    var activePdfTitle by rememberSaveable { mutableStateOf("") }
+
+    val openPdf: (String, String) -> Unit = { materialId, title ->
+        previousPortal = activePortal
+        activePdfId = materialId
+        activePdfTitle = title
+        activePortal = ActivePortal.PDF_VIEWER
+    }
+
+    when (activePortal) {
+        ActivePortal.PDF_VIEWER -> {
+            SecurePdfViewerScreen(
+                materialId = activePdfId,
+                documentTitle = activePdfTitle,
+                backendClient = container.backendClient,
+                onBack = { activePortal = previousPortal },
+            )
+        }
+
+        ActivePortal.NOTIFICATIONS -> {
+            val notifications by studentViewModel.notifications.collectAsStateWithLifecycle()
+            NotificationCenterScreen(
+                notifications = notifications,
+                onOpenMaterial = openPdf,
+                onBack = { activePortal = previousPortal },
+            )
+        }
+
+        ActivePortal.STAFF -> {
+            if (!RoleGuard.canAccessStaffDashboard(profile)) {
+                activePortal = ActivePortal.STUDENT
+            } else {
+                val staffViewModel: StaffViewModel = viewModel(
+                    key = "staff_${profile.uid}",
+                    factory = viewModelFactory {
+                        initializer {
+                            StaffViewModel(
+                                currentUserId = profile.uid,
+                                catalogRepository = container.catalogRepository,
+                                materialRepository = container.materialRepository,
+                                staffAdminRepository = container.staffAdminRepository,
+                                backendClient = container.backendClient,
+                            )
+                        }
+                    }
+                )
+                StaffDashboardScreen(
+                    user = profile,
+                    viewModel = staffViewModel,
+                    adminDriveEmail = appConfig.adminDriveEmail.ifBlank { RoleGuard.BOOTSTRAPPED_ADMIN_EMAIL },
+                    maxUploadSizeMb = appConfig.maxUploadSizeMb,
+                    onOpenMaterialPdf = { mat -> openPdf(mat.id, mat.title) },
+                    onBackToStudentHub = { activePortal = ActivePortal.STUDENT },
+                    onSignOut = handleSignOut,
+                    onCheckForUpdates = manualUpdateCheck,
+                )
+            }
+        }
+
+        ActivePortal.ADMIN -> {
+            if (!RoleGuard.canAccessAdminDashboard(profile)) {
+                activePortal = ActivePortal.STUDENT
+            } else {
+                val adminViewModel: AdminViewModel = viewModel(
+                    key = "admin_${profile.uid}",
+                    factory = viewModelFactory {
+                        initializer {
+                            AdminViewModel(
+                                userRepository = container.userRepository,
+                                catalogRepository = container.catalogRepository,
+                                materialRepository = container.materialRepository,
+                                staffAdminRepository = container.staffAdminRepository,
+                                backendClient = container.backendClient,
+                                onBackendUrlUpdated = { url -> container.dynamicBackendBaseUrl = url },
+                            )
+                        }
+                    }
+                )
+                AdminDashboardScreen(
+                    adminUser = profile,
+                    viewModel = adminViewModel,
+                    onOpenMaterialPdf = { mat -> openPdf(mat.id, mat.title) },
+                    onOpenDirectUpload = { activePortal = ActivePortal.STAFF },
+                    onBackToStudentHub = { activePortal = ActivePortal.STUDENT },
+                    onCheckForUpdates = manualUpdateCheck,
+                )
+            }
+        }
+
+        ActivePortal.STUDENT -> {
+            StudentShell(
+                user = profile,
+                viewModel = studentViewModel,
+                themePreference = themePreference,
+                availableUpdateRelease = availableUpdateRelease,
+                onOpenUpdatePopup = appUpdateViewModel::reopenPopup,
+                onCheckForUpdates = manualUpdateCheck,
+                onThemeChange = onThemeChange,
+                onOpenMaterialPdf = { mat -> openPdf(mat.id, mat.title) },
+                onOpenMaterialById = openPdf,
+                onOpenNotifications = {
+                    previousPortal = ActivePortal.STUDENT
+                    activePortal = ActivePortal.NOTIFICATIONS
+                },
+                onOpenStaffPortal = {
+                    if (RoleGuard.canAccessStaffDashboard(profile)) activePortal = ActivePortal.STAFF
+                },
+                onOpenAdminPortal = {
+                    if (RoleGuard.canAccessAdminDashboard(profile)) activePortal = ActivePortal.ADMIN
+                },
+                onSignOut = handleSignOut,
+            )
+        }
+    }
+}

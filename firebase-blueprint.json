@@ -1,0 +1,306 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered Student, Staff, or Super Admin user account profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching document ID" },
+        "displayName": { "type": "string", "description": "User display name (1-100 chars)" },
+        "email": { "type": "string", "format": "email", "description": "Verified email address" },
+        "photoUrl": { "type": "string", "description": "Optional profile photo URL" },
+        "role": { "type": "string", "enum": ["STUDENT", "STAFF", "SUPER_ADMIN"] },
+        "active": { "type": "boolean", "description": "Account active status; false suspends access" },
+        "stateId": { "type": "string", "description": "Preferred state/UT ID" },
+        "boardId": { "type": "string", "description": "Preferred diploma education board ID" },
+        "collegeId": { "type": "string", "description": "Preferred college ID" },
+        "branchId": { "type": "string", "description": "Preferred engineering branch ID" },
+        "semester": { "type": "integer", "description": "Preferred semester (1-8)" },
+        "onboardingCompleted": { "type": "boolean", "description": "Whether initial academic onboarding is done" },
+        "fcmToken": { "type": "string", "description": "Optional FCM device registration token" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["uid", "displayName", "email", "role", "active", "stateId", "boardId", "collegeId", "branchId", "semester", "onboardingCompleted", "createdAt", "updatedAt"]
+    },
+    "AdminRegistry": {
+      "title": "AdminRegistry",
+      "description": "Trusted Super Admin UID registry for zero-trust RBAC checks.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "grantedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "StateEntity": {
+      "title": "StateEntity",
+      "description": "Indian State or Union Territory in the academic hierarchy.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "type": { "type": "string", "enum": ["STATE", "UNION_TERRITORY"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "type", "active", "createdAt", "updatedAt"]
+    },
+    "BoardEntity": {
+      "title": "BoardEntity",
+      "description": "State or national Diploma Education Board (e.g., MSBTE, BTEUP, DOTE, SCTEVT).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "shortCode": { "type": "string" },
+        "stateId": { "type": "string" },
+        "websiteUrl": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "shortCode", "stateId", "active", "createdAt", "updatedAt"]
+    },
+    "CollegeEntity": {
+      "title": "CollegeEntity",
+      "description": "Polytechnic / Diploma College affiliated with a board and state.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "stateId": { "type": "string" },
+        "boardId": { "type": "string" },
+        "city": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "stateId", "boardId", "city", "active", "createdAt", "updatedAt"]
+    },
+    "BranchEntity": {
+      "title": "BranchEntity",
+      "description": "Diploma engineering or technical branch (e.g., CSE, ECE, Mechanical).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "shortCode": { "type": "string" },
+        "description": { "type": "string" },
+        "totalSemesters": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "shortCode", "description", "totalSemesters", "active", "createdAt", "updatedAt"]
+    },
+    "SemesterEntity": {
+      "title": "SemesterEntity",
+      "description": "Configurable diploma semester metadata (e.g., Semester 1 to 6 or 8).",
+      "type": "object",
+      "properties": {
+        "number": { "type": "integer" },
+        "label": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["number", "label", "active", "createdAt", "updatedAt"]
+    },
+    "SubjectEntity": {
+      "title": "SubjectEntity",
+      "description": "Branch and semester subject with subject code.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "branchId": { "type": "string" },
+        "semester": { "type": "integer" },
+        "boardId": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "branchId", "semester", "boardId", "active", "createdAt", "updatedAt"]
+    },
+    "StudyMaterial": {
+      "title": "StudyMaterial",
+      "description": "Educational PDF document metadata referencing private Google Drive file ID.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["NOTES", "PREVIOUS_PAPER", "IMPORTANT_QUESTIONS", "MODEL_PAPER", "LAB_MANUAL", "ASSIGNMENT", "OTHER"] },
+        "stateId": { "type": "string" },
+        "boardId": { "type": "string" },
+        "collegeId": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "semester": { "type": "integer" },
+        "subjectId": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "subjectCode": { "type": "string" },
+        "visibilityScope": { "type": "string", "enum": ["NATIONAL", "STATE", "BOARD", "COLLEGE"] },
+        "driveFileId": { "type": "string" },
+        "fileName": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "mimeType": { "type": "string" },
+        "uploadedBy": { "type": "string" },
+        "publisherName": { "type": "string" },
+        "uploadedAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["PENDING", "PUBLISHED", "REJECTED", "ARCHIVED"] },
+        "rejectionReason": { "type": "string" },
+        "approvedBy": { "type": "string" },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "viewCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "category", "stateId", "boardId", "collegeId", "branchId", "branchName", "semester", "subjectId", "subjectName", "subjectCode", "visibilityScope", "driveFileId", "fileName", "fileSizeBytes", "mimeType", "uploadedBy", "publisherName", "uploadedAt", "status", "rejectionReason", "approvedBy", "viewCount", "updatedAt"]
+    },
+    "StaffAssignment": {
+      "title": "StaffAssignment",
+      "description": "Super Admin-managed scope permissions for a Staff member.",
+      "type": "object",
+      "properties": {
+        "staffUid": { "type": "string" },
+        "staffName": { "type": "string" },
+        "staffEmail": { "type": "string", "format": "email" },
+        "stateIds": { "type": "array" },
+        "boardIds": { "type": "array" },
+        "collegeIds": { "type": "array" },
+        "branchIds": { "type": "array" },
+        "canEditOwnPending": { "type": "boolean" },
+        "canReplaceOwn": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "assignedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffUid", "staffName", "staffEmail", "stateIds", "boardIds", "collegeIds", "branchIds", "canEditOwnPending", "canReplaceOwn", "active", "assignedBy", "createdAt", "updatedAt"]
+    },
+    "BookmarkEntity": {
+      "title": "BookmarkEntity",
+      "description": "Student-owned saved material bookmark.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "materialId": { "type": "string" },
+        "materialTitle": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "branchName": { "type": "string" },
+        "semester": { "type": "integer" },
+        "category": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "materialId", "materialTitle", "subjectName", "branchName", "semester", "category", "createdAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Announcement or new study material notification.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "type": { "type": "string", "enum": ["NEW_MATERIAL", "ANNOUNCEMENT", "APPROVAL_UPDATE"] },
+        "targetRole": { "type": "string", "enum": ["ALL", "STUDENT", "STAFF"] },
+        "targetBranchId": { "type": "string" },
+        "targetSemester": { "type": "integer" },
+        "materialId": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "type", "targetRole", "targetBranchId", "targetSemester", "materialId", "createdBy", "active", "createdAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable security and governance audit log entry.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorRole": { "type": "string", "enum": ["STAFF", "SUPER_ADMIN"] },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "actorRole", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global runtime application configuration controlled by Super Admin.",
+      "type": "object",
+      "properties": {
+        "maintenanceMode": { "type": "boolean" },
+        "minAppVersionCode": { "type": "integer" },
+        "maxUploadSizeMb": { "type": "integer" },
+        "backendBaseUrl": { "type": "string" },
+        "announcementsEnabled": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["maintenanceMode", "minAppVersionCode", "maxUploadSizeMb", "backendBaseUrl", "announcementsEnabled", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles partitioned by Firebase Auth UID with strict PII isolation"
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRegistry" },
+      "description": "Trusted Super Admin UID registry"
+    },
+    "/states/{stateId}": {
+      "schema": { "$ref": "#/entities/StateEntity" },
+      "description": "All Indian States and Union Territories"
+    },
+    "/boards/{boardId}": {
+      "schema": { "$ref": "#/entities/BoardEntity" },
+      "description": "State and National Diploma Education Boards"
+    },
+    "/colleges/{collegeId}": {
+      "schema": { "$ref": "#/entities/CollegeEntity" },
+      "description": "Polytechnic and Diploma Colleges"
+    },
+    "/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/BranchEntity" },
+      "description": "Engineering and technical diploma branches"
+    },
+    "/semesters/{semesterId}": {
+      "schema": { "$ref": "#/entities/SemesterEntity" },
+      "description": "Configurable semester definitions"
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/SubjectEntity" },
+      "description": "Subjects mapped to branches, semesters, and boards"
+    },
+    "/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/StudyMaterial" },
+      "description": "Educational PDF study materials with approval workflow"
+    },
+    "/staffAssignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/StaffAssignment" },
+      "description": "Staff branch/board/college upload permissions keyed by staffUid"
+    },
+    "/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/BookmarkEntity" },
+      "description": "Student bookmarks isolated per userId"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Active student notifications and admin announcements"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Append-only security and governance audit trail"
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Global application runtime configuration"
+    }
+  }
+}

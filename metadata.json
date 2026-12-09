@@ -1,0 +1,6 @@
+{
+  "name": "Diploma Study Hub",
+  "description": "Centralized digital learning platform for diploma students across India with branch-wise study materials, secure in-app PDF reading, Staff uploads, and Super Admin governance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">Diploma Study Hub</string>
+    <string name="app_tagline">India\'s Digital Polytechnic Library</string>
+    <string name="sign_in_google">Continue with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="retry">Retry</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_branches">Branches</string>
+    <string name="nav_materials">Materials</string>
+    <string name="nav_bookmarks">Bookmarks</string>
+    <string name="nav_profile">Profile</string>
+    <string name="action_read">Read PDF</string>
+    <string name="action_bookmark">Bookmark</string>
+    <string name="action_remove_bookmark">Saved</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_notifications">View notifications</string>
+    <string name="cd_search">Search study materials</string>
+    <string name="cd_clear_search">Clear search query</string>
+    <string name="cd_zoom_in">Zoom in</string>
+    <string name="cd_zoom_out">Zoom out</string>
+    <string name="cd_fit_width">Fit to width</string>
+    <string name="cd_prev_page">Previous page</string>
+    <string name="cd_next_page">Next page</string>
+    <string name="cd_hero_banner">Diploma Study Hub academic campus library illustration</string>
+    <string name="cd_empty_illustration">No study materials found illustration</string>
+    <string name="error_network_generic">Unable to reach Diploma Study Hub right now. Check your internet connection and try again.</string>
+    <string name="notice_screen_capture">Documents stream securely inside the app for academic reading. Note that Android cannot completely prevent screenshots or screen recording on all devices.</string>
+</resources>

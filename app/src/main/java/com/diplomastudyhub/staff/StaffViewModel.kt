@@ -1,0 +1,295 @@
+package com.diplomastudyhub.staff
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.diplomastudyhub.core.model.BoardEntity
+import com.diplomastudyhub.core.model.BranchEntity
+import com.diplomastudyhub.core.model.CollegeEntity
+import com.diplomastudyhub.core.model.MaterialCategory
+import com.diplomastudyhub.core.model.StaffAssignment
+import com.diplomastudyhub.core.model.StateEntity
+import com.diplomastudyhub.core.model.StudyMaterial
+import com.diplomastudyhub.core.model.SubjectEntity
+import com.diplomastudyhub.core.model.UserProfile
+import com.diplomastudyhub.core.model.UserRole
+import com.diplomastudyhub.core.model.VisibilityScope
+import com.diplomastudyhub.core.util.UiState
+import com.diplomastudyhub.data.remote.BackendNetworkClient
+import com.diplomastudyhub.data.repository.AcademicCatalogRepository
+import com.diplomastudyhub.data.repository.MaterialRepository
+import com.diplomastudyhub.data.repository.StaffAdminRepository
+import com.diplomastudyhub.security.FileUploadValidator
+import com.diplomastudyhub.security.RoleGuard
+import com.diplomastudyhub.security.unwrapFirestoreErrorOrThrowCancellation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class SelectedPdfMeta(
+    val uri: Uri,
+    val fileName: String,
+    val mimeType: String?,
+    val sizeBytes: Long,
+    val headerBytes: ByteArray?,
+)
+
+class StaffViewModel(
+    private val currentUserId: String,
+    private val catalogRepository: AcademicCatalogRepository,
+    private val materialRepository: MaterialRepository,
+    private val staffAdminRepository: StaffAdminRepository,
+    private val backendClient: BackendNetworkClient,
+) : ViewModel() {
+
+    private val _isUploading = MutableStateFlow(false)
+    val isUploading: StateFlow<Boolean> = _isUploading.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    val assignment: StateFlow<StaffAssignment?> =
+        staffAdminRepository.observeStaffAssignment(currentUserId)
+            .catch { error ->
+                val root = error.unwrapFirestoreErrorOrThrowCancellation()
+                Log.w(TAG, "Staff assignment error: ${root.message}")
+                emit(null)
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    val myUploadsState: StateFlow<UiState<List<StudyMaterial>>> =
+        materialRepository.observeStaffUploads(currentUserId)
+            .map<List<StudyMaterial>, UiState<List<StudyMaterial>>> { UiState.Success(it) }
+            .catch { error ->
+                val root = error.unwrapFirestoreErrorOrThrowCancellation()
+                emit(UiState.Error(root.message ?: "Failed to load your uploads."))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val states: StateFlow<List<StateEntity>> = catalogRepository.observeActiveStates()
+        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val boards: StateFlow<List<BoardEntity>> = catalogRepository.observeActiveBoards()
+        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val colleges: StateFlow<List<CollegeEntity>> = catalogRepository.observeActiveColleges()
+        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val branches: StateFlow<List<BranchEntity>> = catalogRepository.observeActiveBranches()
+        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val subjects: StateFlow<List<SubjectEntity>> = catalogRepository.observeActiveSubjects()
+        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    suspend fun inspectSelectedPdf(context: Context, uri: Uri): SelectedPdfMeta? = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            var name = "document.pdf"
+            var size = 0L
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: name
+                    if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
+                }
+            }
+            val mimeType = resolver.getType(uri)
+            val header = resolver.openInputStream(uri)?.use { stream ->
+                val buf = ByteArray(8)
+                val read = stream.read(buf)
+                if (read > 0) buf.copyOf(read) else null
+            }
+            SelectedPdfMeta(uri = uri, fileName = name, mimeType = mimeType, sizeBytes = size, headerBytes = header)
+        }.getOrNull()
+    }
+
+    fun submitMaterialUpload(
+        user: UserProfile,
+        selectedPdf: SelectedPdfMeta?,
+        title: String,
+        description: String,
+        stateId: String,
+        stateName: String,
+        boardId: String,
+        boardName: String,
+        collegeId: String,
+        collegeName: String,
+        visibilityScope: VisibilityScope,
+        branchId: String,
+        branchName: String,
+        semester: Int,
+        subjectId: String,
+        subjectName: String,
+        subjectCode: String,
+        category: MaterialCategory,
+        adminDriveEmail: String = RoleGuard.BOOTSTRAPPED_ADMIN_EMAIL,
+        maxUploadSizeMb: Int = 25,
+        onComplete: () -> Unit = {},
+    ) {
+        if (selectedPdf == null) {
+            _statusMessage.value = "Please select a PDF file before uploading."
+            return
+        }
+        val isSuperAdmin = user.parsedRole == UserRole.SUPER_ADMIN
+        if (!isSuperAdmin && !RoleGuard.canStaffUploadToBranch(assignment.value, branchId)) {
+            _statusMessage.value = "You are not assigned upload permission for this branch."
+            return
+        }
+
+        val validation = FileUploadValidator.validateMetadataAndFile(
+            title = title,
+            description = description,
+            branchId = branchId,
+            subjectId = subjectId,
+            semester = semester,
+            visibilityScope = visibilityScope,
+            stateId = stateId,
+            boardId = boardId,
+            collegeId = collegeId,
+            fileName = selectedPdf.fileName,
+            mimeType = selectedPdf.mimeType,
+            fileSizeBytes = selectedPdf.sizeBytes,
+            headerBytes = selectedPdf.headerBytes,
+            maxSizeMb = maxUploadSizeMb,
+        )
+        if (!validation.valid) {
+            _statusMessage.value = validation.errorMessage
+            return
+        }
+
+        viewModelScope.launch {
+            _isUploading.value = true
+            val uploadResult = backendClient.uploadPdfToBackend(
+                fileUri = selectedPdf.uri,
+                fileName = selectedPdf.fileName,
+                stateId = stateId,
+                stateName = stateName,
+                boardId = boardId,
+                boardName = boardName,
+                collegeId = collegeId,
+                collegeName = collegeName,
+                branchId = branchId,
+                branchName = branchName,
+                semester = semester,
+                subjectId = subjectId,
+                subjectName = subjectName,
+                category = category.name,
+                title = title,
+            )
+
+            uploadResult.onFailure { err ->
+                _isUploading.value = false
+                _statusMessage.value = err.message
+                    ?: "Backend PDF upload failed. Deploy the Cloud Run backend and link Admin Gmail Google Drive ($adminDriveEmail)."
+                return@launch
+            }
+
+            val driveResp = uploadResult.getOrThrow()
+            val resolvedOwnerEmail = driveResp.driveOwnerEmail.ifBlank { adminDriveEmail }
+            val firestoreResult = materialRepository.submitMaterial(
+                title = title,
+                description = description,
+                category = category,
+                stateId = stateId,
+                boardId = boardId,
+                collegeId = collegeId,
+                branchId = branchId,
+                branchName = branchName,
+                semester = semester,
+                subjectId = subjectId,
+                subjectName = subjectName,
+                subjectCode = subjectCode,
+                visibilityScope = visibilityScope,
+                driveFileId = driveResp.driveFileId,
+                driveOwnerEmail = resolvedOwnerEmail,
+                driveFolderPath = driveResp.folderPath,
+                fileName = driveResp.fileName.ifBlank { selectedPdf.fileName },
+                fileSizeBytes = driveResp.fileSizeBytes.takeIf { it > 0L } ?: selectedPdf.sizeBytes,
+                publisherName = user.displayName.ifBlank { user.email },
+                publishImmediatelyAsAdmin = isSuperAdmin,
+            )
+
+            _isUploading.value = false
+            firestoreResult.onSuccess { materialId ->
+                staffAdminRepository.appendAuditLog(
+                    actorRole = user.parsedRole,
+                    action = if (isSuperAdmin) "ADMIN_PUBLISH_MATERIAL" else "STAFF_SUBMIT_MATERIAL",
+                    targetType = "material",
+                    targetId = materialId,
+                    summary = "Uploaded '${title.trim()}' to Admin Drive ($resolvedOwnerEmail) for $branchName Sem $semester",
+                )
+                _statusMessage.value = if (isSuperAdmin) {
+                    "Saved to Admin Drive ($resolvedOwnerEmail) and published immediately."
+                } else {
+                    "Saved to Admin Drive ($resolvedOwnerEmail) and submitted for approval (PENDING)."
+                }
+                onComplete()
+            }.onFailure { err ->
+                _statusMessage.value = err.message ?: "Failed to save material metadata."
+            }
+        }
+    }
+
+    fun resubmitOwnMaterial(
+        user: UserProfile,
+        material: StudyMaterial,
+        newTitle: String,
+        newDescription: String,
+        newCategory: MaterialCategory,
+    ) {
+        if (!RoleGuard.canStaffEditSubmission(user, material)) {
+            _statusMessage.value = "Only pending or rejected submissions owned by you can be edited."
+            return
+        }
+        viewModelScope.launch {
+            _isUploading.value = true
+            val result = materialRepository.updateOwnStaffMaterial(
+                materialId = material.id,
+                title = newTitle,
+                description = newDescription,
+                category = newCategory,
+                driveFileId = material.driveFileId,
+                fileName = material.fileName,
+                fileSizeBytes = material.fileSizeBytes,
+            )
+            _isUploading.value = false
+            result.onSuccess {
+                staffAdminRepository.appendAuditLog(
+                    actorRole = user.parsedRole,
+                    action = "STAFF_RESUBMIT_MATERIAL",
+                    targetType = "material",
+                    targetId = material.id,
+                    summary = "Resubmitted '${newTitle.trim()}' for approval",
+                )
+                _statusMessage.value = "Submission updated and queued for Super Admin approval."
+            }.onFailure { err ->
+                _statusMessage.value = err.message ?: "Failed to update submission."
+            }
+        }
+    }
+
+    fun consumeMessage() {
+        _statusMessage.value = null
+    }
+
+    private companion object {
+        const val TAG = "StaffVM"
+        const val STOP_TIMEOUT_MS = 5000L
+    }
+}

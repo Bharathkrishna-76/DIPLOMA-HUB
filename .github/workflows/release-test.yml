@@ -1,0 +1,198 @@
+name: "1. Test Release (Admin & Staff Only)"
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '.gitignore'
+  workflow_dispatch:
+    inputs:
+      base_version:
+        description: 'Optional base SemVer (e.g. 1.0.1). Leave blank to auto-target next patch version.'
+        required: false
+        default: ''
+      test_notes:
+        description: 'Checklist or notes for Admin & Staff testers.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-test-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-release-apk:
+    name: Build & Publish Test Pre-Release (Admin & Staff)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository with tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21 (required by AGP 9)
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve Automatic Test Pre-Release Version & Version Code
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            if [[ "$TAG" != *-test.* ]]; then
+              echo "Error: Test release tags must match vX.Y.Z-test.N (got: $TAG)"
+              exit 1
+            fi
+            BASE="${TAG#v}"
+            BASE="${BASE%%-*}"
+            TEST_NUM="${TAG##*-test.}"
+            TEST_NUM="${TEST_NUM//[^0-9]/}"
+            TEST_NUM="${TEST_NUM:-1}"
+          else
+            RAW_BASE="${{ github.event.inputs.base_version }}"
+            if [[ -n "$RAW_BASE" ]]; then
+              BASE="${RAW_BASE#v}"
+              BASE="${BASE%%-*}"
+            else
+              LATEST_STABLE=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -v -- '-' | head -n 1 || true)
+              if [[ -z "$LATEST_STABLE" ]]; then
+                BASE="1.0.1"
+              else
+                CLEAN="${LATEST_STABLE#v}"
+                IFS='.' read -r MAJOR MINOR PATCH <<< "$CLEAN"
+                MAJOR="${MAJOR:-1}"
+                MINOR="${MINOR:-0}"
+                PATCH="${PATCH:-0}"
+                BASE="${MAJOR}.${MINOR}.$((PATCH + 1))"
+              fi
+            fi
+
+            LATEST_TEST=$(git tag --list "v${BASE}-test.[0-9]*" --sort=-v:refname | head -n 1 || true)
+            if [[ -z "$LATEST_TEST" ]]; then
+              TEST_NUM=1
+            else
+              LAST_NUM="${LATEST_TEST##*-test.}"
+              LAST_NUM="${LAST_NUM//[^0-9]/}"
+              TEST_NUM=$(( ${LAST_NUM:-0} + 1 ))
+            fi
+            if (( TEST_NUM > 98 )); then
+              TEST_NUM=98
+            fi
+            TAG="v${BASE}-test.${TEST_NUM}"
+          fi
+
+          VERSION_NAME="${TAG#v}"
+          IFS='.' read -r V_MAJ V_MIN V_PAT <<< "$BASE"
+          V_MAJ="${V_MAJ//[^0-9]/}"
+          V_MIN="${V_MIN//[^0-9]/}"
+          V_PAT="${V_PAT//[^0-9]/}"
+          V_MAJ="${V_MAJ:-1}"
+          V_MIN="${V_MIN:-0}"
+          V_PAT="${V_PAT:-1}"
+          # Pre-release versionCode uses slot 1..98; production rollout for the same base uses slot 99
+          # so Admin & Staff upgrade seamlessly from test -> production with strictly increasing versionCode.
+          VERSION_CODE=$((V_MAJ * 1000000 + V_MIN * 10000 + V_PAT * 100 + TEST_NUM))
+
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved TEST pre-release: ${TAG} (versionName=${VERSION_NAME}, versionCode=${VERSION_CODE})"
+
+      - name: Run Automated Unit, Updater & Responsive UI Tests
+        env:
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          GITHUB_RELEASES_REPO: ${{ github.repository }}
+        run: ./gradlew :app:testDebugUnitTest
+
+      - name: Prepare Signing Keystore & Build Test APK
+        id: build_apk
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          GITHUB_RELEASES_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${RELEASE_KEYSTORE_BASE64:-}" && -n "${STORE_PASSWORD:-}" && -n "${KEY_PASSWORD:-}" ]]; then
+            echo "Building signed Release APK for Admin & Staff test track..."
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
+            KEYSTORE_PATH="${GITHUB_WORKSPACE}/my-upload-key.jks" ./gradlew :app:assembleRelease \
+              -PAPP_VERSION_NAME="$APP_VERSION_NAME" \
+              -PAPP_VERSION_CODE="$APP_VERSION_CODE" \
+              -PGITHUB_RELEASES_REPO="$GITHUB_RELEASES_REPO"
+            APK_SRC=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)
+            echo "signing_mode=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "Building consistently signed Test APK with repo debug.keystore so in-app upgrades work immediately."
+            if [[ ! -f debug.keystore && -f debug.keystore.base64 ]]; then
+              base64 --decode debug.keystore.base64 > debug.keystore
+            fi
+            ./gradlew :app:assembleDebug \
+              -PAPP_VERSION_NAME="$APP_VERSION_NAME" \
+              -PAPP_VERSION_CODE="$APP_VERSION_CODE" \
+              -PGITHUB_RELEASES_REPO="$GITHUB_RELEASES_REPO"
+            APK_SRC=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
+            echo "signing_mode=consistent-test-key" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ -z "${APK_SRC:-}" || ! -f "$APK_SRC" ]]; then
+            echo "Error: Test APK output was not generated."
+            exit 1
+          fi
+
+          mkdir -p dist
+          OUT_APK="dist/diploma-study-hub-${{ steps.version.outputs.release_tag }}.apk"
+          cp "$APK_SRC" "$OUT_APK"
+
+          unzip -tq "$OUT_APK"
+          (
+            cd dist
+            sha256sum "diploma-study-hub-${{ steps.version.outputs.release_tag }}.apk" > "diploma-study-hub-${{ steps.version.outputs.release_tag }}.apk.sha256"
+            sha256sum -c "diploma-study-hub-${{ steps.version.outputs.release_tag }}.apk.sha256"
+          )
+
+          echo "apk_path=${OUT_APK}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=${OUT_APK}.sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Clean Up Temporary Release Keystore
+        if: always()
+        run: rm -f my-upload-key.jks
+
+      - name: Publish GitHub Pre-Release (Admin & Staff Test Track Only)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.release_tag }}
+          name: Diploma Study Hub ${{ steps.version.outputs.release_tag }} (Admin & Staff Test)
+          prerelease: true
+          make_latest: false
+          generate_release_notes: true
+          body: |
+            ${{ github.event.inputs.test_notes }}
+
+            ### Admin & Staff Test Build (Pre-Release)
+            - **Audience:** Super Admin & Staff accounts ONLY (hidden from Student accounts).
+            - **Version:** `${{ steps.version.outputs.version_name }}` (code `${{ steps.version.outputs.version_code }}`)
+            - **Repository:** `${{ github.repository }}`
+            - **Signing Mode:** `${{ steps.build_apk.outputs.signing_mode }}`
+            - **Next Step:** After Admin & Staff verify all options in-app, run **2. Production Rollout (All Accounts)** from GitHub Actions to roll out to every student account.
+          files: |
+            ${{ steps.build_apk.outputs.apk_path }}
+            ${{ steps.build_apk.outputs.sha_path }}

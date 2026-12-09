@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Strictly limited to app-private cache subfolder used for verified GitHub Release APKs -->
+    <cache-path
+        name="app_updates"
+        path="app_updates/" />
+</paths>

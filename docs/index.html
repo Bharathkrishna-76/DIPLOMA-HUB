@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Diploma Study Hub — India Polytechnic Digital Learning Platform</title>
+  <meta name="description" content="Centralized branch-wise, semester-wise, and subject-wise educational resources for Diploma students across all 28 Indian States and 8 Union Territories." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="hero">
+    <nav class="nav container">
+      <div class="brand">
+        <span class="brand-mark">DSH</span>
+        <span class="brand-name">Diploma Study Hub</span>
+      </div>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#releases">Download</a>
+        <a href="privacy.html">Privacy</a>
+      </div>
+    </nav>
+
+    <div class="hero-body container">
+      <p class="eyebrow">All 28 States &amp; 8 Union Territories • Multi-Board Polytechnic Catalog</p>
+      <h1>Every Diploma Note, Question Paper &amp; Lab Manual in One Place.</h1>
+      <p class="lead">
+        Built for polytechnic students across India with state, board, college, branch, semester,
+        and subject-level organization—paired with secure in-app PDF reading and verified faculty moderation.
+      </p>
+      <div class="cta-row">
+        <a id="download-apk-btn" class="btn btn-primary" href="#releases">Download Latest APK</a>
+        <a class="btn btn-secondary" href="#releases">View Release Notes</a>
+      </div>
+      <p id="release-meta" class="release-meta">Checking latest GitHub Release…</p>
+    </div>
+  </header>
+
+  <main>
+    <section id="features" class="section container">
+      <h2>Designed for Indian Diploma Education</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>National to College Hierarchy</h3>
+          <p>Browse India &gt; State/UT &gt; Education Board &gt; College &gt; Branch &gt; Semester &gt; Subject &gt; Material without waiting for app updates.</p>
+        </article>
+        <article class="card">
+          <h3>Verified Study Resources</h3>
+          <p>Access Study Notes, Previous Question Papers, Important Questions, Model Papers, Lab Manuals, and Assignments vetted through Staff and Super Admin moderation.</p>
+        </article>
+        <article class="card">
+          <h3>Protected In-App PDF Reader</h3>
+          <p>Stream published PDFs directly inside the app via authenticated endpoints with zoom, page jump, and offline bookmark metadata caching.</p>
+        </article>
+        <article class="card">
+          <h3>Role-Based Academic Governance</h3>
+          <p>Strict zero-trust isolation between Student, Staff, and Super Admin roles backed by Firebase Authentication, App Check, and Cloud Firestore rules.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="releases" class="section section-alt">
+      <div class="container">
+        <h2>Latest Android Release</h2>
+        <div class="release-card">
+          <div class="release-header">
+            <div>
+              <span id="release-tag" class="badge">v1.0.0</span>
+              <h3 id="release-title">Diploma Study Hub for Android</h3>
+            </div>
+            <a id="release-page-link" class="btn btn-primary" href="https://github.com" target="_blank" rel="noopener noreferrer">Open GitHub Releases</a>
+          </div>
+          <div id="release-notes" class="release-notes">
+            Signed Android APKs and SHA-256 verification checksums are automatically published via GitHub Actions on approved release tags.
+          </div>
+          <p class="checksum-note">
+            Verify your download integrity using the accompanying <code>.sha256</code> file before installing.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>&copy; <span id="year"></span> Diploma Study Hub. Educational platform for Indian polytechnic students.</p>
+      <div class="footer-links">
+        <a href="privacy.html">Privacy Policy</a>
+        <a href="mailto:support@diplomastudyhub.example.com">Contact</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="repo-config.js" onerror="void 0"></script>
+  <script>
+    document.getElementById('year').textContent = new Date().getFullYear();
+
+    // Automatically populated by GitHub Actions Pages workflow (repo-config.js)
+    // or detected from https://<owner>.github.io/<repo>/.
+    const GITHUB_REPO = (typeof window.DSH_GITHUB_REPO === 'string' ? window.DSH_GITHUB_REPO : '');
+
+    function resolveGitHubRepo() {
+      if (GITHUB_REPO.trim()) return GITHUB_REPO.trim();
+      const host = window.location.hostname || '';
+      if (host.toLowerCase().endsWith('.github.io')) {
+        const owner = host.slice(0, -'.github.io'.length);
+        const repo = (window.location.pathname || '').split('/').filter(Boolean)[0] || '';
+        if (owner && repo) return `${owner}/${repo}`;
+      }
+      return '';
+    }
+
+    function isTrustedGitHubUrl(rawUrl) {
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== 'https:') return false;
+        const h = parsed.hostname.toLowerCase();
+        return h === 'github.com' || h.endsWith('.githubusercontent.com');
+      } catch {
+        return false;
+      }
+    }
+
+    async function loadLatestRelease() {
+      const metaEl = document.getElementById('release-meta');
+      const repo = resolveGitHubRepo();
+      if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo)) {
+        metaEl.textContent = 'Set GITHUB_REPO in docs/index.html (or host via GitHub Pages) to load the latest APK.';
+        return;
+      }
+      try {
+        const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`);
+        if (!res.ok) throw new Error('No published release found yet.');
+        const data = await res.json();
+        const apkAsset = (data.assets || []).find((a) => a.name.endsWith('.apk'));
+
+        document.getElementById('release-tag').textContent = data.tag_name || 'Latest';
+        document.getElementById('release-title').textContent = data.name || 'Diploma Study Hub';
+        if (data.html_url && isTrustedGitHubUrl(data.html_url)) {
+          document.getElementById('release-page-link').href = data.html_url;
+        }
+        document.getElementById('release-notes').textContent =
+          data.body || 'Bug fixes, academic catalog updates, and performance improvements.';
+
+        if (apkAsset && isTrustedGitHubUrl(apkAsset.browser_download_url)) {
+          const btn = document.getElementById('download-apk-btn');
+          btn.href = apkAsset.browser_download_url;
+          btn.textContent = `Download ${data.tag_name} APK`;
+          const sizeMb = (apkAsset.size / (1024 * 1024)).toFixed(1);
+          metaEl.textContent = `Latest version ${data.tag_name} • ${sizeMb} MB • Android 7.0+`;
+        } else {
+          metaEl.textContent = `Latest release ${data.tag_name} available on GitHub Releases.`;
+        }
+      } catch (err) {
+        metaEl.textContent = 'Check GitHub Releases for the latest signed Android APK.';
+      }
+    }
+    loadLatestRelease();
+  </script>
+</body>
+</html>
