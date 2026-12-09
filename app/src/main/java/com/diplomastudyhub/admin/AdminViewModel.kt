@@ -8,11 +8,14 @@ import com.diplomastudyhub.core.model.AppNotification
 import com.diplomastudyhub.core.model.AuditLogEntry
 import com.diplomastudyhub.core.model.BoardEntity
 import com.diplomastudyhub.core.model.BranchEntity
+import com.diplomastudyhub.core.model.CategoryEntity
 import com.diplomastudyhub.core.model.CollegeEntity
 import com.diplomastudyhub.core.model.MaterialStatus
 import com.diplomastudyhub.core.model.NotificationType
 import com.diplomastudyhub.core.model.SemesterEntity
 import com.diplomastudyhub.core.model.StaffAssignment
+import com.diplomastudyhub.core.model.StaffInvite
+import com.diplomastudyhub.core.model.StaffInviteStatus
 import com.diplomastudyhub.core.model.StateEntity
 import com.diplomastudyhub.core.model.StateType
 import com.diplomastudyhub.core.model.StudyMaterial
@@ -27,6 +30,8 @@ import com.diplomastudyhub.data.repository.AcademicCatalogRepository
 import com.diplomastudyhub.data.repository.MaterialRepository
 import com.diplomastudyhub.data.repository.StaffAdminRepository
 import com.diplomastudyhub.data.repository.UserRepository
+import com.diplomastudyhub.security.GmailValidationResult
+import com.diplomastudyhub.security.GmailVerifier
 import com.diplomastudyhub.security.unwrapFirestoreErrorOrThrowCancellation
 import com.diplomastudyhub.updater.GitHubReleaseUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +56,25 @@ data class AdminOverviewStats(
     val recentMaterials: List<StudyMaterial> = emptyList(),
 )
 
+sealed interface StaffGmailVerificationState {
+    data object Idle : StaffGmailVerificationState
+    data object Verifying : StaffGmailVerificationState
+    data class VerifiedExistingStudent(
+        val normalizedEmail: String,
+        val user: UserProfile,
+    ) : StaffGmailVerificationState
+    data class VerifiedNewGmail(
+        val normalizedEmail: String,
+    ) : StaffGmailVerificationState
+    data class AlreadyAuthorized(
+        val normalizedEmail: String,
+        val roleLabel: String,
+    ) : StaffGmailVerificationState
+    data class Invalid(
+        val reason: String,
+    ) : StaffGmailVerificationState
+}
+
 class AdminViewModel(
     private val userRepository: UserRepository,
     private val catalogRepository: AcademicCatalogRepository,
@@ -68,6 +92,11 @@ class AdminViewModel(
 
     private val _driveStatus = MutableStateFlow<AdminDriveStatusResponse?>(null)
     val driveStatus: StateFlow<AdminDriveStatusResponse?> = _driveStatus.asStateFlow()
+
+    private val _gmailVerificationState =
+        MutableStateFlow<StaffGmailVerificationState>(StaffGmailVerificationState.Idle)
+    val gmailVerificationState: StateFlow<StaffGmailVerificationState> =
+        _gmailVerificationState.asStateFlow()
 
     val users: StateFlow<List<UserProfile>> = userRepository.observeAllUsers()
         .catch { e -> Log.w(TAG, "Users err: ${e.unwrapFirestoreErrorOrThrowCancellation().message}"); emit(emptyList()) }
@@ -97,11 +126,19 @@ class AdminViewModel(
         .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    val categories: StateFlow<List<CategoryEntity>> = catalogRepository.observeActiveCategories()
+        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
     val materials: StateFlow<List<StudyMaterial>> = materialRepository.observeAllMaterialsForAdmin()
         .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val staffAssignments: StateFlow<List<StaffAssignment>> = staffAdminRepository.observeAllStaffAssignments()
+        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val staffInvites: StateFlow<List<StaffInvite>> = staffAdminRepository.observeAllStaffInvites()
         .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
@@ -164,13 +201,208 @@ class AdminViewModel(
         }
     }
 
+    fun resetGmailVerification() {
+        if (_gmailVerificationState.value != StaffGmailVerificationState.Idle) {
+            _gmailVerificationState.value = StaffGmailVerificationState.Idle
+        }
+    }
+
+    fun verifyStaffCandidateGmail(rawEmail: String) {
+        viewModelScope.launch {
+            _gmailVerificationState.value = StaffGmailVerificationState.Verifying
+            when (val validation = GmailVerifier.validateGmail(rawEmail)) {
+                is GmailValidationResult.Invalid -> {
+                    _gmailVerificationState.value =
+                        StaffGmailVerificationState.Invalid(validation.reason)
+                    return@launch
+                }
+                is GmailValidationResult.Valid -> {
+                    val normalized = validation.normalizedEmail
+                    if (!GmailVerifier.isGmailDomainReachable()) {
+                        _gmailVerificationState.value = StaffGmailVerificationState.Invalid(
+                            "Unable to verify Gmail servers right now. Check your connection and try again."
+                        )
+                        return@launch
+                    }
+                    val matchedUser = users.value.firstOrNull {
+                        GmailVerifier.normalize(it.email) == normalized
+                    }
+                    if (matchedUser != null) {
+                        when (matchedUser.parsedRole) {
+                            UserRole.SUPER_ADMIN -> {
+                                _gmailVerificationState.value = StaffGmailVerificationState.AlreadyAuthorized(
+                                    normalizedEmail = normalized,
+                                    roleLabel = "Super Admin",
+                                )
+                            }
+                            UserRole.STAFF -> {
+                                _gmailVerificationState.value = StaffGmailVerificationState.AlreadyAuthorized(
+                                    normalizedEmail = normalized,
+                                    roleLabel = "Staff",
+                                )
+                            }
+                            UserRole.STUDENT -> {
+                                _gmailVerificationState.value = StaffGmailVerificationState.VerifiedExistingStudent(
+                                    normalizedEmail = normalized,
+                                    user = matchedUser,
+                                )
+                            }
+                        }
+                        return@launch
+                    }
+
+                    val existingInvite = staffInvites.value.firstOrNull {
+                        GmailVerifier.normalize(it.email) == normalized &&
+                            it.parsedStatus == StaffInviteStatus.APPROVED
+                    }
+                    if (existingInvite != null) {
+                        _gmailVerificationState.value = StaffGmailVerificationState.AlreadyAuthorized(
+                            normalizedEmail = normalized,
+                            roleLabel = "Approved Staff Invite",
+                        )
+                        return@launch
+                    }
+
+                    _gmailVerificationState.value =
+                        StaffGmailVerificationState.VerifiedNewGmail(normalized)
+                }
+            }
+        }
+    }
+
+    fun grantVerifiedStaffAccess(
+        displayName: String,
+        rawEmail: String,
+        branchIds: List<String>,
+    ) {
+        val currentVerification = _gmailVerificationState.value
+        val normalizedInput = when (val validation = GmailVerifier.validateGmail(rawEmail)) {
+            is GmailValidationResult.Invalid -> {
+                _gmailVerificationState.value = StaffGmailVerificationState.Invalid(validation.reason)
+                _message.value = validation.reason
+                return
+            }
+            is GmailValidationResult.Valid -> validation.normalizedEmail
+        }
+
+        when (currentVerification) {
+            is StaffGmailVerificationState.VerifiedExistingStudent -> {
+                if (currentVerification.normalizedEmail != normalizedInput) {
+                    _message.value = "Gmail changed. Verify the Gmail address again before granting Staff access."
+                    return
+                }
+                val targetUser = currentVerification.user
+                val resolvedName = displayName.trim().ifBlank { targetUser.displayName }
+                runAction("Verified Gmail and granted Staff access.") {
+                    userRepository.updateUserRole(targetUser.uid, UserRole.STAFF).getOrThrow()
+                    staffAdminRepository.saveStaffAssignment(
+                        staffUid = targetUser.uid,
+                        staffName = resolvedName,
+                        staffEmail = normalizedInput,
+                        stateIds = emptyList(),
+                        boardIds = emptyList(),
+                        collegeIds = emptyList(),
+                        branchIds = branchIds,
+                    ).getOrThrow()
+                    staffAdminRepository.appendAuditLog(
+                        actorRole = UserRole.SUPER_ADMIN,
+                        action = "GRANT_VERIFIED_STAFF_ACCESS",
+                        targetType = "user",
+                        targetId = targetUser.uid,
+                        summary = "Verified Gmail and granted STAFF access to $normalizedInput",
+                    )
+                    _gmailVerificationState.value = StaffGmailVerificationState.Idle
+                    "Staff access granted to verified account $normalizedInput."
+                }
+            }
+
+            is StaffGmailVerificationState.VerifiedNewGmail -> {
+                if (currentVerification.normalizedEmail != normalizedInput) {
+                    _message.value = "Gmail changed. Verify the Gmail address again before granting Staff access."
+                    return
+                }
+                val resolvedName = displayName.trim().ifBlank { normalizedInput.substringBefore("@") }
+                runAction("Verified Gmail approved for Staff access.") {
+                    staffAdminRepository.approveVerifiedGmailStaffInvite(
+                        normalizedGmail = normalizedInput,
+                        displayName = resolvedName,
+                        branchIds = branchIds,
+                    ).getOrThrow()
+                    staffAdminRepository.appendAuditLog(
+                        actorRole = UserRole.SUPER_ADMIN,
+                        action = "APPROVE_STAFF_GMAIL_INVITE",
+                        targetType = "staffInvite",
+                        targetId = normalizedInput.replace(Regex("[^a-zA-Z0-9_\\-]"), "_"),
+                        summary = "Verified and pre-approved Gmail $normalizedInput for STAFF role",
+                    )
+                    _gmailVerificationState.value = StaffGmailVerificationState.Idle
+                    "Approved $normalizedInput. Staff portal unlocks automatically on Google Sign-In."
+                }
+            }
+
+            else -> {
+                _message.value = "Verify the candidate's Gmail address before granting Staff access."
+            }
+        }
+    }
+
+    fun revokeStaffInvite(normalizedGmail: String) {
+        val clean = GmailVerifier.normalize(normalizedGmail)
+        runAction("Staff invite revoked.") {
+            staffAdminRepository.revokeStaffInvite(clean).getOrThrow()
+            staffAdminRepository.appendAuditLog(
+                actorRole = UserRole.SUPER_ADMIN,
+                action = "REVOKE_STAFF_INVITE",
+                targetType = "staffInvite",
+                targetId = clean.replace(Regex("[^a-zA-Z0-9_\\-]"), "_"),
+                summary = "Revoked pending Staff invite for $clean",
+            )
+            null
+        }
+    }
+
+    fun demoteStaffToStudent(user: UserProfile) {
+        runAction("Revoked Staff access for ${user.displayName}.") {
+            userRepository.updateUserRole(user.uid, UserRole.STUDENT).getOrThrow()
+            val existing = staffAssignments.value.firstOrNull { it.staffUid == user.uid }
+            if (existing != null) {
+                staffAdminRepository.saveStaffAssignment(
+                    staffUid = user.uid,
+                    staffName = user.displayName,
+                    staffEmail = user.email,
+                    stateIds = existing.stateIds,
+                    boardIds = existing.boardIds,
+                    collegeIds = existing.collegeIds,
+                    branchIds = existing.branchIds,
+                    canEditOwnPending = existing.canEditOwnPending,
+                    canReplaceOwn = existing.canReplaceOwn,
+                    active = false,
+                ).getOrThrow()
+            }
+            staffAdminRepository.appendAuditLog(
+                actorRole = UserRole.SUPER_ADMIN,
+                action = "REVOKE_STAFF_ACCESS",
+                targetType = "user",
+                targetId = user.uid,
+                summary = "Revoked STAFF role for ${user.email} (reverted to STUDENT)",
+            )
+            null
+        }
+    }
+
     fun promoteToStaff(user: UserProfile, branchIds: List<String>) {
+        val validation = GmailVerifier.validateGmail(user.email)
+        if (validation is GmailValidationResult.Invalid) {
+            _message.value = "Only verified Gmail accounts can be granted Staff access. ${validation.reason}"
+            return
+        }
+        val normalizedGmail = (validation as GmailValidationResult.Valid).normalizedEmail
         runAction("Promoted ${user.displayName} to STAFF.") {
             userRepository.updateUserRole(user.uid, UserRole.STAFF).getOrThrow()
             staffAdminRepository.saveStaffAssignment(
                 staffUid = user.uid,
                 staffName = user.displayName,
-                staffEmail = user.email,
+                staffEmail = normalizedGmail,
                 stateIds = emptyList(),
                 boardIds = emptyList(),
                 collegeIds = emptyList(),
@@ -181,7 +413,7 @@ class AdminViewModel(
                 action = "PROMOTE_TO_STAFF",
                 targetType = "user",
                 targetId = user.uid,
-                summary = "Assigned STAFF role to ${user.email} for branches: ${branchIds.joinToString()}",
+                summary = "Verified Gmail and assigned STAFF role to $normalizedGmail for branches: ${branchIds.joinToString()}",
             )
             null
         }
@@ -270,9 +502,30 @@ class AdminViewModel(
         }
 
     fun addCollege(name: String, code: String, stateId: String, boardId: String, city: String) =
-        runAction("College added.") {
+        runAction("Institution added.") {
             val id = catalogRepository.addCollege(name, code, stateId, boardId, city).getOrThrow()
-            staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "ADD_COLLEGE", "college", id, "Added college $name")
+            staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "ADD_COLLEGE", "college", id, "Added institution $name")
+            null
+        }
+
+    fun deleteCollege(college: CollegeEntity) =
+        runAction("Institution removed.") {
+            catalogRepository.deleteCatalogItem("colleges", college.id).getOrThrow()
+            staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "DELETE_COLLEGE", "college", college.id, "Removed institution ${college.name}")
+            null
+        }
+
+    fun addCategory(name: String, description: String = "") =
+        runAction("Category added.") {
+            val id = catalogRepository.addCategory(name, description).getOrThrow()
+            staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "ADD_CATEGORY", "category", id, "Added category $name")
+            null
+        }
+
+    fun deleteCategory(category: CategoryEntity) =
+        runAction("Category removed.") {
+            catalogRepository.deleteCatalogItem("categories", category.id).getOrThrow()
+            staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "DELETE_CATEGORY", "category", category.id, "Removed category ${category.name}")
             null
         }
 
@@ -302,7 +555,7 @@ class AdminViewModel(
             materialRepository.approveMaterial(material.id).getOrThrow()
             if (notifyStudents) {
                 staffAdminRepository.publishNotification(
-                    title = "New ${material.parsedCategory.shortLabel}: ${material.subjectName}",
+                    title = "New ${material.categoryDisplayLabel}: ${material.subjectName}",
                     body = "${material.title} (${material.branchName}, Sem ${material.semester}) is now available to read.",
                     type = NotificationType.NEW_MATERIAL,
                     targetRole = "STUDENT",
@@ -401,16 +654,31 @@ class AdminViewModel(
         }
     }
 
-    fun verifyAdminDriveConnection() {
+    fun testBackendConnection(pendingBackendUrl: String = "") {
+        val cleanUrl = pendingBackendUrl.trim()
+        if (cleanUrl.isNotBlank()) {
+            onBackendUrlUpdated(cleanUrl)
+        }
+        runAction("Backend connection verified.") {
+            backendClient.checkBackendHealth().getOrThrow()
+        }
+    }
+
+    fun verifyAdminDriveConnection(pendingBackendUrl: String = "") {
+        val cleanUrl = pendingBackendUrl.trim()
+        if (cleanUrl.isNotBlank()) {
+            onBackendUrlUpdated(cleanUrl)
+        }
         runAction("Admin Google Drive verified.") {
             val status = backendClient.fetchAdminDriveStatus().getOrThrow()
             _driveStatus.value = status
             val current = appConfig.value
+            val resolvedBackendUrl = cleanUrl.ifBlank { current.backendBaseUrl }
             staffAdminRepository.saveAppConfig(
                 maintenanceMode = current.maintenanceMode,
                 minAppVersionCode = current.minAppVersionCode,
                 maxUploadSizeMb = current.maxUploadSizeMb,
-                backendBaseUrl = current.backendBaseUrl,
+                backendBaseUrl = resolvedBackendUrl,
                 announcementsEnabled = current.announcementsEnabled,
                 adminDriveEmail = status.expectedAdminEmail,
                 driveConnected = status.connected,
@@ -419,19 +687,27 @@ class AdminViewModel(
             )
             status.message.ifBlank {
                 if (status.connected) {
-                    "Connected to Admin Gmail Drive (${status.linkedEmail})."
+                    "Connected to Super Admin Gmail Drive (${status.linkedEmail})."
                 } else {
-                    "Admin Gmail Drive is not connected yet."
+                    "Super Admin Gmail Drive is not connected yet."
                 }
             }
         }
     }
 
-    fun requestAdminDriveConnectUrl(adminDriveEmail: String, onUrlReady: (String) -> Unit) {
+    fun requestAdminDriveConnectUrl(
+        adminDriveEmail: String,
+        pendingBackendUrl: String = "",
+        onUrlReady: (String) -> Unit,
+    ) {
         val targetEmail = adminDriveEmail.trim().ifBlank { appConfig.value.adminDriveEmail }
         if (!targetEmail.contains("@")) {
             _message.value = "Enter a valid Super Admin Gmail address first."
             return
+        }
+        val cleanUrl = pendingBackendUrl.trim()
+        if (cleanUrl.isNotBlank()) {
+            onBackendUrlUpdated(cleanUrl)
         }
         runAction("Opening Google Drive authorization for $targetEmail...") {
             val resp = backendClient.requestAdminDriveConnectUrl(targetEmail).getOrThrow()

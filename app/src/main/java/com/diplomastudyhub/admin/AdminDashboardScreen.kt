@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -104,6 +105,7 @@ enum class AdminSection(val label: String) {
     STAFF("Staff"),
     CREATE_STAFF("Add Staff"),
     STAFF_PERMISSIONS("Permissions"),
+    CATEGORIES("Categories"),
     COLLEGES("Institutions"),
     BRANCHES("Branches"),
     SEMESTERS("Semesters"),
@@ -130,12 +132,19 @@ fun AdminDashboardScreen(
     onBackToStudentHub: () -> Unit,
     onCheckForUpdates: () -> Unit = {},
 ) {
-    BackHandler(onBack = onBackToStudentHub)
-
     val gradients = LocalDesignGradients.current
     var activeSection by rememberSaveable { mutableStateOf(AdminSection.OVERVIEW) }
     var rejectingMaterial by remember { mutableStateOf<StudyMaterial?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val handleBack = {
+        if (activeSection != AdminSection.OVERVIEW) {
+            activeSection = AdminSection.OVERVIEW
+        } else {
+            onBackToStudentHub()
+        }
+    }
+    BackHandler(onBack = handleBack)
 
     val stats by viewModel.overviewStats.collectAsStateWithLifecycle()
     val users by viewModel.users.collectAsStateWithLifecycle()
@@ -145,8 +154,11 @@ fun AdminDashboardScreen(
     val branches by viewModel.branches.collectAsStateWithLifecycle()
     val semesters by viewModel.semesters.collectAsStateWithLifecycle()
     val subjects by viewModel.subjects.collectAsStateWithLifecycle()
+    val categories by viewModel.categories.collectAsStateWithLifecycle()
     val materials by viewModel.materials.collectAsStateWithLifecycle()
     val staffAssignments by viewModel.staffAssignments.collectAsStateWithLifecycle()
+    val staffInvites by viewModel.staffInvites.collectAsStateWithLifecycle()
+    val gmailVerificationState by viewModel.gmailVerificationState.collectAsStateWithLifecycle()
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -198,7 +210,7 @@ fun AdminDashboardScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBackToStudentHub) {
+                    IconButton(onClick = handleBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                     }
                 },
@@ -223,7 +235,8 @@ fun AdminDashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(gradients.surfaceGlow)
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
         ) {
             ColorfulPillTabs(
                 items = adminTabItems,
@@ -411,15 +424,18 @@ fun AdminDashboardScreen(
                     branches = branches,
                     onToggleActive = viewModel::toggleUserActive,
                     onPromoteToStaff = null,
+                    onDemoteToStudent = viewModel::demoteStaffToStudent,
                 )
 
                 AdminSection.CREATE_STAFF -> AdminCreateStaffTab(
-                    states = states,
-                    boards = boards,
-                    colleges = colleges,
                     branches = branches,
+                    staffInvites = staffInvites,
+                    verificationState = gmailVerificationState,
                     isBusy = isBusy,
-                    onCreateStaff = viewModel::createStaffAccountViaBackend,
+                    onEmailChanged = viewModel::resetGmailVerification,
+                    onVerifyGmail = viewModel::verifyStaffCandidateGmail,
+                    onGrantStaffAccess = viewModel::grantVerifiedStaffAccess,
+                    onRevokeInvite = viewModel::revokeStaffInvite,
                 )
 
                 AdminSection.STAFF_PERMISSIONS -> AdminStaffPermissionsTab(
@@ -429,7 +445,18 @@ fun AdminDashboardScreen(
                     onSavePermissions = viewModel::saveStaffScope,
                 )
 
-                AdminSection.COLLEGES -> AdminCollegesTab(states = states, boards = boards, colleges = colleges, onAddCollege = viewModel::addCollege)
+                AdminSection.CATEGORIES -> AdminCategoriesTab(
+                    categories = categories,
+                    onAddCategory = viewModel::addCategory,
+                    onDeleteCategory = viewModel::deleteCategory,
+                )
+                AdminSection.COLLEGES -> AdminCollegesTab(
+                    states = states,
+                    boards = boards,
+                    colleges = colleges,
+                    onAddCollege = viewModel::addCollege,
+                    onDeleteCollege = viewModel::deleteCollege,
+                )
                 AdminSection.BRANCHES -> AdminBranchesTab(branches = branches, onAddBranch = viewModel::addBranch)
                 AdminSection.SEMESTERS -> AdminSemestersTab(semesters = semesters, onAddSemester = viewModel::addSemester)
                 AdminSection.SUBJECTS -> AdminSubjectsTab(branches = branches, boards = boards, subjects = subjects, onAddSubject = viewModel::addSubject)
@@ -439,13 +466,21 @@ fun AdminDashboardScreen(
                     config = appConfig,
                     driveStatus = driveStatus,
                     isBusy = isBusy,
-                    onConnectAdminDrive = { targetEmail ->
-                        viewModel.requestAdminDriveConnectUrl(targetEmail) { authUrl ->
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
-                            context.startActivity(intent)
+                    onConnectAdminDrive = { targetEmail, currentBackendUrl ->
+                        viewModel.requestAdminDriveConnectUrl(targetEmail, currentBackendUrl) { authUrl ->
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(intent)
+                            }
                         }
                     },
-                    onVerifyAdminDrive = viewModel::verifyAdminDriveConnection,
+                    onVerifyAdminDrive = { currentBackendUrl ->
+                        viewModel.verifyAdminDriveConnection(currentBackendUrl)
+                    },
+                    onTestBackend = { currentBackendUrl ->
+                        viewModel.testBackendConnection(currentBackendUrl)
+                    },
                     onSave = viewModel::saveAppSettings,
                 )
             }
@@ -590,7 +625,7 @@ private fun AdminMaterialCard(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusBadge(material.parsedStatus)
-                CategoryPill(material.parsedCategory.shortLabel)
+                CategoryPill(material.categoryDisplayLabel)
                 ScopePill("SEM ${material.semester}")
             }
             Text(

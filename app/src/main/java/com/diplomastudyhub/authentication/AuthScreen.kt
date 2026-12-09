@@ -2,11 +2,15 @@ package com.diplomastudyhub.authentication
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +25,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,13 +51,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.diplomastudyhub.core.model.UserRole
 import com.diplomastudyhub.core.theme.CyanScale
 import com.diplomastudyhub.core.theme.DesignRadius
 import com.diplomastudyhub.core.theme.LocalDesignGradients
@@ -61,7 +72,9 @@ import com.example.R
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit,
+    selectedRole: UserRole = UserRole.STUDENT,
+    onSelectRole: (UserRole) -> Unit = {},
+    onAuthSuccess: (UserRole?) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -78,7 +91,7 @@ fun AuthScreen(
             credentialManager = credentialManager,
             onAuthSuccess = {
                 autoChecking = false
-                onAuthSuccess()
+                onAuthSuccess(null)
             },
             onUnauthenticated = {
                 autoChecking = false
@@ -87,13 +100,20 @@ fun AuthScreen(
         )
     }
 
+    val roleHint = when (selectedRole) {
+        UserRole.STUDENT -> "Open access — any student can sign in with Google."
+        UserRole.STAFF -> "Verified Gmail approval from Super Admin is required."
+        UserRole.SUPER_ADMIN -> "Restricted to authorized Super Admin accounts."
+    }
+
     Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .background(gradients.surfaceGlow)
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
             contentAlignment = Alignment.Center,
         ) {
             // Ambient background color glows
@@ -125,25 +145,25 @@ fun AuthScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 420.dp)
+                    .widthIn(max = 440.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 GlassSurfaceCard(
                     shape = RoundedCornerShape(28.dp),
-                    contentPadding = 28.dp,
+                    contentPadding = 24.dp,
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        BrandLogoMark(size = 104.dp, cornerRadius = 26.dp)
+                        BrandLogoMark(size = 96.dp, cornerRadius = 24.dp)
 
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
                                 text = stringResource(R.string.app_name),
@@ -153,10 +173,67 @@ fun AuthScreen(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = "Digital Study Library",
+                                text = "Choose your login role",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
+                            )
+                        }
+
+                        // Role-based login selector
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            RoleLoginOptionCard(
+                                label = "Student",
+                                icon = Icons.Filled.School,
+                                selected = selectedRole == UserRole.STUDENT,
+                                onClick = {
+                                    errorMessage = null
+                                    onSelectRole(UserRole.STUDENT)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("auth_role_student"),
+                            )
+                            RoleLoginOptionCard(
+                                label = "Staff",
+                                icon = Icons.Filled.Badge,
+                                selected = selectedRole == UserRole.STAFF,
+                                onClick = {
+                                    errorMessage = null
+                                    onSelectRole(UserRole.STAFF)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("auth_role_staff"),
+                            )
+                            RoleLoginOptionCard(
+                                label = "Admin",
+                                icon = Icons.Filled.AdminPanelSettings,
+                                selected = selectedRole == UserRole.SUPER_ADMIN,
+                                onClick = {
+                                    errorMessage = null
+                                    onSelectRole(UserRole.SUPER_ADMIN)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("auth_role_super_admin"),
+                            )
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = roleHint,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             )
                         }
 
@@ -175,7 +252,7 @@ fun AuthScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(2.dp))
 
                         GradientButton(
                             text = stringResource(R.string.sign_in_google),
@@ -191,7 +268,7 @@ fun AuthScreen(
                                     credentialManager = credentialManager,
                                     onAuthSuccess = {
                                         isLoading = false
-                                        onAuthSuccess()
+                                        onAuthSuccess(selectedRole)
                                     },
                                     onAuthError = { msg ->
                                         isLoading = false
@@ -217,6 +294,140 @@ fun AuthScreen(
 }
 
 @Composable
+private fun RoleLoginOptionCard(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val gradients = LocalDesignGradients.current
+    Column(
+        modifier = modifier
+            .heightIn(min = 66.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .then(
+                if (selected) {
+                    Modifier.background(gradients.primaryButton)
+                } else {
+                    Modifier
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) Color.White else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+fun RoleAccessDeniedScreen(
+    requestedRole: UserRole,
+    userEmail: String,
+    onContinueAsStudent: () -> Unit,
+    onSignOut: () -> Unit,
+) {
+    val gradients = LocalDesignGradients.current
+    val title = when (requestedRole) {
+        UserRole.STAFF -> "Staff Access Required"
+        UserRole.SUPER_ADMIN -> "Admin Access Required"
+        UserRole.STUDENT -> "Access Restricted"
+    }
+    val detail = when (requestedRole) {
+        UserRole.STAFF -> "$userEmail does not have Staff access yet. Ask your Super Admin to verify your Gmail address and grant Staff permissions."
+        UserRole.SUPER_ADMIN -> "$userEmail is not authorized for Super Admin access. Sign in with an authorized administrator Gmail or continue as a student."
+        UserRole.STUDENT -> "Unable to access this portal."
+    }
+
+    Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(gradients.surfaceGlow)
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            GlassSurfaceCard(
+                shape = RoundedCornerShape(24.dp),
+                contentPadding = 24.dp,
+                modifier = Modifier.widthIn(max = 440.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.errorContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "Access required",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    GradientButton(
+                        text = "Continue as Student",
+                        icon = Icons.Filled.School,
+                        onClick = onContinueAsStudent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("continue_as_student_button"),
+                    )
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("role_denied_sign_out_button"),
+                    ) {
+                        Text(stringResource(R.string.sign_out), textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun AccountSuspendedScreen(
     email: String,
     onSignOut: () -> Unit,
@@ -226,6 +437,7 @@ fun AccountSuspendedScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             contentAlignment = Alignment.Center,

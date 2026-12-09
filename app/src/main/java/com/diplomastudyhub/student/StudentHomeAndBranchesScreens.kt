@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -115,16 +114,18 @@ fun StudentHomeScreen(
 ) {
     val gradients = LocalDesignGradients.current
 
-    val activeBranchLabel = remember(branches, user.branchId) {
-        branches.firstOrNull { it.id == user.branchId }?.shortCode
+    val activeBranchLabel = remember(branches, user.branchId, user.courseName) {
+        user.courseName.takeIf { it.isNotBlank() }
+            ?: branches.firstOrNull { it.id == user.branchId }?.shortCode
             ?: IndiaAcademicCatalogSeed.initialBranches.firstOrNull { it.id == user.branchId }?.shortCode
-            ?: "All Branches"
+            ?: "All Courses"
     }
-    val activeInstitution = remember(colleges, user.collegeId) {
-        colleges.firstOrNull { it.id == user.collegeId }?.name
+    val activeInstitution = remember(colleges, user.collegeId, user.collegeName) {
+        user.collegeName.takeIf { it.isNotBlank() }
+            ?: colleges.firstOrNull { it.id == user.collegeId }?.name
     }
     val subtitleBadge = remember(activeInstitution, activeBranchLabel, user.semester) {
-        if (!activeInstitution.isNullOrBlank()) "$activeInstitution • $activeBranchLabel"
+        if (!activeInstitution.isNullOrBlank()) "$activeInstitution • $activeBranchLabel • Sem ${user.semester.coerceIn(1, 6)}"
         else "$activeBranchLabel • Sem ${user.semester.coerceIn(1, 6)}"
     }
 
@@ -173,9 +174,7 @@ fun StudentHomeScreen(
         val branchCardWidth = if (metrics.widthTier == ResponsiveWidthTier.NARROW) 144.dp else 160.dp
 
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,

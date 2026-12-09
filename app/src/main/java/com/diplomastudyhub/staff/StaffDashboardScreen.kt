@@ -13,10 +13,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
@@ -77,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.diplomastudyhub.authentication.CatalogDropdownSelector
+import com.diplomastudyhub.core.model.CategoryEntity
 import com.diplomastudyhub.core.model.MaterialCategory
 import com.diplomastudyhub.core.model.MaterialStatus
 import com.diplomastudyhub.core.model.StudyMaterial
@@ -137,20 +139,40 @@ fun StaffDashboardScreen(
     onSignOut: () -> Unit,
     onCheckForUpdates: () -> Unit = {},
 ) {
-    BackHandler(onBack = onBackToStudentHub)
-
     val gradients = LocalDesignGradients.current
     var activeSection by rememberSaveable { mutableStateOf(StaffSection.OVERVIEW) }
     var editingMaterial by remember { mutableStateOf<StudyMaterial?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val handleBack = {
+        if (activeSection != StaffSection.OVERVIEW) {
+            activeSection = StaffSection.OVERVIEW
+        } else {
+            onBackToStudentHub()
+        }
+    }
+    BackHandler(onBack = handleBack)
 
     val uploadsState by viewModel.myUploadsState.collectAsStateWithLifecycle()
     val assignment by viewModel.assignment.collectAsStateWithLifecycle()
     val colleges by viewModel.colleges.collectAsStateWithLifecycle()
     val branches by viewModel.branches.collectAsStateWithLifecycle()
     val subjects by viewModel.subjects.collectAsStateWithLifecycle()
+    val categories by viewModel.categories.collectAsStateWithLifecycle()
     val isUploading by viewModel.isUploading.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+
+    val categoryOptions = remember(categories) {
+        val map = linkedMapOf<String, String>()
+        MaterialCategory.entries.forEach { map[it.name] = it.displayLabel }
+        categories.forEach { cat ->
+            val key = cat.code.ifBlank { cat.name }.uppercase()
+            if (key !in map) {
+                map[key] = cat.name
+            }
+        }
+        map.entries.map { it.key to it.value }
+    }
 
     LaunchedEffect(statusMessage) {
         statusMessage?.let { msg ->
@@ -203,7 +225,7 @@ fun StaffDashboardScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBackToStudentHub) {
+                    IconButton(onClick = handleBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                     }
                 },
@@ -222,7 +244,8 @@ fun StaffDashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(gradients.surfaceGlow)
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
         ) {
             ColorfulPillTabs(
                 items = staffTabItems,
@@ -314,10 +337,17 @@ fun StaffDashboardScreen(
                         colleges = colleges,
                         allowedBranches = allowedBranches,
                         subjects = subjects,
+                        categoryOptions = categoryOptions,
                         isUploading = isUploading,
                         maxUploadSizeMb = maxUploadSizeMb,
                         viewModel = viewModel,
-                        onUploadSubmitted = { activeSection = StaffSection.PENDING },
+                        onUploadSubmitted = {
+                            activeSection = if (user.parsedRole == UserRole.SUPER_ADMIN) {
+                                StaffSection.APPROVED
+                            } else {
+                                StaffSection.PENDING
+                            }
+                        },
                     )
                 }
 
@@ -493,7 +523,7 @@ fun StaffDashboardScreen(
     editingMaterial?.let { mat ->
         var editTitle by remember(mat.id) { mutableStateOf(mat.title) }
         var editDesc by remember(mat.id) { mutableStateOf(mat.description) }
-        var editCat by remember(mat.id) { mutableStateOf(mat.parsedCategory) }
+        var editCat by remember(mat.id) { mutableStateOf(mat.category.ifBlank { MaterialCategory.NOTES.name }) }
 
         AlertDialog(
             onDismissRequest = { editingMaterial = null },
@@ -519,9 +549,10 @@ fun StaffDashboardScreen(
                     )
                     CatalogDropdownSelector(
                         label = "Category",
-                        selectedLabel = editCat.displayLabel,
-                        options = MaterialCategory.entries.map { it.name to it.displayLabel },
-                        onSelect = { editCat = MaterialCategory.fromRaw(it) },
+                        selectedLabel = categoryOptions.firstOrNull { it.first.equals(editCat, ignoreCase = true) }?.second
+                            ?: editCat.replace('_', ' '),
+                        options = categoryOptions,
+                        onSelect = { editCat = it },
                         testTag = "staff_edit_category",
                     )
                 }
@@ -553,6 +584,7 @@ private fun StaffUploadForm(
     colleges: List<com.diplomastudyhub.core.model.CollegeEntity>,
     allowedBranches: List<com.diplomastudyhub.core.model.BranchEntity>,
     subjects: List<com.diplomastudyhub.core.model.SubjectEntity>,
+    categoryOptions: List<Pair<String, String>>,
     isUploading: Boolean,
     maxUploadSizeMb: Int,
     viewModel: StaffViewModel,
@@ -565,10 +597,20 @@ private fun StaffUploadForm(
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var selectedCollegeId by remember { mutableStateOf("") }
-    var selectedBranchId by remember(allowedBranches) { mutableStateOf(allowedBranches.firstOrNull()?.id.orEmpty()) }
+    var selectedBranchId by remember { mutableStateOf(allowedBranches.firstOrNull()?.id.orEmpty()) }
     var selectedSemester by remember { mutableIntStateOf(3) }
     var selectedSubjectId by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf(MaterialCategory.NOTES) }
+    var customSubjectName by remember { mutableStateOf("") }
+    var customSubjectCode by remember { mutableStateOf("") }
+    var useCustomSubject by remember { mutableStateOf(false) }
+    var selectedCategory by remember { mutableStateOf(MaterialCategory.NOTES.name) }
+    var showCreateCategoryDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(allowedBranches) {
+        if (selectedBranchId.isBlank() || allowedBranches.none { it.id == selectedBranchId }) {
+            selectedBranchId = allowedBranches.firstOrNull()?.id.orEmpty()
+        }
+    }
 
     val pdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -584,11 +626,12 @@ private fun StaffUploadForm(
         subjects.filter { it.branchId == selectedBranchId && it.semester == selectedSemester }
     }
 
+    val needsCustomSubject = useCustomSubject || filteredSubjects.isEmpty()
+
     ResponsiveScreenContainer(maxContentWidth = 680.dp) { metrics ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = metrics.horizontalPadding,
@@ -599,11 +642,18 @@ private fun StaffUploadForm(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Upload PDF", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(
-                text = "PDF up to ${maxUploadSizeMb} MB • $adminDriveEmail",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "Saves exclusively to Super Admin Drive ($adminDriveEmail) • Max ${maxUploadSizeMb} MB",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
 
             GlassSurfaceCard(contentPadding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -677,22 +727,75 @@ private fun StaffUploadForm(
                         }
                     }
 
-                    CatalogDropdownSelector(
-                        label = "Subject *",
-                        selectedLabel = filteredSubjects.firstOrNull { it.id == selectedSubjectId }?.let { "${it.code} — ${it.name}" }
-                            ?: if (filteredSubjects.isEmpty()) "No subjects available" else "Select Subject",
-                        options = filteredSubjects.map { it.id to "${it.code} — ${it.name}" },
-                        onSelect = { selectedSubjectId = it },
-                        testTag = "staff_upload_subject",
-                    )
+                    if (filteredSubjects.isNotEmpty()) {
+                        CatalogDropdownSelector(
+                            label = "Subject *",
+                            selectedLabel = if (useCustomSubject) {
+                                "Custom Subject"
+                            } else {
+                                filteredSubjects.firstOrNull { it.id == selectedSubjectId }
+                                    ?.let { "${it.code} — ${it.name}" }
+                                    ?: "Select Subject"
+                            },
+                            options = filteredSubjects.map { it.id to "${it.code} — ${it.name}" } +
+                                ("__CUSTOM__" to "+ Enter custom subject"),
+                            onSelect = { picked ->
+                                if (picked == "__CUSTOM__") {
+                                    useCustomSubject = true
+                                    selectedSubjectId = ""
+                                } else {
+                                    useCustomSubject = false
+                                    selectedSubjectId = picked
+                                }
+                            },
+                            testTag = "staff_upload_subject",
+                        )
+                    }
+
+                    if (needsCustomSubject) {
+                        OutlinedTextField(
+                            value = customSubjectName,
+                            onValueChange = { customSubjectName = it },
+                            label = { Text("Subject Name *") },
+                            placeholder = { Text("e.g., Data Structures") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("staff_custom_subject_name"),
+                        )
+                        OutlinedTextField(
+                            value = customSubjectCode,
+                            onValueChange = { customSubjectCode = it },
+                            label = { Text("Subject Code (Optional)") },
+                            placeholder = { Text("e.g., CS301") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
 
                     CatalogDropdownSelector(
                         label = "Category *",
-                        selectedLabel = selectedCategory.displayLabel,
-                        options = MaterialCategory.entries.map { it.name to it.displayLabel },
-                        onSelect = { selectedCategory = MaterialCategory.fromRaw(it) },
+                        selectedLabel = categoryOptions.firstOrNull { it.first.equals(selectedCategory, ignoreCase = true) }?.second
+                            ?: selectedCategory.replace('_', ' '),
+                        options = categoryOptions,
+                        onSelect = { selectedCategory = it },
                         testTag = "staff_upload_category",
                     )
+
+                    OutlinedButton(
+                        onClick = { showCreateCategoryDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("staff_create_category_button"),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Create New Category")
+                    }
                 }
             }
 
@@ -705,7 +808,7 @@ private fun StaffUploadForm(
                 onClick = {
                     val collegeObj = colleges.firstOrNull { it.id == selectedCollegeId }
                     val branchObj = allowedBranches.firstOrNull { it.id == selectedBranchId }
-                    val subjectObj = filteredSubjects.firstOrNull { it.id == selectedSubjectId }
+                    val subjectObj = if (needsCustomSubject) null else filteredSubjects.firstOrNull { it.id == selectedSubjectId }
                     viewModel.submitMaterialUpload(
                         user = user,
                         selectedPdf = selectedPdf,
@@ -721,9 +824,9 @@ private fun StaffUploadForm(
                         branchId = selectedBranchId,
                         branchName = branchObj?.name.orEmpty(),
                         semester = selectedSemester,
-                        subjectId = selectedSubjectId,
-                        subjectName = subjectObj?.name.orEmpty(),
-                        subjectCode = subjectObj?.code.orEmpty(),
+                        subjectId = subjectObj?.id.orEmpty(),
+                        subjectName = subjectObj?.name ?: customSubjectName,
+                        subjectCode = subjectObj?.code ?: customSubjectCode,
                         category = selectedCategory,
                         adminDriveEmail = adminDriveEmail,
                         maxUploadSizeMb = maxUploadSizeMb,
@@ -731,6 +834,8 @@ private fun StaffUploadForm(
                             selectedPdf = null
                             title = ""
                             description = ""
+                            customSubjectName = ""
+                            customSubjectCode = ""
                             onUploadSubmitted()
                         },
                     )
@@ -740,6 +845,59 @@ private fun StaffUploadForm(
                     .testTag("staff_submit_upload_button"),
             )
         }
+    }
+
+    if (showCreateCategoryDialog) {
+        var newCatName by remember { mutableStateOf("") }
+        var newCatDesc by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCreateCategoryDialog = false },
+            title = { Text("New Category") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = newCatName,
+                        onValueChange = { newCatName = it },
+                        label = { Text("Category Name *") },
+                        placeholder = { Text("e.g., Formula Sheets") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_new_category_name_input"),
+                    )
+                    OutlinedTextField(
+                        value = newCatDesc,
+                        onValueChange = { newCatDesc = it },
+                        label = { Text("Description (Optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                GradientButton(
+                    text = "Create",
+                    enabled = newCatName.trim().length >= 2 && !isUploading,
+                    onClick = {
+                        viewModel.createCategory(
+                            user = user,
+                            name = newCatName,
+                            description = newCatDesc,
+                            onCreated = { createdCode ->
+                                selectedCategory = createdCode
+                            },
+                        )
+                        showCreateCategoryDialog = false
+                    },
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showCreateCategoryDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Cancel") }
+            },
+        )
     }
 }
 
@@ -835,7 +993,7 @@ private fun StaffMaterialRow(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 StatusBadge(material.parsedStatus)
-                CategoryPill(material.parsedCategory.shortLabel)
+                CategoryPill(material.categoryDisplayLabel)
                 ScopePill("SEM ${material.semester}")
             }
             Text(

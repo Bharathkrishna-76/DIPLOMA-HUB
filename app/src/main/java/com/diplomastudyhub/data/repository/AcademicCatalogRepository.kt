@@ -2,6 +2,7 @@ package com.diplomastudyhub.data.repository
 
 import com.diplomastudyhub.core.model.BoardEntity
 import com.diplomastudyhub.core.model.BranchEntity
+import com.diplomastudyhub.core.model.CategoryEntity
 import com.diplomastudyhub.core.model.CollegeEntity
 import com.diplomastudyhub.core.model.SemesterEntity
 import com.diplomastudyhub.core.model.StateEntity
@@ -72,6 +73,9 @@ class AcademicCatalogRepository(
     fun observeActiveSubjects(): Flow<List<SubjectEntity>> =
         observeActiveCollection("subjects", SubjectEntity::class.java) { list -> list.sortedBy { it.name } }
 
+    fun observeActiveCategories(): Flow<List<CategoryEntity>> =
+        observeActiveCollection("categories", CategoryEntity::class.java) { list -> list.sortedBy { it.name } }
+
     suspend fun addState(name: String, code: String, type: StateType): Result<String> {
         val id = FormatUtils.toSafeId(name)
         val path = "states/$id"
@@ -125,21 +129,53 @@ class AcademicCatalogRepository(
         }
     }
 
-    suspend fun addCollege(name: String, code: String, stateId: String, boardId: String, city: String): Result<String> {
-        val id = FormatUtils.toSafeId("${code}_${name}").take(64)
+    suspend fun addCollege(name: String, code: String, stateId: String = "", boardId: String = "", city: String = ""): Result<String> {
+        val cleanName = name.trim()
+        val cleanCode = code.trim().uppercase().ifBlank {
+            FormatUtils.toSafeId(cleanName).uppercase().take(12).ifBlank { "INST" }
+        }
+        val id = FormatUtils.toSafeId("${cleanCode}_${cleanName}").take(64)
         val path = "colleges/$id"
         return try {
             requireUserId()
-            require(name.trim().length in 2..180) { "College name must be 2–180 characters." }
-            require(code.trim().length in 1..32) { "College code must be 1–32 characters." }
-            require(stateId.isNotBlank() && boardId.isNotBlank()) { "Select State and Education Board." }
+            require(cleanName.length in 2..180) { "Institution name must be 2–180 characters." }
+            require(cleanCode.length in 1..32) { "Institution code must be 1–32 characters." }
             db.collection("colleges").document(id).set(
                 mapOf(
-                    "name" to name.trim(),
-                    "code" to code.trim().uppercase(),
-                    "stateId" to stateId,
-                    "boardId" to boardId,
+                    "name" to cleanName,
+                    "code" to cleanCode,
+                    "stateId" to stateId.trim(),
+                    "boardId" to boardId.trim(),
                     "city" to city.trim().take(100),
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addCategory(name: String, description: String = ""): Result<String> {
+        val cleanName = name.trim().replace(Regex("\\s+"), " ")
+        val code = FormatUtils.toSafeId(cleanName).uppercase().take(48)
+        val id = FormatUtils.toSafeId(cleanName).lowercase().take(64)
+        val path = "categories/$id"
+        return try {
+            val uid = requireUserId()
+            require(cleanName.length in 2..60) { "Category name must be 2–60 characters." }
+            require(code.length >= 2) { "Category name must contain letters or numbers." }
+            db.collection("categories").document(id).set(
+                mapOf(
+                    "name" to cleanName,
+                    "code" to code,
+                    "description" to description.trim().take(240),
+                    "createdBy" to uid,
                     "active" to true,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
@@ -289,22 +325,6 @@ class AcademicCatalogRepository(
             batch1.commit().await()
 
             val batch2 = db.batch()
-            IndiaAcademicCatalogSeed.initialColleges.forEach { college ->
-                batch2.set(
-                    db.collection("colleges").document(college.id),
-                    mapOf(
-                        "name" to college.name,
-                        "code" to college.code,
-                        "stateId" to college.stateId,
-                        "boardId" to college.boardId,
-                        "city" to college.city,
-                        "active" to true,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                )
-                count++
-            }
             IndiaAcademicCatalogSeed.initialBranches.forEach { branch ->
                 batch2.set(
                     db.collection("branches").document(branch.id),

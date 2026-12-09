@@ -8,8 +8,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.diplomastudyhub.core.model.BoardEntity
 import com.diplomastudyhub.core.model.BranchEntity
+import com.diplomastudyhub.core.model.CategoryEntity
 import com.diplomastudyhub.core.model.CollegeEntity
-import com.diplomastudyhub.core.model.MaterialCategory
 import com.diplomastudyhub.core.model.StaffAssignment
 import com.diplomastudyhub.core.model.StateEntity
 import com.diplomastudyhub.core.model.StudyMaterial
@@ -17,6 +17,7 @@ import com.diplomastudyhub.core.model.SubjectEntity
 import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.model.UserRole
 import com.diplomastudyhub.core.model.VisibilityScope
+import com.diplomastudyhub.core.util.FormatUtils
 import com.diplomastudyhub.core.util.UiState
 import com.diplomastudyhub.data.remote.BackendNetworkClient
 import com.diplomastudyhub.data.repository.AcademicCatalogRepository
@@ -96,6 +97,42 @@ class StaffViewModel(
         .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    val categories: StateFlow<List<CategoryEntity>> = catalogRepository.observeActiveCategories()
+        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    fun createCategory(
+        user: UserProfile,
+        name: String,
+        description: String = "",
+        onCreated: (String) -> Unit = {},
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.length < 2) {
+            _statusMessage.value = "Enter a category name (at least 2 characters)."
+            return
+        }
+        val code = FormatUtils.toSafeId(cleanName).uppercase().take(48)
+        viewModelScope.launch {
+            _isUploading.value = true
+            val result = catalogRepository.addCategory(cleanName, description)
+            _isUploading.value = false
+            result.onSuccess { categoryId ->
+                staffAdminRepository.appendAuditLog(
+                    actorRole = user.parsedRole,
+                    action = "CREATE_CATEGORY",
+                    targetType = "category",
+                    targetId = categoryId,
+                    summary = "Created category '$cleanName' ($code)",
+                )
+                _statusMessage.value = "Category '$cleanName' created."
+                onCreated(code)
+            }.onFailure { err ->
+                _statusMessage.value = err.message ?: "Unable to create category."
+            }
+        }
+    }
+
     suspend fun inspectSelectedPdf(context: Context, uri: Uri): SelectedPdfMeta? = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
@@ -137,7 +174,7 @@ class StaffViewModel(
         subjectId: String,
         subjectName: String,
         subjectCode: String,
-        category: MaterialCategory,
+        category: String,
         adminDriveEmail: String = RoleGuard.BOOTSTRAPPED_ADMIN_EMAIL,
         maxUploadSizeMb: Int = 25,
         onComplete: () -> Unit = {},
@@ -146,17 +183,34 @@ class StaffViewModel(
             _statusMessage.value = "Please select a PDF file before uploading."
             return
         }
+        val cleanCategory = category.trim()
+        if (cleanCategory.length < 2) {
+            _statusMessage.value = "Please select or create a category."
+            return
+        }
         val isSuperAdmin = user.parsedRole == UserRole.SUPER_ADMIN
         if (!isSuperAdmin && !RoleGuard.canStaffUploadToBranch(assignment.value, branchId)) {
             _statusMessage.value = "You are not assigned upload permission for this branch."
             return
         }
 
+        val cleanSubjectName = subjectName.trim()
+        val resolvedSubjectId = subjectId.trim().ifBlank {
+            if (cleanSubjectName.length >= 2) {
+                FormatUtils.toSafeId("${branchId}_${cleanSubjectName}_${semester}")
+            } else {
+                ""
+            }
+        }
+        val resolvedSubjectCode = subjectCode.trim().uppercase().ifBlank {
+            FormatUtils.toSafeId(cleanSubjectName).uppercase().take(10)
+        }
+
         val validation = FileUploadValidator.validateMetadataAndFile(
             title = title,
             description = description,
             branchId = branchId,
-            subjectId = subjectId,
+            subjectId = resolvedSubjectId,
             semester = semester,
             visibilityScope = visibilityScope,
             stateId = stateId,
@@ -173,6 +227,8 @@ class StaffViewModel(
             return
         }
 
+        val expectedAdminDrive = adminDriveEmail.trim().lowercase().ifBlank { RoleGuard.BOOTSTRAPPED_ADMIN_EMAIL }
+
         viewModelScope.launch {
             _isUploading.value = true
             val uploadResult = backendClient.uploadPdfToBackend(
@@ -187,37 +243,45 @@ class StaffViewModel(
                 branchId = branchId,
                 branchName = branchName,
                 semester = semester,
-                subjectId = subjectId,
-                subjectName = subjectName,
-                category = category.name,
+                subjectId = resolvedSubjectId,
+                subjectName = cleanSubjectName,
+                category = cleanCategory,
                 title = title,
             )
 
             uploadResult.onFailure { err ->
                 _isUploading.value = false
                 _statusMessage.value = err.message
-                    ?: "Backend PDF upload failed. Deploy the Cloud Run backend and link Admin Gmail Google Drive ($adminDriveEmail)."
+                    ?: "Backend PDF upload failed. Ensure Super Admin Google Drive ($expectedAdminDrive) is linked in Admin Settings."
                 return@launch
             }
 
             val driveResp = uploadResult.getOrThrow()
-            val resolvedOwnerEmail = driveResp.driveOwnerEmail.ifBlank { adminDriveEmail }
+            val resolvedOwnerEmail = driveResp.driveOwnerEmail.trim().lowercase().ifBlank { expectedAdminDrive }
+            // Defense-in-depth: confirm backend stored the PDF in Super Admin's central Drive only
+            if (driveResp.driveOwnerEmail.isNotBlank() && resolvedOwnerEmail != expectedAdminDrive) {
+                _isUploading.value = false
+                _statusMessage.value =
+                    "Upload blocked: destination Drive ($resolvedOwnerEmail) does not match Super Admin Drive ($expectedAdminDrive)."
+                return@launch
+            }
+
             val firestoreResult = materialRepository.submitMaterial(
                 title = title,
                 description = description,
-                category = category,
+                category = cleanCategory,
                 stateId = stateId,
                 boardId = boardId,
                 collegeId = collegeId,
                 branchId = branchId,
                 branchName = branchName,
                 semester = semester,
-                subjectId = subjectId,
-                subjectName = subjectName,
-                subjectCode = subjectCode,
+                subjectId = resolvedSubjectId,
+                subjectName = cleanSubjectName,
+                subjectCode = resolvedSubjectCode,
                 visibilityScope = visibilityScope,
                 driveFileId = driveResp.driveFileId,
-                driveOwnerEmail = resolvedOwnerEmail,
+                driveOwnerEmail = expectedAdminDrive,
                 driveFolderPath = driveResp.folderPath,
                 fileName = driveResp.fileName.ifBlank { selectedPdf.fileName },
                 fileSizeBytes = driveResp.fileSizeBytes.takeIf { it > 0L } ?: selectedPdf.sizeBytes,
@@ -232,12 +296,12 @@ class StaffViewModel(
                     action = if (isSuperAdmin) "ADMIN_PUBLISH_MATERIAL" else "STAFF_SUBMIT_MATERIAL",
                     targetType = "material",
                     targetId = materialId,
-                    summary = "Uploaded '${title.trim()}' to Admin Drive ($resolvedOwnerEmail) for $branchName Sem $semester",
+                    summary = "Uploaded '${title.trim()}' [$cleanCategory] to Super Admin Drive ($expectedAdminDrive) for $branchName Sem $semester",
                 )
                 _statusMessage.value = if (isSuperAdmin) {
-                    "Saved to Admin Drive ($resolvedOwnerEmail) and published immediately."
+                    "Saved to Super Admin Drive ($expectedAdminDrive) and published immediately."
                 } else {
-                    "Saved to Admin Drive ($resolvedOwnerEmail) and submitted for approval (PENDING)."
+                    "Saved to Super Admin Drive ($expectedAdminDrive) and submitted for approval."
                 }
                 onComplete()
             }.onFailure { err ->
@@ -251,7 +315,7 @@ class StaffViewModel(
         material: StudyMaterial,
         newTitle: String,
         newDescription: String,
-        newCategory: MaterialCategory,
+        newCategory: String,
     ) {
         if (!RoleGuard.canStaffEditSubmission(user, material)) {
             _statusMessage.value = "Only pending or rejected submissions owned by you can be edited."

@@ -1,5 +1,7 @@
 package com.diplomastudyhub.student
 
+import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -15,10 +17,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -48,11 +52,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,12 +69,14 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.theme.AccentPalette
@@ -105,14 +114,47 @@ fun StudentShell(
     onOpenAdminPortal: () -> Unit,
     onSignOut: () -> Unit,
 ) {
-    var activeTab by rememberSaveable { mutableStateOf(StudentTab.HOME) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tabBackStack by rememberSaveable { mutableStateOf(listOf(StudentTab.HOME)) }
+    val activeTab = tabBackStack.lastOrNull() ?: StudentTab.HOME
+    var lastHomeBackMs by remember { mutableLongStateOf(0L) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val navigateToTab: (StudentTab) -> Unit = { target ->
+        if (target != activeTab) {
+            tabBackStack = if (target == StudentTab.HOME) {
+                listOf(StudentTab.HOME)
+            } else {
+                (tabBackStack.filterNot { it == target } + target).takeLast(6)
+            }
+        }
+    }
+
+    BackHandler {
+        when {
+            tabBackStack.size > 1 -> tabBackStack = tabBackStack.dropLast(1)
+            activeTab != StudentTab.HOME -> tabBackStack = listOf(StudentTab.HOME)
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastHomeBackMs <= 2000L) {
+                    (context as? Activity)?.finish()
+                } else {
+                    lastHomeBackMs = now
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Press back again to exit")
+                    }
+                }
+            }
+        }
+    }
 
     val states by viewModel.states.collectAsStateWithLifecycle()
     val boards by viewModel.boards.collectAsStateWithLifecycle()
     val colleges by viewModel.colleges.collectAsStateWithLifecycle()
     val branches by viewModel.branches.collectAsStateWithLifecycle()
     val subjects by viewModel.subjects.collectAsStateWithLifecycle()
+    val categories by viewModel.categories.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val bookmarkedIds by viewModel.bookmarkedMaterialIds.collectAsStateWithLifecycle()
@@ -134,7 +176,9 @@ fun StudentShell(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
-        val fontScale = LocalDensity.current.fontScale
+        val density = LocalDensity.current
+        val fontScale = density.fontScale
+        val isImeVisible = WindowInsets.ime.getBottom(density) > 0
         val showBottomLabels = maxWidth >= 340.dp && fontScale <= 1.25f
         val alwaysShowRailLabels = maxHeight >= 480.dp && fontScale <= 1.25f
 
@@ -143,12 +187,12 @@ fun StudentShell(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useNavRail) {
+                if (!useNavRail && !isImeVisible) {
                     FloatingPillNavBar(
                         activeTab = activeTab,
                         bookmarkCount = bookmarks.size,
                         showLabels = showBottomLabels,
-                        onSelectTab = { activeTab = it },
+                        onSelectTab = navigateToTab,
                     )
                 }
             },
@@ -157,7 +201,8 @@ fun StudentShell(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(LocalDesignGradients.current.surfaceGlow)
-                    .padding(innerPadding),
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding),
             ) {
                 if (useNavRail) {
                     NavigationRail(
@@ -175,7 +220,7 @@ fun StudentShell(
                                 val selected = activeTab == tab
                                 NavigationRailItem(
                                     selected = selected,
-                                    onClick = { activeTab = tab },
+                                    onClick = { navigateToTab(tab) },
                                     alwaysShowLabel = alwaysShowRailLabels,
                                     icon = {
                                         if (tab == StudentTab.BOOKMARKS && bookmarks.isNotEmpty()) {
@@ -222,17 +267,17 @@ fun StudentShell(
                             availableUpdateRelease = availableUpdateRelease,
                             onOpenUpdatePopup = onOpenUpdatePopup,
                             onSearchQueryChange = viewModel::updateQuery,
-                            onSearchSubmit = { activeTab = StudentTab.MATERIALS },
+                            onSearchSubmit = { navigateToTab(StudentTab.MATERIALS) },
                             onSelectSemester = viewModel::selectSemesterFilter,
                             onSelectCategory = { category ->
                                 viewModel.selectCategoryFilter(category)
-                                activeTab = StudentTab.MATERIALS
+                                navigateToTab(StudentTab.MATERIALS)
                             },
                             onOpenBranch = { branchId ->
                                 viewModel.selectBranchFilter(branchId)
-                                activeTab = StudentTab.MATERIALS
+                                navigateToTab(StudentTab.MATERIALS)
                             },
-                            onOpenAllMaterials = { activeTab = StudentTab.MATERIALS },
+                            onOpenAllMaterials = { navigateToTab(StudentTab.MATERIALS) },
                             onOpenMaterialPdf = onOpenMaterialPdf,
                             onToggleBookmark = viewModel::toggleBookmark,
                             onOpenNotifications = onOpenNotifications,
@@ -246,12 +291,12 @@ fun StudentShell(
                                 viewModel.selectBranchFilter(branchId)
                                 viewModel.selectSemesterFilter(sem)
                                 viewModel.selectSubjectFilter(subId)
-                                activeTab = StudentTab.MATERIALS
+                                navigateToTab(StudentTab.MATERIALS)
                             },
                             onSelectBranchMaterials = { branchId, sem ->
                                 viewModel.selectBranchFilter(branchId)
                                 viewModel.selectSemesterFilter(sem)
-                                activeTab = StudentTab.MATERIALS
+                                navigateToTab(StudentTab.MATERIALS)
                             },
                         )
 
@@ -262,12 +307,14 @@ fun StudentShell(
                             subjects = subjects,
                             boards = boards,
                             colleges = colleges,
+                            customCategories = categories,
                             bookmarkedIds = bookmarkedIds,
                             onQueryChange = viewModel::updateQuery,
                             onBranchSelect = viewModel::selectBranchFilter,
                             onSemesterSelect = viewModel::selectSemesterFilter,
                             onSubjectSelect = viewModel::selectSubjectFilter,
                             onCategorySelect = viewModel::selectCategoryFilter,
+                            onCategoryCodeSelect = viewModel::selectCategoryCode,
                             onBoardSelect = viewModel::selectBoardFilter,
                             onCollegeSelect = viewModel::selectCollegeFilter,
                             onClearFilters = viewModel::clearFilters,
@@ -280,7 +327,7 @@ fun StudentShell(
                             bookmarks = bookmarks,
                             onOpenMaterialById = onOpenMaterialById,
                             onRemoveBookmark = viewModel::removeBookmark,
-                            onBrowseMaterials = { activeTab = StudentTab.MATERIALS },
+                            onBrowseMaterials = { navigateToTab(StudentTab.MATERIALS) },
                         )
 
                         StudentTab.PROFILE -> StudentProfileScreen(
@@ -295,7 +342,29 @@ fun StudentShell(
                             availableUpdateRelease = availableUpdateRelease,
                             onOpenUpdatePopup = onOpenUpdatePopup,
                             onCheckForUpdates = onCheckForUpdates,
-                            onSavePreferences = viewModel::updateAcademicPreferences,
+                            onSavePreferences = { name, stateId, boardId, collegeId, branchId, sem ->
+                                viewModel.updateAcademicPreferences(
+                                    displayName = name,
+                                    stateId = stateId,
+                                    boardId = boardId,
+                                    collegeId = collegeId,
+                                    branchId = branchId,
+                                    semester = sem,
+                                )
+                            },
+                            onSaveDetailedProfile = { name, mobile, collegeId, collegeName, branchId, courseName, sem ->
+                                viewModel.updateAcademicPreferences(
+                                    displayName = name,
+                                    stateId = "",
+                                    boardId = "",
+                                    collegeId = collegeId,
+                                    branchId = branchId,
+                                    semester = sem,
+                                    mobileNumber = mobile,
+                                    collegeName = collegeName,
+                                    courseName = courseName,
+                                )
+                            },
                             onThemeChange = onThemeChange,
                             onAccentPaletteChange = onAccentPaletteChange,
                             onOpenNotifications = onOpenNotifications,
@@ -362,7 +431,7 @@ private fun FloatingPillNavBar(
                         .clip(RoundedCornerShape(20.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
+                            indication = ripple(color = MaterialTheme.colorScheme.primary),
                             onClick = { onSelectTab(tab) },
                         )
                         .padding(vertical = 4.dp)

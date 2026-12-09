@@ -436,8 +436,9 @@ class ResponsiveUiRobolectricTest {
                         config = AppConfig(githubRepo = "example/diploma-study-hub"),
                         driveStatus = null,
                         isBusy = false,
-                        onConnectAdminDrive = {},
-                        onVerifyAdminDrive = {},
+                        onConnectAdminDrive = { _, _ -> },
+                        onVerifyAdminDrive = { _ -> },
+                        onTestBackend = { _ -> },
                         onSave = { _, _, _, _, _, _, _ -> },
                     )
                 }

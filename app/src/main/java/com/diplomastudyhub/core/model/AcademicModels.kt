@@ -87,6 +87,19 @@ data class SubjectEntity(
 
 @Keep
 @IgnoreExtraProperties
+data class CategoryEntity(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val code: String = "",
+    val description: String = "",
+    val createdBy: String = "",
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
 data class StudyMaterial(
     @DocumentId val id: String = "",
     val title: String = "",
@@ -119,6 +132,9 @@ data class StudyMaterial(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     val parsedCategory: MaterialCategory get() = MaterialCategory.fromRaw(category)
+    val categoryDisplayLabel: String
+        get() = MaterialCategory.entries.firstOrNull { it.name == category }?.shortLabel
+            ?: category.replace('_', ' ').trim().ifBlank { MaterialCategory.NOTES.shortLabel }
     val parsedStatus: MaterialStatus get() = MaterialStatus.fromRaw(status)
     val parsedVisibility: VisibilityScope get() = VisibilityScope.fromRaw(visibilityScope)
 }
@@ -137,6 +153,9 @@ data class BookmarkEntity(
     @ServerTimestamp val createdAt: Timestamp? = null,
 ) {
     val parsedCategory: MaterialCategory get() = MaterialCategory.fromRaw(category)
+    val categoryDisplayLabel: String
+        get() = MaterialCategory.entries.firstOrNull { it.name == category }?.shortLabel
+            ?: category.replace('_', ' ').trim().ifBlank { MaterialCategory.NOTES.shortLabel }
 }
 
 @Keep

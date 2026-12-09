@@ -57,21 +57,50 @@ export async function requireAuthenticatedUser(
     }
 
     const data = userDoc.data() ?? {};
+    let assignedStateIds = Array.isArray(data.assignedStateIds) ? data.assignedStateIds.map(String) : [];
+    let assignedBoardIds = Array.isArray(data.assignedBoardIds) ? data.assignedBoardIds.map(String) : [];
+    let assignedCollegeIds = Array.isArray(data.assignedCollegeIds) ? data.assignedCollegeIds.map(String) : [];
+    let assignedBranchIds = Array.isArray(data.assignedBranchIds) ? data.assignedBranchIds.map(String) : [];
+
+    const role = (data.role as UserRole) ?? 'STUDENT';
+    if (role === 'STAFF') {
+      const assignmentDoc = await db.collection('staffAssignments').doc(decoded.uid).get();
+      if (assignmentDoc.exists) {
+        const assignment = assignmentDoc.data() ?? {};
+        if (assignment.active === false) {
+          res.status(403).json({ error: 'Staff access has been disabled by Super Admin' });
+          return;
+        }
+        if (Array.isArray(assignment.stateIds)) {
+          assignedStateIds = Array.from(new Set([...assignedStateIds, ...assignment.stateIds.map(String)]));
+        }
+        if (Array.isArray(assignment.boardIds)) {
+          assignedBoardIds = Array.from(new Set([...assignedBoardIds, ...assignment.boardIds.map(String)]));
+        }
+        if (Array.isArray(assignment.collegeIds)) {
+          assignedCollegeIds = Array.from(new Set([...assignedCollegeIds, ...assignment.collegeIds.map(String)]));
+        }
+        if (Array.isArray(assignment.branchIds)) {
+          assignedBranchIds = Array.from(new Set([...assignedBranchIds, ...assignment.branchIds.map(String)]));
+        }
+      }
+    }
+
     const profile: AuthUserProfile = {
       uid: decoded.uid,
       email: String(data.email ?? decoded.email ?? ''),
       displayName: String(data.displayName ?? decoded.name ?? ''),
-      role: (data.role as UserRole) ?? 'STUDENT',
+      role,
       active: Boolean(data.active),
       emailVerified: Boolean(decoded.email_verified),
       appCheckVerified,
       selectedStateId: String(data.selectedStateId ?? ''),
       selectedBoardId: String(data.selectedBoardId ?? ''),
       selectedCollegeId: String(data.selectedCollegeId ?? ''),
-      assignedStateIds: Array.isArray(data.assignedStateIds) ? data.assignedStateIds.map(String) : [],
-      assignedBoardIds: Array.isArray(data.assignedBoardIds) ? data.assignedBoardIds.map(String) : [],
-      assignedCollegeIds: Array.isArray(data.assignedCollegeIds) ? data.assignedCollegeIds.map(String) : [],
-      assignedBranchIds: Array.isArray(data.assignedBranchIds) ? data.assignedBranchIds.map(String) : [],
+      assignedStateIds,
+      assignedBoardIds,
+      assignedCollegeIds,
+      assignedBranchIds,
     };
 
     if (!profile.active) {

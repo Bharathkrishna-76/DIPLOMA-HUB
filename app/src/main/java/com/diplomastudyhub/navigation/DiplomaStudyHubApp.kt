@@ -32,6 +32,7 @@ import com.diplomastudyhub.admin.AdminViewModel
 import com.diplomastudyhub.authentication.AccountSuspendedScreen
 import com.diplomastudyhub.authentication.AuthScreen
 import com.diplomastudyhub.authentication.OnboardingScreen
+import com.diplomastudyhub.authentication.RoleAccessDeniedScreen
 import com.diplomastudyhub.authentication.authStateFlow
 import com.diplomastudyhub.authentication.signOutUser
 import com.diplomastudyhub.core.model.UserProfile
@@ -81,6 +82,8 @@ fun DiplomaStudyHubApp(container: AppContainer) {
         .collectAsStateWithLifecycle(initialValue = AccentPalette.AURORA)
     val scope = rememberCoroutineScope()
     var showSplash by rememberSaveable { mutableStateOf(true) }
+    var selectedLoginRole by rememberSaveable { mutableStateOf(UserRole.STUDENT) }
+    var requestedPortalRole by rememberSaveable { mutableStateOf<UserRole?>(null) }
 
     LaunchedEffect(Unit) {
         if (showSplash) {
@@ -132,7 +135,13 @@ fun DiplomaStudyHubApp(container: AppContainer) {
             } else {
                 val user = currentUser
                 if (user == null) {
-                    AuthScreen(onAuthSuccess = {})
+                    AuthScreen(
+                        selectedRole = selectedLoginRole,
+                        onSelectRole = { selectedLoginRole = it },
+                        onAuthSuccess = { chosenRole ->
+                            requestedPortalRole = chosenRole
+                        },
+                    )
                 } else {
                     key(user.uid) {
                         AuthenticatedWorkspace(
@@ -141,6 +150,8 @@ fun DiplomaStudyHubApp(container: AppContainer) {
                             appUpdateViewModel = appUpdateViewModel,
                             themePreference = themePreference,
                             accentPalette = accentPalette,
+                            requestedPortalRole = requestedPortalRole,
+                            onClearRequestedRole = { requestedPortalRole = null },
                             onThemeChange = { pref ->
                                 scope.launch { container.preferencesDataStore.setThemePreference(pref) }
                             },
@@ -182,6 +193,8 @@ private fun AuthenticatedWorkspace(
     appUpdateViewModel: AppUpdateViewModel,
     themePreference: ThemePreference,
     accentPalette: AccentPalette,
+    requestedPortalRole: UserRole?,
+    onClearRequestedRole: () -> Unit,
     onThemeChange: (ThemePreference) -> Unit,
     onAccentPaletteChange: (AccentPalette) -> Unit,
 ) {
@@ -264,6 +277,33 @@ private fun AuthenticatedWorkspace(
         return
     }
 
+    // Enforce role-based login gate: Staff and Super Admin portals strictly require authorization,
+    // while any student can immediately continue into the Student Hub.
+    if (requestedPortalRole == UserRole.STAFF && !RoleGuard.canAccessStaffDashboard(profile)) {
+        RoleAccessDeniedScreen(
+            requestedRole = UserRole.STAFF,
+            userEmail = profile.email,
+            onContinueAsStudent = onClearRequestedRole,
+            onSignOut = {
+                onClearRequestedRole()
+                handleSignOut()
+            },
+        )
+        return
+    }
+    if (requestedPortalRole == UserRole.SUPER_ADMIN && !RoleGuard.canAccessAdminDashboard(profile)) {
+        RoleAccessDeniedScreen(
+            requestedRole = UserRole.SUPER_ADMIN,
+            userEmail = profile.email,
+            onContinueAsStudent = onClearRequestedRole,
+            onSignOut = {
+                onClearRequestedRole()
+                handleSignOut()
+            },
+        )
+        return
+    }
+
     // Keyed per authenticated user UID so account switching recreates ViewModels cleanly
     val studentViewModel: StudentViewModel = viewModel(
         key = "student_${profile.uid}",
@@ -338,7 +378,27 @@ private fun AuthenticatedWorkspace(
             isSaving = isSaving,
             errorMessage = msg,
             onSavePreferences = { name, stateId, boardId, collegeId, branchId, sem ->
-                studentViewModel.updateAcademicPreferences(name, stateId, boardId, collegeId, branchId, sem)
+                studentViewModel.updateAcademicPreferences(
+                    displayName = name,
+                    stateId = stateId,
+                    boardId = boardId,
+                    collegeId = collegeId,
+                    branchId = branchId,
+                    semester = sem,
+                )
+            },
+            onSaveDetailedProfile = { name, mobileNumber, collegeId, collegeName, branchId, courseName, sem ->
+                studentViewModel.updateAcademicPreferences(
+                    displayName = name,
+                    stateId = "",
+                    boardId = "",
+                    collegeId = collegeId,
+                    branchId = branchId,
+                    semester = sem,
+                    mobileNumber = mobileNumber,
+                    collegeName = collegeName,
+                    courseName = courseName,
+                )
             },
             onSkip = {
                 studentViewModel.updateAcademicPreferences(
@@ -348,30 +408,51 @@ private fun AuthenticatedWorkspace(
                     collegeId = profile.collegeId,
                     branchId = profile.branchId,
                     semester = profile.semester,
+                    mobileNumber = profile.mobileNumber,
+                    collegeName = profile.collegeName,
+                    courseName = profile.courseName,
                 )
             },
         )
         return
     }
 
-    var activePortal by rememberSaveable {
-        mutableStateOf(
-            when (profile.parsedRole) {
+    val initialPortal = remember(profile.role, requestedPortalRole) {
+        when (requestedPortalRole) {
+            UserRole.STUDENT -> ActivePortal.STUDENT
+            UserRole.STAFF -> if (RoleGuard.canAccessStaffDashboard(profile)) ActivePortal.STAFF else ActivePortal.STUDENT
+            UserRole.SUPER_ADMIN -> if (RoleGuard.canAccessAdminDashboard(profile)) ActivePortal.ADMIN else ActivePortal.STUDENT
+            null -> when (profile.parsedRole) {
                 UserRole.SUPER_ADMIN -> ActivePortal.ADMIN
                 UserRole.STAFF -> ActivePortal.STAFF
                 UserRole.STUDENT -> ActivePortal.STUDENT
             }
-        )
+        }
     }
-    var previousPortal by rememberSaveable { mutableStateOf(ActivePortal.STUDENT) }
+    var portalStack by rememberSaveable(profile.role, requestedPortalRole) {
+        mutableStateOf(listOf(initialPortal))
+    }
+    val activePortal = portalStack.lastOrNull() ?: ActivePortal.STUDENT
     var activePdfId by rememberSaveable { mutableStateOf("") }
     var activePdfTitle by rememberSaveable { mutableStateOf("") }
 
+    val navigateToPortal: (ActivePortal) -> Unit = { next ->
+        if (portalStack.lastOrNull() != next) {
+            portalStack = portalStack + next
+        }
+    }
+    val popPortal: () -> Unit = {
+        portalStack = when {
+            portalStack.size > 1 -> portalStack.dropLast(1)
+            activePortal != ActivePortal.STUDENT -> listOf(ActivePortal.STUDENT)
+            else -> portalStack
+        }
+    }
+
     val openPdf: (String, String) -> Unit = { materialId, title ->
-        previousPortal = activePortal
         activePdfId = materialId
         activePdfTitle = title
-        activePortal = ActivePortal.PDF_VIEWER
+        navigateToPortal(ActivePortal.PDF_VIEWER)
     }
 
     when (activePortal) {
@@ -380,7 +461,7 @@ private fun AuthenticatedWorkspace(
                 materialId = activePdfId,
                 documentTitle = activePdfTitle,
                 backendClient = container.backendClient,
-                onBack = { activePortal = previousPortal },
+                onBack = popPortal,
             )
         }
 
@@ -389,13 +470,13 @@ private fun AuthenticatedWorkspace(
             NotificationCenterScreen(
                 notifications = notifications,
                 onOpenMaterial = openPdf,
-                onBack = { activePortal = previousPortal },
+                onBack = popPortal,
             )
         }
 
         ActivePortal.STAFF -> {
             if (!RoleGuard.canAccessStaffDashboard(profile)) {
-                activePortal = ActivePortal.STUDENT
+                portalStack = listOf(ActivePortal.STUDENT)
             } else {
                 val staffViewModel: StaffViewModel = viewModel(
                     key = "staff_${profile.uid}",
@@ -417,7 +498,7 @@ private fun AuthenticatedWorkspace(
                     adminDriveEmail = appConfig.adminDriveEmail.ifBlank { RoleGuard.BOOTSTRAPPED_ADMIN_EMAIL },
                     maxUploadSizeMb = appConfig.maxUploadSizeMb,
                     onOpenMaterialPdf = { mat -> openPdf(mat.id, mat.title) },
-                    onBackToStudentHub = { activePortal = ActivePortal.STUDENT },
+                    onBackToStudentHub = popPortal,
                     onSignOut = handleSignOut,
                     onCheckForUpdates = manualUpdateCheck,
                 )
@@ -426,7 +507,7 @@ private fun AuthenticatedWorkspace(
 
         ActivePortal.ADMIN -> {
             if (!RoleGuard.canAccessAdminDashboard(profile)) {
-                activePortal = ActivePortal.STUDENT
+                portalStack = listOf(ActivePortal.STUDENT)
             } else {
                 val adminViewModel: AdminViewModel = viewModel(
                     key = "admin_${profile.uid}",
@@ -447,8 +528,8 @@ private fun AuthenticatedWorkspace(
                     adminUser = profile,
                     viewModel = adminViewModel,
                     onOpenMaterialPdf = { mat -> openPdf(mat.id, mat.title) },
-                    onOpenDirectUpload = { activePortal = ActivePortal.STAFF },
-                    onBackToStudentHub = { activePortal = ActivePortal.STUDENT },
+                    onOpenDirectUpload = { navigateToPortal(ActivePortal.STAFF) },
+                    onBackToStudentHub = popPortal,
                     onCheckForUpdates = manualUpdateCheck,
                 )
             }
@@ -467,15 +548,12 @@ private fun AuthenticatedWorkspace(
                 onAccentPaletteChange = onAccentPaletteChange,
                 onOpenMaterialPdf = { mat -> openPdf(mat.id, mat.title) },
                 onOpenMaterialById = openPdf,
-                onOpenNotifications = {
-                    previousPortal = ActivePortal.STUDENT
-                    activePortal = ActivePortal.NOTIFICATIONS
-                },
+                onOpenNotifications = { navigateToPortal(ActivePortal.NOTIFICATIONS) },
                 onOpenStaffPortal = {
-                    if (RoleGuard.canAccessStaffDashboard(profile)) activePortal = ActivePortal.STAFF
+                    if (RoleGuard.canAccessStaffDashboard(profile)) navigateToPortal(ActivePortal.STAFF)
                 },
                 onOpenAdminPortal = {
-                    if (RoleGuard.canAccessAdminDashboard(profile)) activePortal = ActivePortal.ADMIN
+                    if (RoleGuard.canAccessAdminDashboard(profile)) navigateToPortal(ActivePortal.ADMIN)
                 },
                 onSignOut = handleSignOut,
             )

@@ -387,3 +387,236 @@ test("Bookmarks isolation: Student manages only own bookmarks on existing materi
   // Owner delete succeeds
   await assertSucceeds(studentADb.collection("bookmarks").doc(bmId).delete());
 });
+
+test("Verified Gmail Staff Invites: Super Admin approves valid Gmail; non-Gmail and unverified claims are blocked", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  const staffGmail = "prof.verma@gmail.com";
+  const newStaffUid = "staff_invited_404";
+
+  // Super Admin approves a verified Gmail invite -> succeeds
+  await assertSucceeds(
+    adminDb.collection("staffInvites").doc(staffGmail).set({
+      email: staffGmail,
+      displayName: "Prof. Verma",
+      branchIds: ["cse", "ece"],
+      gmailVerified: true,
+      status: "APPROVED",
+      invitedBy: ADMIN_UID,
+      claimedByUid: "",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Non-Gmail address is rejected even for Super Admin
+  await assertFails(
+    adminDb.collection("staffInvites").doc("prof.verma@yahoo.com").set({
+      email: "prof.verma@yahoo.com",
+      displayName: "Prof. Verma",
+      branchIds: ["cse"],
+      gmailVerified: true,
+      status: "APPROVED",
+      invitedBy: ADMIN_UID,
+      claimedByUid: "",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Unverified Gmail invite (gmailVerified: false) is rejected
+  await assertFails(
+    adminDb.collection("staffInvites").doc("unverified.user@gmail.com").set({
+      email: "unverified.user@gmail.com",
+      displayName: "Unverified",
+      branchIds: ["cse"],
+      gmailVerified: false,
+      status: "APPROVED",
+      invitedBy: ADMIN_UID,
+      claimedByUid: "",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Student cannot create or list staffInvites
+  const studentDb = testEnv
+    .authenticatedContext(STUDENT_A_UID, { email: "randomstudent@gmail.com", email_verified: true })
+    .firestore();
+  await assertFails(studentDb.collection("staffInvites").get());
+  await assertFails(studentDb.collection("staffInvites").doc(staffGmail).get());
+
+  // Unverified token with matching Gmail CANNOT claim STAFF role
+  const unverifiedClaimerDb = testEnv
+    .authenticatedContext("spoof_staff_uid", { email: staffGmail, email_verified: false })
+    .firestore();
+  await assertFails(
+    unverifiedClaimerDb.collection("users").doc("spoof_staff_uid").set(
+      validUserPayload("spoof_staff_uid", staffGmail, "STAFF", true)
+    )
+  );
+
+  // Verified Google Sign-In matching APPROVED invite claims STAFF role, initial assignment, and marks invite CLAIMED
+  const invitedStaffDb = testEnv
+    .authenticatedContext(newStaffUid, { email: staffGmail, email_verified: true })
+    .firestore();
+
+  await assertSucceeds(invitedStaffDb.collection("staffInvites").doc(staffGmail).get());
+  await assertSucceeds(
+    invitedStaffDb.collection("users").doc(newStaffUid).set(
+      validUserPayload(newStaffUid, staffGmail, "STAFF", true)
+    )
+  );
+  await assertSucceeds(
+    invitedStaffDb.collection("staffAssignments").doc(newStaffUid).set({
+      staffUid: newStaffUid,
+      staffName: "Prof. Verma",
+      staffEmail: staffGmail,
+      stateIds: [],
+      boardIds: [],
+      collegeIds: [],
+      branchIds: ["cse", "ece"],
+      canEditOwnPending: true,
+      canReplaceOwn: true,
+      active: true,
+      assignedBy: ADMIN_UID,
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    invitedStaffDb.collection("staffInvites").doc(staffGmail).update({
+      status: "CLAIMED",
+      claimedByUid: newStaffUid,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Uninvited Student CANNOT self-promote to STAFF via update
+  await assertSucceeds(
+    studentDb.collection("users").doc(STUDENT_A_UID).set(
+      validUserPayload(STUDENT_A_UID, "randomstudent@gmail.com", "STUDENT", true)
+    )
+  );
+  await assertFails(
+    studentDb.collection("users").doc(STUDENT_A_UID).update({
+      role: "STAFF",
+      onboardingCompleted: true,
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("Custom categories, optional institutions, and student detailed profile fields", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const studentDb = testEnv
+    .authenticatedContext(STUDENT_A_UID, { email: "studentA@gmail.com", email_verified: true })
+    .firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_UID).set(
+      validUserPayload(STAFF_UID, "staff@gmail.com", "STAFF", true)
+    );
+    await db.collection("staffAssignments").doc(STAFF_UID).set({
+      staffUid: STAFF_UID,
+      staffName: "Prof. Sharma",
+      staffEmail: "staff@gmail.com",
+      stateIds: [],
+      boardIds: [],
+      collegeIds: [],
+      branchIds: ["cse"],
+      canEditOwnPending: true,
+      canReplaceOwn: true,
+      active: true,
+      assignedBy: ADMIN_UID,
+      createdAt: pastDate(20000),
+      updatedAt: pastDate(20000),
+    });
+  });
+
+  const staffDb = testEnv
+    .authenticatedContext(STAFF_UID, { email: "staff@gmail.com", email_verified: true })
+    .firestore();
+
+  // Admin can add optional institution without stateId/boardId
+  await assertSucceeds(
+    adminDb.collection("colleges").doc("inst_demo").set({
+      name: "Central Technical Institute",
+      code: "CTI",
+      stateId: "",
+      boardId: "",
+      city: "Metro",
+      active: true,
+      createdAt: pastDate(3000),
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Admin and Active Staff can create custom categories; Students cannot
+  await assertSucceeds(
+    adminDb.collection("categories").doc("formula_sheets").set({
+      name: "Formula Sheets",
+      code: "FORMULA_SHEETS",
+      description: "Quick revision formulas",
+      createdBy: ADMIN_UID,
+      active: true,
+      createdAt: pastDate(3000),
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    staffDb.collection("categories").doc("micro_projects").set({
+      name: "Micro Projects",
+      code: "MICRO_PROJECTS",
+      description: "Project guidelines",
+      createdBy: STAFF_UID,
+      active: true,
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    studentDb.collection("categories").doc("student_cat").set({
+      name: "Student Cat",
+      code: "STUDENT_CAT",
+      description: "",
+      createdBy: STUDENT_A_UID,
+      active: true,
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Staff can submit material using a custom category
+  await assertSucceeds(
+    staffDb.collection("materials").doc("mat_custom_cat").set({
+      ...validMaterialPayload(STAFF_UID, "PENDING", "cse"),
+      category: "MICRO_PROJECTS",
+    })
+  );
+
+  // Student can save first-time detailed profile (mobileNumber, collegeName, courseName)
+  await assertSucceeds(
+    studentDb.collection("users").doc(STUDENT_A_UID).set(
+      validUserPayload(STUDENT_A_UID, "studentA@gmail.com", "STUDENT", true)
+    )
+  );
+  await assertSucceeds(
+    studentDb.collection("users").doc(STUDENT_A_UID).update({
+      displayName: "Aarav Kumar",
+      mobileNumber: "9876543210",
+      collegeName: "Central Technical Institute",
+      courseName: "Diploma in Computer Science",
+      semester: 4,
+      onboardingCompleted: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+

@@ -122,7 +122,7 @@ class MaterialRepository(
     suspend fun submitMaterial(
         title: String,
         description: String,
-        category: MaterialCategory,
+        category: String,
         stateId: String,
         boardId: String,
         collegeId: String,
@@ -146,10 +146,11 @@ class MaterialRepository(
         return try {
             val uid = requireUserId()
             val status = if (publishImmediatelyAsAdmin) MaterialStatus.PUBLISHED.name else MaterialStatus.PENDING.name
+            val safeCategory = category.trim().take(60).ifBlank { MaterialCategory.NOTES.name }
             val payload = mapOf(
                 "title" to title.trim().take(200),
                 "description" to description.trim().take(2000),
-                "category" to category.name,
+                "category" to safeCategory,
                 "stateId" to stateId,
                 "boardId" to boardId,
                 "collegeId" to collegeId,
@@ -192,7 +193,7 @@ class MaterialRepository(
         materialId: String,
         title: String,
         description: String,
-        category: MaterialCategory,
+        category: String,
         driveFileId: String,
         fileName: String,
         fileSizeBytes: Long,
@@ -200,11 +201,12 @@ class MaterialRepository(
         val path = "materials/$materialId"
         return try {
             requireUserId()
+            val safeCategory = category.trim().take(60).ifBlank { MaterialCategory.NOTES.name }
             db.collection("materials").document(materialId).update(
                 mapOf(
                     "title" to title.trim().take(200),
                     "description" to description.trim().take(2000),
-                    "category" to category.name,
+                    "category" to safeCategory,
                     "driveFileId" to driveFileId.take(256),
                     "fileName" to fileName.trim().take(255),
                     "fileSizeBytes" to fileSizeBytes.coerceIn(0L, 104_857_600L),

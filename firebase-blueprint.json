@@ -14,6 +14,9 @@
         "stateId": { "type": "string", "description": "Preferred state/UT ID" },
         "boardId": { "type": "string", "description": "Preferred diploma education board ID" },
         "collegeId": { "type": "string", "description": "Preferred college ID" },
+        "collegeName": { "type": "string", "description": "Optional student college or institute name" },
+        "courseName": { "type": "string", "description": "Student course or diploma program name" },
+        "mobileNumber": { "type": "string", "description": "Student mobile contact number" },
         "branchId": { "type": "string", "description": "Preferred engineering branch ID" },
         "semester": { "type": "integer", "description": "Preferred semester (1-8)" },
         "onboardingCompleted": { "type": "boolean", "description": "Whether initial academic onboarding is done" },
@@ -124,6 +127,21 @@
       },
       "required": ["name", "code", "branchId", "semester", "boardId", "active", "createdAt", "updatedAt"]
     },
+    "CategoryEntity": {
+      "title": "CategoryEntity",
+      "description": "Custom document category created by Super Admin or Staff.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "description": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "description", "createdBy", "active", "createdAt", "updatedAt"]
+    },
     "StudyMaterial": {
       "title": "StudyMaterial",
       "description": "Educational PDF document metadata referencing private Google Drive file ID.",
@@ -131,7 +149,7 @@
       "properties": {
         "title": { "type": "string" },
         "description": { "type": "string" },
-        "category": { "type": "string", "enum": ["NOTES", "PREVIOUS_PAPER", "IMPORTANT_QUESTIONS", "MODEL_PAPER", "LAB_MANUAL", "ASSIGNMENT", "OTHER"] },
+        "category": { "type": "string", "description": "Built-in or custom document category code" },
         "stateId": { "type": "string" },
         "boardId": { "type": "string" },
         "collegeId": { "type": "string" },
@@ -243,6 +261,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["maintenanceMode", "minAppVersionCode", "maxUploadSizeMb", "backendBaseUrl", "announcementsEnabled", "updatedBy", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Super-Admin-verified Gmail pre-approval granting Staff role on verified Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "branchIds": { "type": "array", "items": { "type": "string" } },
+        "gmailVerified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["APPROVED", "CLAIMED", "REVOKED"] },
+        "invitedBy": { "type": "string" },
+        "claimedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "branchIds", "gmailVerified", "status", "invitedBy", "claimedByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -278,6 +313,10 @@
       "schema": { "$ref": "#/entities/SubjectEntity" },
       "description": "Subjects mapped to branches, semesters, and boards"
     },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CategoryEntity" },
+      "description": "Custom document categories created by Super Admin and active Staff"
+    },
     "/materials/{materialId}": {
       "schema": { "$ref": "#/entities/StudyMaterial" },
       "description": "Educational PDF study materials with approval workflow"
@@ -285,6 +324,10 @@
     "/staffAssignments/{assignmentId}": {
       "schema": { "$ref": "#/entities/StaffAssignment" },
       "description": "Staff branch/board/college upload permissions keyed by staffUid"
+    },
+    "/staffInvites/{inviteEmail}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Verified Gmail Staff access approvals managed by Super Admin"
     },
     "/bookmarks/{bookmarkId}": {
       "schema": { "$ref": "#/entities/BookmarkEntity" },

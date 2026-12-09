@@ -19,6 +19,21 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function resolveDriveRedirectUri(req: Request, configuredUri: string): string {
+  if (process.env.GOOGLE_DRIVE_REDIRECT_URI?.trim()) {
+    return configuredUri;
+  }
+  const host = (req.header('x-forwarded-host') || req.header('host') || '').trim();
+  if (!host) {
+    return configuredUri;
+  }
+  const protoHeader = (req.header('x-forwarded-proto') || req.protocol || 'https')
+    .split(',')[0]
+    .trim();
+  const proto = host.startsWith('localhost') || host.startsWith('127.0.0.1') ? protoHeader : 'https';
+  return `${proto}://${host}/api/v1/admin/drive/oauth-callback`;
+}
+
 const createStaffSchema = z.object({
   email: z.string().email(),
   displayName: z.string().min(2).max(120),
@@ -95,7 +110,8 @@ adminRouter.post(
         String(configSnap.data()?.adminDriveEmail ?? '').trim() ||
         secrets.adminDriveEmail;
 
-      const result = await generateAdminDriveConnectUrl(req.authUser!.uid, targetEmail);
+      const redirectUri = resolveDriveRedirectUri(req, secrets.driveRedirectUri);
+      const result = await generateAdminDriveConnectUrl(req.authUser!.uid, targetEmail, redirectUri);
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: 'Unable to create Admin Drive OAuth URL', detail: (err as Error).message });
@@ -125,9 +141,11 @@ adminRouter.get('/drive/oauth-callback', async (req: Request, res: Response): Pr
 
   try {
     const secrets = await loadBackendSecrets();
+    const redirectUri = resolveDriveRedirectUri(req, secrets.driveRedirectUri);
     const { status, adminUid, savedToSecretManager } = await completeAdminDriveOAuthCallback(
       code,
       state,
+      redirectUri,
     );
     const db = getAppFirestore(secrets.firestoreDatabaseId);
 

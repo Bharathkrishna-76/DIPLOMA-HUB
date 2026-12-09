@@ -90,7 +90,10 @@ data class UserProfile(
     val stateId: String = "",
     val boardId: String = "",
     val collegeId: String = "",
+    val collegeName: String = "",
     val branchId: String = "",
+    val courseName: String = "",
+    val mobileNumber: String = "",
     val semester: Int = 1,
     val onboardingCompleted: Boolean = false,
     val fcmToken: String? = null,
@@ -118,6 +121,34 @@ data class StaffAssignment(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
+
+enum class StaffInviteStatus(val displayLabel: String) {
+    APPROVED("Verified & Pending Sign-In"),
+    CLAIMED("Active Staff"),
+    REVOKED("Revoked");
+
+    companion object {
+        fun fromRaw(raw: String?): StaffInviteStatus =
+            entries.firstOrNull { it.name == raw } ?: APPROVED
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class StaffInvite(
+    @DocumentId val id: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val branchIds: List<String> = emptyList(),
+    val gmailVerified: Boolean = true,
+    val status: String = StaffInviteStatus.APPROVED.name,
+    val invitedBy: String = "",
+    val claimedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val parsedStatus: StaffInviteStatus get() = StaffInviteStatus.fromRaw(status)
+}
 
 @Keep
 @IgnoreExtraProperties

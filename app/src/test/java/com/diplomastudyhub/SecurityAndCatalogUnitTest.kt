@@ -9,6 +9,8 @@ import com.diplomastudyhub.core.model.UserRole
 import com.diplomastudyhub.core.model.VisibilityScope
 import com.diplomastudyhub.core.util.IndiaAcademicCatalogSeed
 import com.diplomastudyhub.security.FileUploadValidator
+import com.diplomastudyhub.security.GmailValidationResult
+import com.diplomastudyhub.security.GmailVerifier
 import com.diplomastudyhub.security.RoleGuard
 import com.diplomastudyhub.updater.GitHubReleaseUpdater
 import com.diplomastudyhub.updater.SemVerComparator
@@ -217,5 +219,24 @@ class SecurityAndCatalogUnitTest {
             GitHubReleaseUpdater.parseExpectedSha256("$sampleHash  diploma-study-hub-v1.1.0.apk\n"),
         )
         assertNull(GitHubReleaseUpdater.parseExpectedSha256("not-a-valid-hash"))
+    }
+
+    @Test
+    fun gmailVerifierEnforcesStrictGmailAddressesAndNormalization() {
+        val valid = GmailVerifier.validateGmail("  Prof.Kulkarni2026@Gmail.COM ")
+        assertTrue(valid is GmailValidationResult.Valid)
+        assertEquals("prof.kulkarni2026@gmail.com", (valid as GmailValidationResult.Valid).normalizedEmail)
+
+        val googlemail = GmailVerifier.validateGmail("faculty.cse@googlemail.com")
+        assertTrue(googlemail is GmailValidationResult.Valid)
+        assertEquals("faculty.cse@gmail.com", (googlemail as GmailValidationResult.Valid).normalizedEmail)
+
+        assertTrue(GmailVerifier.validateGmail("") is GmailValidationResult.Invalid)
+        assertTrue(GmailVerifier.validateGmail("prof@yahoo.com") is GmailValidationResult.Invalid)
+        assertTrue(GmailVerifier.validateGmail("prof@college.edu.in") is GmailValidationResult.Invalid)
+        assertTrue(GmailVerifier.validateGmail("short@gmail.com") is GmailValidationResult.Invalid)
+        assertTrue(GmailVerifier.validateGmail("bad..dots@gmail.com") is GmailValidationResult.Invalid)
+        assertTrue(GmailVerifier.validateGmail(".leadingdot@gmail.com") is GmailValidationResult.Invalid)
+        assertTrue(GmailVerifier.validateGmail("trailingdot.@gmail.com") is GmailValidationResult.Invalid)
     }
 }

@@ -49,6 +49,7 @@ function createOAuth2Client(clientId: string, clientSecret: string, redirectUri:
 export async function generateAdminDriveConnectUrl(
   adminUid: string,
   expectedAdminEmail?: string,
+  redirectUriOverride?: string,
 ): Promise<{ authUrl: string; expectedAdminEmail: string }> {
   const secrets = await loadBackendSecrets();
   if (!secrets.driveClientId || !secrets.driveClientSecret) {
@@ -56,10 +57,12 @@ export async function generateAdminDriveConnectUrl(
   }
 
   const targetEmail = (expectedAdminEmail?.trim() || secrets.adminDriveEmail).toLowerCase();
+  const redirectUri = redirectUriOverride?.trim() || secrets.driveRedirectUri;
   const payload = Buffer.from(
     JSON.stringify({
       uid: adminUid,
       email: targetEmail,
+      redirectUri,
       exp: Date.now() + STATE_TTL_MS,
     }),
     'utf8',
@@ -72,7 +75,7 @@ export async function generateAdminDriveConnectUrl(
   const oauth2Client = createOAuth2Client(
     secrets.driveClientId,
     secrets.driveClientSecret,
-    secrets.driveRedirectUri,
+    redirectUri,
   );
   const authUrl = oauth2Client.generateAuthUrl({
     access_type: 'offline',
@@ -87,7 +90,7 @@ export async function generateAdminDriveConnectUrl(
 
 export async function verifySignedOAuthState(
   stateParam: string,
-): Promise<{ uid: string; email: string }> {
+): Promise<{ uid: string; email: string; redirectUri?: string }> {
   const secrets = await loadBackendSecrets();
   const parts = stateParam.split('.');
   if (parts.length !== 2) {
@@ -107,28 +110,36 @@ export async function verifySignedOAuthState(
   const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
     uid?: string;
     email?: string;
+    redirectUri?: string;
     exp?: number;
   };
   if (!decoded.uid || !decoded.email || !decoded.exp || Date.now() > decoded.exp) {
     throw new Error('OAuth state has expired. Please start linking again from Admin Settings.');
   }
-  return { uid: decoded.uid, email: decoded.email.toLowerCase() };
+  return {
+    uid: decoded.uid,
+    email: decoded.email.toLowerCase(),
+    redirectUri: decoded.redirectUri,
+  };
 }
 
 export async function completeAdminDriveOAuthCallback(
   code: string,
   stateParam: string,
+  redirectUriOverride?: string,
 ): Promise<{ status: AdminDriveStatus; adminUid: string; savedToSecretManager: boolean }> {
-  const { uid, email: expectedEmail } = await verifySignedOAuthState(stateParam);
+  const { uid, email: expectedEmail, redirectUri: stateRedirectUri } = await verifySignedOAuthState(stateParam);
   const secrets = await loadBackendSecrets();
   if (!secrets.driveClientId || !secrets.driveClientSecret) {
     throw new Error('Google Drive OAuth client credentials are not configured.');
   }
 
+  const resolvedRedirectUri =
+    stateRedirectUri?.trim() || redirectUriOverride?.trim() || secrets.driveRedirectUri;
   const oauth2Client = createOAuth2Client(
     secrets.driveClientId,
     secrets.driveClientSecret,
-    secrets.driveRedirectUri,
+    resolvedRedirectUri,
   );
   const { tokens } = await oauth2Client.getToken(code);
   if (!tokens.refresh_token && !secrets.driveRefreshToken) {

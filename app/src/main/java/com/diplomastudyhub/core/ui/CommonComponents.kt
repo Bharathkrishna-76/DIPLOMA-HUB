@@ -109,7 +109,7 @@ fun StudyMaterialCard(
                         modifier = Modifier.weight(1f),
                     ) {
                         CategoryPill(
-                            label = material.parsedCategory.shortLabel,
+                            label = material.categoryDisplayLabel,
                             gradientColors = categoryColors,
                         )
                         ScopePill(label = "SEM ${material.semester}")

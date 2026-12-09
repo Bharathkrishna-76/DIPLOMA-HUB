@@ -173,9 +173,45 @@ class BackendNetworkClient(
         .addLast(KotlinJsonAdapterFactory())
         .build()
 
+    private fun rawConfiguredUrl(): String =
+        baseUrlProvider().trim().ifBlank { BuildConfig.BACKEND_BASE_URL.trim() }
+
+    fun isBackendConfigured(): Boolean {
+        val raw = rawConfiguredUrl()
+        if (raw.isBlank()) return false
+        val lower = raw.lowercase()
+        val hasScheme = lower.startsWith("https://") || lower.startsWith("http://")
+        val isPlaceholder = lower.contains("example.com") || lower.contains("your-cloud-run")
+        return hasScheme && !isPlaceholder
+    }
+
+    private fun unconfiguredBackendError(): IllegalStateException =
+        IllegalStateException(
+            "Google Drive backend URL is not configured. Open Admin Console → Settings, enter your deployed Cloud Run HTTPS URL, and tap Save."
+        )
+
     private fun normalizedBaseUrl(): String {
-        val raw = baseUrlProvider().trim().ifBlank { BuildConfig.BACKEND_BASE_URL }
+        val raw = rawConfiguredUrl()
         return if (raw.endsWith("/")) raw else "$raw/"
+    }
+
+    private fun extractErrorMessage(response: Response<*>, fallback: String): String {
+        val raw = runCatching { response.errorBody()?.string().orEmpty() }.getOrDefault("").trim()
+        if (raw.isNotBlank()) {
+            val parsed = runCatching {
+                val json = org.json.JSONObject(raw)
+                val err = json.optString("error", "").trim()
+                val detail = json.optString("detail", "").trim()
+                when {
+                    err.isNotBlank() && detail.isNotBlank() -> "$err: $detail"
+                    detail.isNotBlank() -> detail
+                    err.isNotBlank() -> err
+                    else -> ""
+                }
+            }.getOrDefault("")
+            if (parsed.isNotBlank()) return parsed
+        }
+        return fallback
     }
 
     private fun createApi(): BackendApiService {
@@ -201,26 +237,63 @@ class BackendNetworkClient(
         return "Bearer $idToken" to appCheckToken
     }
 
+    suspend fun checkBackendHealth(): Result<String> = withContext(Dispatchers.IO) {
+        if (!isBackendConfigured()) {
+            return@withContext Result.failure(unconfiguredBackendError())
+        }
+        try {
+            val request = Request.Builder()
+                .url("${normalizedBaseUrl()}health")
+                .get()
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    Result.success("Backend reachable at ${normalizedBaseUrl().removeSuffix("/")}")
+                } else {
+                    Result.failure(
+                        IllegalStateException("Backend server responded with HTTP ${response.code}. Verify your Cloud Run service URL.")
+                    )
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException("Cannot reach backend server (${e.message ?: "connection failed"}). Check your Cloud Run HTTPS URL and internet connection.")
+            )
+        }
+    }
+
     suspend fun fetchAdminDriveStatus(): Result<AdminDriveStatusResponse> = withContext(Dispatchers.IO) {
+        if (!isBackendConfigured()) {
+            return@withContext Result.failure(unconfiguredBackendError())
+        }
         try {
             val (bearer, appCheck) = getAuthHeaders()
             val response = createApi().getAdminDriveStatus(bearer, appCheck)
             if (response.isSuccessful && response.body() != null) {
                 Result.success(response.body()!!)
             } else {
-                Result.failure(
-                    IllegalStateException("Admin Drive status returned HTTP ${response.code()}. Deploy backend/ Cloud Run service and configure its URL in Admin Settings.")
+                val detail = extractErrorMessage(
+                    response,
+                    "Admin Drive status returned HTTP ${response.code()}. Verify your Cloud Run service URL and Google OAuth credentials.",
                 )
+                Result.failure(IllegalStateException(detail))
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(
+                IllegalStateException("Google Drive check failed: ${e.message ?: "Unable to reach backend server."}")
+            )
         }
     }
 
     suspend fun requestAdminDriveConnectUrl(adminDriveEmail: String): Result<AdminDriveConnectResponse> =
         withContext(Dispatchers.IO) {
+            if (!isBackendConfigured()) {
+                return@withContext Result.failure(unconfiguredBackendError())
+            }
             try {
                 val (bearer, appCheck) = getAuthHeaders()
                 val response = createApi().requestAdminDriveConnectUrl(
@@ -238,14 +311,18 @@ class BackendNetworkClient(
                     }
                     Result.success(body)
                 } else {
-                    Result.failure(
-                        IllegalStateException("Drive OAuth connect endpoint returned HTTP ${response.code()}. Deploy backend/ Cloud Run service with your Google OAuth credentials.")
+                    val detail = extractErrorMessage(
+                        response,
+                        "Drive OAuth connect endpoint returned HTTP ${response.code()}. Ensure Google OAuth client credentials are configured on your Cloud Run backend.",
                     )
+                    Result.failure(IllegalStateException(detail))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Result.failure(e)
+                Result.failure(
+                    IllegalStateException("Unable to start Google Drive sign-in: ${e.message ?: "Cannot reach backend server."}")
+                )
             }
         }
 
@@ -266,6 +343,9 @@ class BackendNetworkClient(
         category: String,
         title: String,
     ): Result<DriveUploadResponse> = withContext(Dispatchers.IO) {
+        if (!isBackendConfigured()) {
+            return@withContext Result.failure(unconfiguredBackendError())
+        }
         try {
             val (bearer, appCheck) = getAuthHeaders()
             val bytes = context.contentResolver.openInputStream(fileUri)?.use { it.readBytes() }
@@ -277,32 +357,36 @@ class BackendNetworkClient(
                 bearerToken = bearer,
                 appCheckToken = appCheck,
                 file = filePart,
-                stateId = stateId.toRequestBody(textType),
-                stateName = stateName.ifBlank { "AllIndia" }.toRequestBody(textType),
-                boardId = boardId.toRequestBody(textType),
-                boardName = boardName.ifBlank { "General" }.toRequestBody(textType),
-                collegeId = collegeId.toRequestBody(textType),
-                collegeName = collegeName.ifBlank { "General" }.toRequestBody(textType),
-                branchId = branchId.toRequestBody(textType),
-                branchName = branchName.toRequestBody(textType),
+                stateId = stateId.trim().toRequestBody(textType),
+                stateName = stateName.trim().toRequestBody(textType),
+                boardId = boardId.trim().toRequestBody(textType),
+                boardName = boardName.trim().toRequestBody(textType),
+                collegeId = collegeId.trim().toRequestBody(textType),
+                collegeName = collegeName.trim().toRequestBody(textType),
+                branchId = branchId.trim().toRequestBody(textType),
+                branchName = branchName.trim().toRequestBody(textType),
                 semester = "Semester_$semester".toRequestBody(textType),
-                subjectId = subjectId.toRequestBody(textType),
-                subjectName = subjectName.ifBlank { "General" }.toRequestBody(textType),
-                category = category.toRequestBody(textType),
-                title = title.toRequestBody(textType),
+                subjectId = subjectId.trim().toRequestBody(textType),
+                subjectName = subjectName.trim().ifBlank { "General" }.toRequestBody(textType),
+                category = category.trim().toRequestBody(textType),
+                title = title.trim().toRequestBody(textType),
             )
             if (response.isSuccessful && response.body() != null) {
                 Result.success(response.body()!!)
             } else {
-                Result.failure(
-                    IllegalStateException("Backend upload returned HTTP ${response.code()}. Ensure the Cloud Run backend is deployed and linked to Admin Gmail Google Drive.")
+                val detail = extractErrorMessage(
+                    response,
+                    "Backend upload returned HTTP ${response.code()}. Ensure Super Admin Google Drive is linked in Admin Settings.",
                 )
+                Result.failure(IllegalStateException(detail))
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Backend PDF upload failed: ${e.message}")
-            Result.failure(e)
+            Result.failure(
+                IllegalStateException("Upload failed: ${e.message ?: "Unable to connect to Google Drive backend."}")
+            )
         }
     }
 
@@ -311,6 +395,9 @@ class BackendNetworkClient(
      * (never shared external storage) for in-app PdfRenderer viewing.
      */
     suspend fun streamPdfToPrivateCache(materialId: String): Result<File> = withContext(Dispatchers.IO) {
+        if (!isBackendConfigured()) {
+            return@withContext Result.failure(unconfiguredBackendError())
+        }
         try {
             val (bearer, appCheck) = getAuthHeaders()
             val streamUrl = "${normalizedBaseUrl()}api/v1/materials/$materialId/stream"
@@ -354,15 +441,20 @@ class BackendNetworkClient(
 
     suspend fun createStaffViaBackend(request: CreateStaffRequest): Result<CreateStaffResponse> =
         withContext(Dispatchers.IO) {
+            if (!isBackendConfigured()) {
+                return@withContext Result.failure(unconfiguredBackendError())
+            }
             try {
                 val (bearer, appCheck) = getAuthHeaders()
                 val response = createApi().createStaffAccount(bearer, appCheck, request)
                 if (response.isSuccessful && response.body() != null) {
                     Result.success(response.body()!!)
                 } else {
-                    Result.failure(
-                        IllegalStateException("Staff provisioning endpoint returned HTTP ${response.code()}. Deploy backend/ Cloud Run service to provision Staff accounts via Firebase Admin SDK.")
+                    val detail = extractErrorMessage(
+                        response,
+                        "Staff provisioning endpoint returned HTTP ${response.code()}.",
                     )
+                    Result.failure(IllegalStateException(detail))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -373,13 +465,20 @@ class BackendNetworkClient(
 
     suspend fun dispatchNotificationViaBackend(request: NotificationDispatchRequest): Result<ApiStatusResponse> =
         withContext(Dispatchers.IO) {
+            if (!isBackendConfigured()) {
+                return@withContext Result.failure(unconfiguredBackendError())
+            }
             try {
                 val (bearer, appCheck) = getAuthHeaders()
                 val response = createApi().dispatchTopicNotification(bearer, appCheck, request)
                 if (response.isSuccessful && response.body() != null) {
                     Result.success(response.body()!!)
                 } else {
-                    Result.failure(IllegalStateException("FCM dispatch returned HTTP ${response.code()}"))
+                    val detail = extractErrorMessage(
+                        response,
+                        "FCM dispatch returned HTTP ${response.code()}",
+                    )
+                    Result.failure(IllegalStateException(detail))
                 }
             } catch (e: CancellationException) {
                 throw e

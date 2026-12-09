@@ -50,7 +50,10 @@ class UserRepository(
 
     /**
      * Automatically registers a new Google-authenticated user in Firestore.
-     * Security rules enforce STUDENT role for all non-bootstrapped self-registrations.
+     * - Any student can sign in and self-register as STUDENT.
+     * - Bootstrapped Super Admin email is granted SUPER_ADMIN.
+     * - Users whose verified Gmail was approved by Super Admin in `staffInvites`
+     *   automatically claim STAFF role + branch scope on verified Google Sign-In.
      */
     suspend fun ensureUserProfile(firebaseUser: FirebaseUser): Result<UserProfile> {
         val uid = firebaseUser.uid
@@ -58,20 +61,84 @@ class UserRepository(
         return try {
             val docRef = db.collection("users").document(uid)
             val existing = docRef.get().await()
-            if (existing.exists()) {
-                val profile = existing.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: UserProfile(uid = uid, email = firebaseUser.email.orEmpty(), displayName = firebaseUser.displayName.orEmpty())
-                return Result.success(profile)
-            }
 
             val isBootstrappedAdmin =
                 firebaseUser.email.equals(RoleGuard.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = false) &&
                     firebaseUser.isEmailVerified
-            val assignedRole = if (isBootstrappedAdmin) UserRole.SUPER_ADMIN.name else UserRole.STUDENT.name
-            val displayName = firebaseUser.displayName?.trim()?.take(100).orEmpty().ifBlank {
-                firebaseUser.email?.substringBefore("@")?.take(100) ?: "Diploma Student"
+
+            // Check if Super Admin has pre-approved this verified Gmail for Staff access
+            val verifiedGmail = if (firebaseUser.isEmailVerified) {
+                when (val res = com.diplomastudyhub.security.GmailVerifier.validateGmail(firebaseUser.email.orEmpty())) {
+                    is com.diplomastudyhub.security.GmailValidationResult.Valid -> res.normalizedEmail
+                    else -> null
+                }
+            } else null
+
+            val approvedInvite = if (!isBootstrappedAdmin && verifiedGmail != null) {
+                runCatching {
+                    val snap = db.collection("staffInvites").document(verifiedGmail).get().await()
+                    if (snap.exists()) {
+                        snap.toObject(
+                            com.diplomastudyhub.core.model.StaffInvite::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                        )?.takeIf {
+                            it.parsedStatus == com.diplomastudyhub.core.model.StaffInviteStatus.APPROVED &&
+                                it.gmailVerified &&
+                                it.email.equals(verifiedGmail, ignoreCase = true)
+                        }
+                    } else null
+                }.getOrNull()
+            } else null
+
+            if (existing.exists()) {
+                val profile = existing.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: UserProfile(uid = uid, email = firebaseUser.email.orEmpty(), displayName = firebaseUser.displayName.orEmpty())
+
+                // If an existing active Student now has an APPROVED Super Admin verified Gmail invite, claim it
+                if (approvedInvite != null && profile.parsedRole == UserRole.STUDENT && profile.active && verifiedGmail != null) {
+                    docRef.update(
+                        mapOf(
+                            "role" to UserRole.STAFF.name,
+                            "onboardingCompleted" to true,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                    runCatching {
+                        createInitialStaffAssignmentFromInvite(
+                            uid = uid,
+                            displayName = profile.displayName,
+                            verifiedGmail = verifiedGmail,
+                            invite = approvedInvite,
+                        )
+                    }
+                    runCatching {
+                        db.collection("staffInvites").document(verifiedGmail).update(
+                            mapOf(
+                                "status" to com.diplomastudyhub.core.model.StaffInviteStatus.CLAIMED.name,
+                                "claimedByUid" to uid,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                    }
+                    val upgraded = docRef.get().await()
+                        .toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: profile.copy(role = UserRole.STAFF.name, onboardingCompleted = true)
+                    return Result.success(upgraded)
+                }
+                return Result.success(profile)
             }
-            val email = firebaseUser.email?.trim()?.take(200).orEmpty().ifBlank { "student@diplomastudyhub.app" }
+
+            val assignedRole = when {
+                isBootstrappedAdmin -> UserRole.SUPER_ADMIN.name
+                approvedInvite != null -> UserRole.STAFF.name
+                else -> UserRole.STUDENT.name
+            }
+            val displayName = firebaseUser.displayName?.trim()?.take(100).orEmpty().ifBlank {
+                approvedInvite?.displayName?.trim()?.take(100).orEmpty().ifBlank {
+                    firebaseUser.email?.substringBefore("@")?.take(100) ?: "Diploma Student"
+                }
+            }
+            val email = firebaseUser.email?.trim()?.lowercase()?.take(200).orEmpty().ifBlank { "student@diplomastudyhub.app" }
 
             val payload = mapOf(
                 "uid" to uid,
@@ -83,9 +150,12 @@ class UserRepository(
                 "stateId" to "",
                 "boardId" to "",
                 "collegeId" to "",
+                "collegeName" to "",
                 "branchId" to "",
+                "courseName" to "",
+                "mobileNumber" to "",
                 "semester" to 1,
-                "onboardingCompleted" to isBootstrappedAdmin,
+                "onboardingCompleted" to (isBootstrappedAdmin || approvedInvite != null),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             ).filterValues { it != null }
@@ -103,6 +173,24 @@ class UserRepository(
                         )
                     ).await()
                 }
+            } else if (approvedInvite != null && verifiedGmail != null) {
+                runCatching {
+                    createInitialStaffAssignmentFromInvite(
+                        uid = uid,
+                        displayName = displayName,
+                        verifiedGmail = verifiedGmail,
+                        invite = approvedInvite,
+                    )
+                }
+                runCatching {
+                    db.collection("staffInvites").document(verifiedGmail).update(
+                        mapOf(
+                            "status" to com.diplomastudyhub.core.model.StaffInviteStatus.CLAIMED.name,
+                            "claimedByUid" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
             }
 
             val created = docRef.get().await()
@@ -117,6 +205,34 @@ class UserRepository(
         }
     }
 
+    private suspend fun createInitialStaffAssignmentFromInvite(
+        uid: String,
+        displayName: String,
+        verifiedGmail: String,
+        invite: com.diplomastudyhub.core.model.StaffInvite,
+    ) {
+        val assignmentRef = db.collection("staffAssignments").document(uid)
+        if (!assignmentRef.get().await().exists()) {
+            assignmentRef.set(
+                mapOf(
+                    "staffUid" to uid,
+                    "staffName" to displayName.trim().take(100).ifBlank { "Staff Member" },
+                    "staffEmail" to verifiedGmail,
+                    "stateIds" to emptyList<String>(),
+                    "boardIds" to emptyList<String>(),
+                    "collegeIds" to emptyList<String>(),
+                    "branchIds" to invite.branchIds.take(30),
+                    "canEditOwnPending" to true,
+                    "canReplaceOwn" to true,
+                    "active" to true,
+                    "assignedBy" to invite.invitedBy,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+        }
+    }
+
     suspend fun updateAcademicPreferences(
         userId: String,
         displayName: String,
@@ -126,6 +242,9 @@ class UserRepository(
         branchId: String,
         semester: Int,
         onboardingCompleted: Boolean = true,
+        mobileNumber: String = "",
+        collegeName: String = "",
+        courseName: String = "",
     ): Result<Unit> {
         val path = "users/$userId"
         return try {
@@ -133,13 +252,19 @@ class UserRepository(
             check(currentUid == userId) { "Refusing cross-user preference update." }
             val safeName = displayName.trim().take(100).ifBlank { "Diploma Student" }
             val safeSem = semester.coerceIn(1, 8)
+            val safeMobile = mobileNumber.trim().take(20)
+            val safeCollegeName = collegeName.trim().take(180)
+            val safeCourseName = courseName.trim().take(120)
             db.collection("users").document(userId).update(
                 mapOf(
                     "displayName" to safeName,
                     "stateId" to stateId,
                     "boardId" to boardId,
                     "collegeId" to collegeId,
+                    "collegeName" to safeCollegeName,
                     "branchId" to branchId,
+                    "courseName" to safeCourseName,
+                    "mobileNumber" to safeMobile,
                     "semester" to safeSem,
                     "onboardingCompleted" to onboardingCompleted,
                     "updatedAt" to FieldValue.serverTimestamp(),

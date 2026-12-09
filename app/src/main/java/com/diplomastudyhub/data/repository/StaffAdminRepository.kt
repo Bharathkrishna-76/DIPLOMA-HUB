@@ -114,6 +114,84 @@ class StaffAdminRepository(
         }
     }
 
+    fun observeAllStaffInvites(): Flow<List<com.diplomastudyhub.core.model.StaffInvite>> =
+        db.collection("staffInvites")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    com.diplomastudyhub.core.model.StaffInvite::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                ).sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+            }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                if (auth.currentUser != null) {
+                    handleFirestoreError(firestoreError ?: error, OperationType.LIST, "staffInvites")
+                }
+                throw error
+            }
+
+    suspend fun approveVerifiedGmailStaffInvite(
+        normalizedGmail: String,
+        displayName: String,
+        branchIds: List<String>,
+    ): Result<Unit> {
+        val path = "staffInvites/$normalizedGmail"
+        return try {
+            val adminUid = requireUserId()
+            val docRef = db.collection("staffInvites").document(normalizedGmail)
+            val existing = docRef.get().await()
+            val createdAtValue = if (existing.exists()) {
+                existing.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()
+            } else {
+                FieldValue.serverTimestamp()
+            }
+            docRef.set(
+                mapOf(
+                    "email" to normalizedGmail,
+                    "displayName" to displayName.trim().take(100).ifBlank {
+                        normalizedGmail.substringBefore("@")
+                    },
+                    "branchIds" to branchIds.take(30),
+                    "gmailVerified" to true,
+                    "status" to com.diplomastudyhub.core.model.StaffInviteStatus.APPROVED.name,
+                    "invitedBy" to adminUid,
+                    "claimedByUid" to "",
+                    "createdAt" to createdAtValue,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeStaffInvite(normalizedGmail: String): Result<Unit> {
+        val path = "staffInvites/$normalizedGmail"
+        return try {
+            requireUserId()
+            db.collection("staffInvites").document(normalizedGmail).update(
+                mapOf(
+                    "status" to com.diplomastudyhub.core.model.StaffInviteStatus.REVOKED.name,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     fun observeActiveNotifications(): Flow<List<AppNotification>> =
         db.collection("notifications")
             .whereEqualTo("active", true)

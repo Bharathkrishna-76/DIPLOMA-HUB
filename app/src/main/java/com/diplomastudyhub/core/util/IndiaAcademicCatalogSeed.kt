@@ -76,16 +76,8 @@ object IndiaAcademicCatalogSeed {
         BoardSeed("bte_delhi", "Board of Technical Education Delhi", "BTE-DL", "delhi", "https://bte.delhigovt.nic.in"),
     )
 
-    val initialColleges: List<CollegeSeed> = listOf(
-        CollegeSeed("gp_mumbai", "Government Polytechnic, Mumbai", "GP-MUM-001", "maharashtra", "msbte", "Mumbai"),
-        CollegeSeed("gp_pune", "Government Polytechnic, Pune", "GP-PUN-002", "maharashtra", "msbte", "Pune"),
-        CollegeSeed("gp_lucknow", "Government Polytechnic, Lucknow", "GP-LKO-001", "uttar_pradesh", "bteup", "Lucknow"),
-        CollegeSeed("cpt_chennai", "Central Polytechnic College, Chennai", "CPT-CHN-001", "tamil_nadu", "dote_tn", "Chennai"),
-        CollegeSeed("sj_poly_blr", "Sri Jayachamarajendra Government Polytechnic", "SJP-BLR-001", "karnataka", "dte_ka", "Bengaluru"),
-        CollegeSeed("gp_ahmedabad", "Government Polytechnic, Ahmedabad", "GP-AMD-001", "gujarat", "gtu", "Ahmedabad"),
-        CollegeSeed("pusa_delhi", "Pusa Institute of Technology", "PIT-DEL-001", "delhi", "bte_delhi", "New Delhi"),
-        CollegeSeed("gp_hyderabad", "Government Polytechnic, Masab Tank", "GP-HYD-001", "telangana", "sbtet_ts", "Hyderabad"),
-    )
+    // Institutions are optional; Super Admin may add custom colleges/institutes only when required.
+    val initialColleges: List<CollegeSeed> = emptyList()
 
     val initialBranches: List<BranchSeed> = listOf(
         BranchSeed("cse", "Computer Science Engineering", "CSE", "Software engineering, algorithms, networking, OS, and databases"),

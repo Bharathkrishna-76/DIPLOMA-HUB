@@ -7,6 +7,7 @@ import com.diplomastudyhub.core.model.AppNotification
 import com.diplomastudyhub.core.model.BoardEntity
 import com.diplomastudyhub.core.model.BookmarkEntity
 import com.diplomastudyhub.core.model.BranchEntity
+import com.diplomastudyhub.core.model.CategoryEntity
 import com.diplomastudyhub.core.model.CollegeEntity
 import com.diplomastudyhub.core.model.MaterialCategory
 import com.diplomastudyhub.core.model.StateEntity
@@ -39,6 +40,7 @@ data class MaterialFilterState(
     val semester: Int? = null,
     val subjectId: String = "",
     val category: MaterialCategory? = null,
+    val categoryCode: String? = null,
     val boardId: String = "",
     val collegeId: String = "",
 )
@@ -101,6 +103,14 @@ class StudentViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    val categories: StateFlow<List<CategoryEntity>> = catalogRepository.observeActiveCategories()
+        .catch { e ->
+            val root = e.unwrapFirestoreErrorOrThrowCancellation()
+            Log.w(TAG, "Categories error: ${root.message}")
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
     val publishedMaterialsState: StateFlow<UiState<List<StudyMaterial>>> =
         materialRepository.observePublishedMaterials()
             .map<List<StudyMaterial>, UiState<List<StudyMaterial>>> { UiState.Success(it) }
@@ -153,7 +163,10 @@ class StudentViewModel(
                         .filter { mat -> filter.branchId.isBlank() || mat.branchId == filter.branchId }
                         .filter { mat -> filter.semester == null || mat.semester == filter.semester }
                         .filter { mat -> filter.subjectId.isBlank() || mat.subjectId == filter.subjectId }
-                        .filter { mat -> filter.category == null || mat.parsedCategory == filter.category }
+                        .filter { mat ->
+                            val activeCat = filter.categoryCode?.takeIf { it.isNotBlank() } ?: filter.category?.name
+                            activeCat == null || mat.category.equals(activeCat, ignoreCase = true)
+                        }
                         .filter { mat -> filter.boardId.isBlank() || mat.boardId == filter.boardId }
                         .filter { mat -> filter.collegeId.isBlank() || mat.collegeId == filter.collegeId }
                         .filter { mat ->
@@ -187,7 +200,13 @@ class StudentViewModel(
     }
 
     fun selectCategoryFilter(category: MaterialCategory?) {
-        _filterState.update { it.copy(category = category) }
+        _filterState.update { it.copy(category = category, categoryCode = category?.name) }
+    }
+
+    fun selectCategoryCode(code: String?) {
+        val clean = code?.trim()?.takeIf { it.isNotBlank() }
+        val builtIn = clean?.let { raw -> MaterialCategory.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
+        _filterState.update { it.copy(category = builtIn, categoryCode = clean) }
     }
 
     fun selectBoardFilter(boardId: String) {
@@ -229,6 +248,9 @@ class StudentViewModel(
         collegeId: String,
         branchId: String,
         semester: Int,
+        mobileNumber: String = "",
+        collegeName: String = "",
+        courseName: String = "",
     ) {
         viewModelScope.launch {
             _isSavingProfile.value = true
@@ -241,12 +263,15 @@ class StudentViewModel(
                 branchId = branchId,
                 semester = semester,
                 onboardingCompleted = true,
+                mobileNumber = mobileNumber,
+                collegeName = collegeName,
+                courseName = courseName,
             )
             _isSavingProfile.value = false
             result.onSuccess {
-                _actionMessage.value = "Academic preferences updated."
+                _actionMessage.value = "Student profile saved."
             }.onFailure { err ->
-                _actionMessage.value = err.message ?: "Failed to save preferences."
+                _actionMessage.value = err.message ?: "Failed to save profile."
             }
         }
     }

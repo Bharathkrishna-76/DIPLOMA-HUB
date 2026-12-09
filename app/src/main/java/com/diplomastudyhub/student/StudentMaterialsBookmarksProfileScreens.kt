@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,6 +66,7 @@ import com.diplomastudyhub.authentication.CatalogDropdownSelector
 import com.diplomastudyhub.core.model.BoardEntity
 import com.diplomastudyhub.core.model.BookmarkEntity
 import com.diplomastudyhub.core.model.BranchEntity
+import com.diplomastudyhub.core.model.CategoryEntity
 import com.diplomastudyhub.core.model.CollegeEntity
 import com.diplomastudyhub.core.model.MaterialCategory
 import com.diplomastudyhub.core.model.StateEntity
@@ -120,6 +122,8 @@ fun StudentMaterialsScreen(
     onOpenMaterialPdf: (StudyMaterial) -> Unit,
     onToggleBookmark: (StudyMaterial) -> Unit,
     onRetry: () -> Unit,
+    customCategories: List<CategoryEntity> = emptyList(),
+    onCategoryCodeSelect: ((String?) -> Unit)? = null,
 ) {
     var showAdvancedFilters by remember { mutableStateOf(false) }
     var sortOption by remember { mutableStateOf(MaterialSortOption.NEWEST) }
@@ -141,18 +145,27 @@ fun StudentMaterialsScreen(
             .map { it.id to "${it.code} — ${it.name}" }
     }
 
-    val categoryTabs = remember {
-        listOf("All" to "materials_cat_all") + MaterialCategory.entries.map { it.shortLabel to "materials_cat_${it.name}" }
+    // Combined list of (code?, label, testTag) starting with "All"
+    val allCategoryEntries = remember(customCategories) {
+        val builtIns = MaterialCategory.entries.map { Triple<String?, String, String>(it.name, it.shortLabel, "materials_cat_${it.name}") }
+        val builtInCodes = MaterialCategory.entries.map { it.name.uppercase() }.toSet()
+        val customs = customCategories
+            .filter { it.code.uppercase() !in builtInCodes && it.name.isNotBlank() }
+            .map { Triple<String?, String, String>(it.name, it.name, "materials_cat_${it.id}") }
+        listOf(Triple<String?, String, String>(null, "All", "materials_cat_all")) + builtIns + customs
     }
-    val selectedCategoryIndex = remember(filterState.category) {
-        filterState.category?.let { MaterialCategory.entries.indexOf(it) + 1 } ?: 0
+    val categoryTabs = remember(allCategoryEntries) {
+        allCategoryEntries.map { it.second to it.third }
+    }
+    val activeCategoryCode = filterState.categoryCode ?: filterState.category?.name
+    val selectedCategoryIndex = remember(activeCategoryCode, allCategoryEntries) {
+        if (activeCategoryCode.isNullOrBlank()) 0
+        else allCategoryEntries.indexOfFirst { it.first.equals(activeCategoryCode, ignoreCase = true) }.coerceAtLeast(0)
     }
 
     ResponsiveScreenContainer(maxContentWidth = 880.dp) { metrics ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
@@ -225,14 +238,24 @@ fun StudentMaterialsScreen(
                 )
             }
 
-            // Colorful category tabs
+            // Colorful category tabs (built-in + Admin/Staff custom categories)
             item {
                 ColorfulPillTabs(
                     items = categoryTabs,
                     selectedIndex = selectedCategoryIndex,
                     onSelect = { idx ->
-                        val cat = if (idx == 0) null else MaterialCategory.entries[idx - 1]
-                        onCategorySelect(if (filterState.category == cat) null else cat)
+                        val pickedCode = allCategoryEntries.getOrNull(idx)?.first
+                        val nextCode = if (pickedCode != null && pickedCode.equals(activeCategoryCode, ignoreCase = true)) {
+                            null
+                        } else {
+                            pickedCode
+                        }
+                        if (onCategoryCodeSelect != null) {
+                            onCategoryCodeSelect(nextCode)
+                        } else {
+                            val builtIn = nextCode?.let { raw -> MaterialCategory.entries.firstOrNull { it.name == raw } }
+                            onCategorySelect(builtIn)
+                        }
                     },
                     contentPadding = PaddingValues(0.dp),
                 )
@@ -392,7 +415,7 @@ fun StudentBookmarksScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                CategoryPill(bm.parsedCategory.shortLabel)
+                                CategoryPill(bm.categoryDisplayLabel)
                                 ScopePill("SEM ${bm.semester}")
                             }
                             Text(
@@ -458,25 +481,38 @@ fun StudentProfileScreen(
     onOpenStaffPortal: () -> Unit,
     onOpenAdminPortal: () -> Unit,
     onSignOut: () -> Unit,
+    onSaveDetailedProfile: (
+        (
+            displayName: String,
+            mobileNumber: String,
+            collegeId: String,
+            collegeName: String,
+            branchId: String,
+            courseName: String,
+            semester: Int,
+        ) -> Unit
+    )? = null,
 ) {
     val branchOptions = remember(branches) {
         if (branches.isNotEmpty()) branches.map { it.id to "${it.shortCode} — ${it.name}" }
         else IndiaAcademicCatalogSeed.initialBranches.map { it.id to "${it.shortCode} — ${it.name}" }
     }
     val collegeOptions = remember(colleges) {
-        listOf("" to "None / General") + colleges.map { it.id to it.name }
+        listOf("" to "None / Enter manually") + colleges.map { it.id to it.name }
     }
 
     var displayName by remember(user.displayName) { mutableStateOf(user.displayName) }
+    var mobileNumber by remember(user.mobileNumber) { mutableStateOf(user.mobileNumber) }
     var collegeId by remember(user.collegeId) { mutableStateOf(user.collegeId) }
+    var collegeName by remember(user.collegeName) { mutableStateOf(user.collegeName) }
     var branchId by remember(user.branchId) { mutableStateOf(user.branchId) }
+    var courseName by remember(user.courseName) { mutableStateOf(user.courseName) }
     var semester by remember(user.semester) { mutableIntStateOf(user.semester.coerceIn(1, 6)) }
 
     ResponsiveScreenContainer(maxContentWidth = 680.dp) { metrics ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = metrics.horizontalPadding,
@@ -571,36 +607,81 @@ fun StudentProfileScreen(
                 }
             }
 
-            // Profile Details (clean — no India State / Board selectors)
+            // Student Profile Details
             GlassSurfaceCard(shape = RoundedCornerShape(18.dp), contentPadding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "Study Profile",
+                        text = "Student Profile",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
                     OutlinedTextField(
                         value = displayName,
                         onValueChange = { displayName = it },
-                        label = { Text("Name") },
+                        label = { Text("Full Name") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = mobileNumber,
+                        onValueChange = { raw ->
+                            mobileNumber = raw.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }.take(20)
+                        },
+                        label = { Text("Mobile Number") },
+                        placeholder = { Text("e.g., 9876543210") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_mobile_input"),
                     )
                     if (colleges.isNotEmpty()) {
                         CatalogDropdownSelector(
-                            label = "Institution (Optional)",
-                            selectedLabel = collegeOptions.firstOrNull { it.first == collegeId }?.second ?: "None / General",
+                            label = "College / Institute (Optional)",
+                            selectedLabel = collegeOptions.firstOrNull { it.first == collegeId }?.second ?: "None / Enter manually",
                             options = collegeOptions,
-                            onSelect = { collegeId = it },
+                            onSelect = { pickedId ->
+                                collegeId = pickedId
+                                val pickedName = colleges.firstOrNull { it.id == pickedId }?.name.orEmpty()
+                                if (pickedName.isNotBlank()) collegeName = pickedName
+                            },
                             testTag = "profile_college_dropdown",
                         )
                     }
+                    OutlinedTextField(
+                        value = collegeName,
+                        onValueChange = { collegeName = it.take(180) },
+                        label = { Text("College / Institute Name (Optional)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_college_name_input"),
+                    )
                     CatalogDropdownSelector(
-                        label = "Branch",
+                        label = "Course / Branch",
                         selectedLabel = branchOptions.firstOrNull { it.first == branchId }?.second ?: "Select Branch",
                         options = branchOptions,
-                        onSelect = { branchId = it },
+                        onSelect = { pickedId ->
+                            branchId = pickedId
+                            val matchedName = branches.firstOrNull { it.id == pickedId }?.name
+                                ?: IndiaAcademicCatalogSeed.initialBranches.firstOrNull { it.id == pickedId }?.name
+                                ?: ""
+                            if (matchedName.isNotBlank()) courseName = matchedName
+                        },
                         testTag = "profile_branch_dropdown",
+                    )
+                    OutlinedTextField(
+                        value = courseName,
+                        onValueChange = { courseName = it.take(120) },
+                        label = { Text("Course / Specialization") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_course_input"),
                     )
                     Text("Semester", style = MaterialTheme.typography.labelMedium)
                     FlowRow(
@@ -619,7 +700,21 @@ fun StudentProfileScreen(
                         text = "Save",
                         enabled = !isSaving,
                         isLoading = isSaving,
-                        onClick = { onSavePreferences(displayName, "", "", collegeId, branchId, semester) },
+                        onClick = {
+                            if (onSaveDetailedProfile != null) {
+                                onSaveDetailedProfile(
+                                    displayName,
+                                    mobileNumber,
+                                    collegeId,
+                                    collegeName,
+                                    branchId,
+                                    courseName,
+                                    semester,
+                                )
+                            } else {
+                                onSavePreferences(displayName, "", "", collegeId, branchId, semester)
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("profile_save_button"),

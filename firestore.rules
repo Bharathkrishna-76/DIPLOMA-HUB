@@ -67,6 +67,24 @@ service cloud.firestore {
       return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
     }
 
+    function isValidGmailAddress(email) {
+      return email is string &&
+             email.size() >= 16 &&
+             email.size() <= 200 &&
+             email.matches('^[a-z0-9](?:[a-z0-9.]*[a-z0-9])?@gmail\\.com$');
+    }
+
+    function hasApprovedStaffInviteForSelf() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string &&
+             isValidGmailAddress(request.auth.token.email.lower()) &&
+             exists(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())) &&
+             get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.status == 'APPROVED' &&
+             get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.gmailVerified == true &&
+             get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.email == request.auth.token.email.lower();
+    }
+
     // ==================== VALIDATION BLUEPRINTS ====================
 
     function isValidUser(data) {
@@ -77,8 +95,9 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'uid', 'displayName', 'email', 'photoUrl', 'role', 'active',
-               'stateId', 'boardId', 'collegeId', 'branchId',
-               'semester', 'onboardingCompleted', 'fcmToken', 'createdAt', 'updatedAt'
+               'stateId', 'boardId', 'collegeId', 'collegeName', 'courseName',
+               'mobileNumber', 'branchId', 'semester', 'onboardingCompleted',
+               'fcmToken', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.uid) &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
@@ -89,6 +108,9 @@ service cloud.firestore {
              isValidOptionalId(data.stateId) &&
              isValidOptionalId(data.boardId) &&
              isValidOptionalId(data.collegeId) &&
+             (!('collegeName' in data) || (data.collegeName is string && data.collegeName.size() <= 180)) &&
+             (!('courseName' in data) || (data.courseName is string && data.courseName.size() <= 120)) &&
+             (!('mobileNumber' in data) || (data.mobileNumber is string && data.mobileNumber.size() <= 20)) &&
              isValidOptionalId(data.branchId) &&
              data.semester is int && data.semester >= 1 && data.semester <= 8 &&
              data.onboardingCompleted is bool &&
@@ -134,9 +156,21 @@ service cloud.firestore {
              data.keys().hasOnly(['name', 'code', 'stateId', 'boardId', 'city', 'active', 'createdAt', 'updatedAt']) &&
              data.name is string && data.name.size() >= 2 && data.name.size() <= 180 &&
              data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
-             isValidId(data.stateId) &&
-             isValidId(data.boardId) &&
+             isValidOptionalId(data.stateId) &&
+             isValidOptionalId(data.boardId) &&
              data.city is string && data.city.size() <= 100 &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'code', 'description', 'createdBy', 'active', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['name', 'code', 'description', 'createdBy', 'active', 'createdAt', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+             data.code is string && data.code.size() >= 2 && data.code.size() <= 48 &&
+             data.description is string && data.description.size() <= 240 &&
+             isValidId(data.createdBy) &&
              data.active is bool &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -195,7 +229,7 @@ service cloud.firestore {
              ]) &&
              data.title is string && data.title.size() >= 3 && data.title.size() <= 200 &&
              data.description is string && data.description.size() <= 2000 &&
-             data.category in ['NOTES', 'PREVIOUS_PAPER', 'IMPORTANT_QUESTIONS', 'MODEL_PAPER', 'LAB_MANUAL', 'ASSIGNMENT', 'OTHER'] &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
              isValidOptionalId(data.stateId) &&
              isValidOptionalId(data.boardId) &&
              isValidOptionalId(data.collegeId) &&
@@ -249,6 +283,26 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll([
+               'email', 'displayName', 'branchIds', 'gmailVerified',
+               'status', 'invitedBy', 'claimedByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'email', 'displayName', 'branchIds', 'gmailVerified',
+               'status', 'invitedBy', 'claimedByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidGmailAddress(data.email) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             isBoundedStringList(data.branchIds, 30) &&
+             data.gmailVerified is bool &&
+             data.status in ['APPROVED', 'CLAIMED', 'REVOKED'] &&
+             isValidId(data.invitedBy) &&
+             isValidOptionalId(data.claimedByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidBookmark(data) {
       return data.keys().hasAll([
                'userId', 'materialId', 'materialTitle', 'subjectName',
@@ -264,7 +318,7 @@ service cloud.firestore {
              data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 140 &&
              data.branchName is string && data.branchName.size() >= 1 && data.branchName.size() <= 120 &&
              data.semester is int && data.semester >= 1 && data.semester <= 8 &&
-             data.category in ['NOTES', 'PREVIOUS_PAPER', 'IMPORTANT_QUESTIONS', 'MODEL_PAPER', 'LAB_MANUAL', 'ASSIGNMENT', 'OTHER'] &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -340,14 +394,15 @@ service cloud.firestore {
       allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
 
       allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
-        // Self-registration strictly locked to STUDENT + active=true (unless bootstrapped Super Admin)
+        // Self-registration strictly locked to STUDENT + active=true (unless bootstrapped Super Admin or Super-Admin-verified Gmail Staff invite)
         (
           request.auth.uid == userId &&
           incoming().uid == request.auth.uid &&
           incoming().active == true &&
           (
             incoming().role == 'STUDENT' ||
-            (incoming().role == 'SUPER_ADMIN' && isBootstrappedAdmin())
+            (incoming().role == 'SUPER_ADMIN' && isBootstrappedAdmin()) ||
+            (incoming().role == 'STAFF' && hasApprovedStaffInviteForSelf())
           )
         ) ||
         // Super Admin creating Staff or managed accounts
@@ -357,9 +412,9 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) &&
                        incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt && (
-        // Action: Super Admin user governance (role, active suspension, profile)
+        // Action 1: Super Admin user governance (role, active suspension, profile)
         isSuperAdmin() ||
-        // Action: User updating own academic preferences only (cannot change role, active, email)
+        // Action 2: User updating own academic preferences only (cannot change role, active, email)
         (
           request.auth.uid == userId &&
           incoming().role == existing().role &&
@@ -367,8 +422,20 @@ service cloud.firestore {
           incoming().email == existing().email &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'photoUrl', 'stateId', 'boardId', 'collegeId',
+            'collegeName', 'courseName', 'mobileNumber',
             'branchId', 'semester', 'onboardingCompleted', 'fcmToken', 'updatedAt'
           ])
+        ) ||
+        // Action 3: Verified Gmail Student claiming a Super-Admin-approved Staff invite
+        (
+          request.auth.uid == userId &&
+          existing().role == 'STUDENT' &&
+          existing().active == true &&
+          incoming().role == 'STAFF' &&
+          incoming().active == true &&
+          incoming().email == existing().email &&
+          hasApprovedStaffInviteForSelf() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'onboardingCompleted', 'updatedAt'])
         )
       );
 
@@ -438,6 +505,16 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() && isValidId(subjectId);
     }
 
+    // 8b. Categories (Admin & Active Staff can create categories; Students read active categories)
+    match /categories/{categoryId} {
+      allow get: if isSignedIn() && isValidId(categoryId) && (existing().active == true || isSuperAdmin());
+      allow list: if isSignedIn() && (resource.data.active == true || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow create: if isSignedIn() && isValidId(categoryId) && isValidCategory(incoming()) &&
+                       incoming().createdBy == request.auth.uid && (isSuperAdmin() || isActiveStaff());
+      allow update: if isSuperAdmin() && isValidId(categoryId) && isValidCategory(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isSuperAdmin() && isValidId(categoryId);
+    }
+
     // 9. Educational Materials (Strict role, publication status & no-self-approval enforcement)
     match /materials/{materialId} {
       allow get: if isSignedIn() && isValidId(materialId) && (
@@ -494,15 +571,64 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() && isValidId(materialId);
     }
 
-    // 10. Staff Scope Assignments (Admin-managed only; staff can read own assignment)
+    // 10. Staff Scope Assignments (Admin-managed; newly claiming verified Staff may create own initial scope from invite)
     match /staffAssignments/{assignmentId} {
       allow get: if isSignedIn() && isValidId(assignmentId) && (request.auth.uid == assignmentId || isSuperAdmin());
       allow list: if isSignedIn() && (resource.data.staffUid == request.auth.uid || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
-      allow create: if isSuperAdmin() && isValidId(assignmentId) && isValidStaffAssignment(incoming()) && incoming().staffUid == assignmentId;
+      allow create: if isSignedIn() && isValidId(assignmentId) && isValidStaffAssignment(incoming()) && incoming().staffUid == assignmentId && (
+        isSuperAdmin() ||
+        (
+          request.auth.uid == assignmentId &&
+          hasApprovedStaffInviteForSelf() &&
+          incoming().staffEmail.lower() == request.auth.token.email.lower() &&
+          incoming().branchIds == get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.branchIds &&
+          incoming().assignedBy == get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.invitedBy &&
+          incoming().active == true
+        )
+      );
       allow update: if isSuperAdmin() && isValidId(assignmentId) && isValidStaffAssignment(incoming()) &&
                        incoming().staffUid == existing().staffUid &&
                        incoming().createdAt == existing().createdAt;
       allow delete: if isSuperAdmin() && isValidId(assignmentId);
+    }
+
+    // 10b. Verified Gmail Staff Invites (Super Admin approves verified Gmail before Staff access is granted)
+    match /staffInvites/{inviteEmail} {
+      allow get: if isSignedIn() && isValidGmailAddress(inviteEmail) && (
+        isSuperAdmin() ||
+        (
+          request.auth.token.email_verified == true &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == inviteEmail
+        )
+      );
+      allow list: if isSignedIn() && (isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow create: if isSuperAdmin() &&
+                       isValidGmailAddress(inviteEmail) &&
+                       isValidStaffInvite(incoming()) &&
+                       incoming().email == inviteEmail &&
+                       incoming().gmailVerified == true &&
+                       incoming().status == 'APPROVED' &&
+                       incoming().invitedBy == request.auth.uid;
+      allow update: if isSignedIn() &&
+                       isValidGmailAddress(inviteEmail) &&
+                       isValidStaffInvite(incoming()) &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt && (
+        // Action 1: Super Admin updating or revoking a verified Staff invite
+        isSuperAdmin() ||
+        // Action 2: Invited user with verified Gmail marking their own APPROVED invite as CLAIMED
+        (
+          request.auth.token.email_verified == true &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == inviteEmail &&
+          existing().status == 'APPROVED' &&
+          incoming().status == 'CLAIMED' &&
+          incoming().claimedByUid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'updatedAt'])
+        )
+      );
+      allow delete: if isSuperAdmin() && isValidGmailAddress(inviteEmail);
     }
 
     // 11. Bookmarks (Strictly student-owned isolation)

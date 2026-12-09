@@ -131,7 +131,7 @@ export function evaluateUploadAuthorization(
   if (user.role !== 'STAFF') {
     return { allowed: false, statusCode: 403, reason: 'Students cannot upload documents' };
   }
-  if (!user.assignedBranchIds.includes(targetBranchId)) {
+  if (user.assignedBranchIds.length > 0 && !user.assignedBranchIds.includes(targetBranchId)) {
     return { allowed: false, statusCode: 403, reason: 'Branch is outside assigned staff scope' };
   }
   if (
@@ -221,14 +221,19 @@ export function buildDriveFolderSegments(params: {
   semesterName: string;
   category: string;
 }): string[] {
-  return [
-    'DiplomaStudyHub',
-    'States',
-    sanitizeFolderSegment(params.stateName, 'National'),
-    sanitizeFolderSegment(params.boardName, 'AllBoards'),
-    sanitizeFolderSegment(params.collegeName, 'AllColleges'),
+  const segments = ['DiplomaStudyHub'];
+  const cleanCollege = (params.collegeName ?? '').trim();
+  if (
+    cleanCollege.length > 0 &&
+    cleanCollege.toLowerCase() !== 'general' &&
+    cleanCollege.toLowerCase() !== 'allcolleges'
+  ) {
+    segments.push(sanitizeFolderSegment(cleanCollege, 'Institution'));
+  }
+  segments.push(
     sanitizeFolderSegment(params.branchName, 'GeneralBranch'),
-    sanitizeFolderSegment(params.semesterName, 'Semester1'),
+    sanitizeFolderSegment(params.semesterName, 'Semester_1'),
     sanitizeFolderSegment(params.category, 'StudyNotes'),
-  ];
+  );
+  return segments;
 }

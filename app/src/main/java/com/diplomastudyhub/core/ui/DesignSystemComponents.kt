@@ -41,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -105,7 +106,7 @@ fun GradientButton(
             .background(activeBrush)
             .clickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = ripple(color = Color.White),
                 enabled = enabled && !isLoading,
                 onClick = onClick,
             )
@@ -259,7 +260,7 @@ fun BentoFeatureTile(
             .background(Brush.linearGradient(gradientColors))
             .clickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = ripple(color = Color.White),
                 onClick = onClick,
             )
             .padding(14.dp),

@@ -11,21 +11,33 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,12 +56,19 @@ import com.diplomastudyhub.core.model.AppNotification
 import com.diplomastudyhub.core.model.AuditLogEntry
 import com.diplomastudyhub.core.model.BoardEntity
 import com.diplomastudyhub.core.model.BranchEntity
+import com.diplomastudyhub.core.model.CategoryEntity
 import com.diplomastudyhub.core.model.CollegeEntity
+import com.diplomastudyhub.core.model.MaterialCategory
 import com.diplomastudyhub.core.model.SemesterEntity
 import com.diplomastudyhub.core.model.StaffAssignment
+import com.diplomastudyhub.core.model.StaffInvite
+import com.diplomastudyhub.core.model.StaffInviteStatus
 import com.diplomastudyhub.core.model.StateEntity
 import com.diplomastudyhub.core.model.SubjectEntity
 import com.diplomastudyhub.core.model.UserProfile
+import com.diplomastudyhub.core.theme.AmberScale
+import com.diplomastudyhub.core.theme.EmeraldScale
+import com.diplomastudyhub.core.theme.IndigoScale
 import com.diplomastudyhub.core.ui.EmptyStateCard
 import com.diplomastudyhub.core.ui.GlassSurfaceCard
 import com.diplomastudyhub.core.ui.GradientButton
@@ -66,6 +85,7 @@ fun AdminUsersTab(
     branches: List<BranchEntity>,
     onToggleActive: (UserProfile) -> Unit,
     onPromoteToStaff: ((UserProfile) -> Unit)?,
+    onDemoteToStudent: ((UserProfile) -> Unit)? = null,
 ) {
     ResponsiveScreenContainer(maxContentWidth = 880.dp) { metrics ->
         LazyColumn(
@@ -90,9 +110,25 @@ fun AdminUsersTab(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.Top,
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(user.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val details = buildList {
+                                        if (user.mobileNumber.isNotBlank()) add("Mob: ${user.mobileNumber}")
+                                        if (user.collegeName.isNotBlank()) add(user.collegeName)
+                                        val course = user.courseName.ifBlank {
+                                            branches.firstOrNull { it.id == user.branchId }?.shortCode.orEmpty()
+                                        }
+                                        if (course.isNotBlank()) add(course)
+                                        if (user.semester > 0) add("Sem ${user.semester}")
+                                    }.joinToString(" • ")
+                                    if (details.isNotBlank()) {
+                                        Text(
+                                            text = details,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 ScopePill(if (user.active) "ACTIVE" else "DISABLED")
@@ -114,6 +150,15 @@ fun AdminUsersTab(
                                         onClick = { onPromoteToStaff(user) },
                                     )
                                 }
+                                if (onDemoteToStudent != null) {
+                                    OutlinedButton(
+                                        onClick = { onDemoteToStudent(user) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text("Revoke Staff", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
                             }
                         }
                     }
@@ -126,22 +171,27 @@ fun AdminUsersTab(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AdminCreateStaffTab(
-    states: List<StateEntity>,
-    boards: List<BoardEntity>,
-    colleges: List<CollegeEntity>,
     branches: List<BranchEntity>,
+    staffInvites: List<StaffInvite>,
+    verificationState: StaffGmailVerificationState,
     isBusy: Boolean,
-    onCreateStaff: (String, String, List<String>, List<String>, List<String>, List<String>) -> Unit,
+    onEmailChanged: () -> Unit,
+    onVerifyGmail: (String) -> Unit,
+    onGrantStaffAccess: (String, String, List<String>) -> Unit,
+    onRevokeInvite: (String) -> Unit,
 ) {
     var displayName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var selectedBranches by remember { mutableStateOf<Set<String>>(emptySet()) }
 
+    val canGrantAccess = verificationState is StaffGmailVerificationState.VerifiedExistingStudent ||
+        verificationState is StaffGmailVerificationState.VerifiedNewGmail
+    val isVerifying = verificationState is StaffGmailVerificationState.Verifying
+
     ResponsiveScreenContainer(maxContentWidth = 720.dp) { metrics ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = metrics.horizontalPadding,
@@ -151,26 +201,63 @@ fun AdminCreateStaffTab(
                 ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Add Staff", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Grant Staff Access", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             GlassSurfaceCard(contentPadding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = displayName,
                         onValueChange = { displayName = it },
-                        label = { Text("Name") },
+                        label = { Text("Staff Name") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_staff_name_input"),
                     )
                     OutlinedTextField(
                         value = email,
-                        onValueChange = { email = it },
-                        label = { Text("Email") },
+                        onValueChange = {
+                            email = it
+                            onEmailChanged()
+                        },
+                        label = { Text("Gmail Address (@gmail.com)") },
+                        placeholder = { Text("faculty.name@gmail.com") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_staff_email_input"),
                     )
-                    Text("Branches", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    OutlinedButton(
+                        onClick = { onVerifyGmail(email) },
+                        enabled = !isBusy && !isVerifying && email.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_verify_gmail_button"),
+                    ) {
+                        if (isVerifying) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Verifying Gmail...")
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.MarkEmailRead,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Verify Gmail")
+                        }
+                    }
+
+                    StaffVerificationStatusBanner(verificationState = verificationState)
+
+                    Text("Assigned Branches", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         branches.forEach { branch ->
                             val checked = branch.id in selectedBranches
@@ -186,21 +273,189 @@ fun AdminCreateStaffTab(
                 }
             }
             GradientButton(
-                text = "Create Staff",
-                enabled = !isBusy,
+                text = "Grant Staff Access",
+                icon = Icons.Filled.VerifiedUser,
+                enabled = !isBusy && canGrantAccess,
                 isLoading = isBusy,
+                loadingText = "Granting...",
                 onClick = {
-                    onCreateStaff(
+                    onGrantStaffAccess(
                         displayName,
                         email,
-                        emptyList(),
-                        emptyList(),
-                        emptyList(),
                         selectedBranches.toList(),
                     )
+                    displayName = ""
+                    email = ""
+                    selectedBranches = emptySet()
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_grant_staff_button"),
             )
+
+            if (staffInvites.isNotEmpty()) {
+                Text(
+                    text = "Verified Gmail Invites (${staffInvites.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                staffInvites.forEach { invite ->
+                    GlassSurfaceCard(contentPadding = 14.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = invite.displayName.ifBlank { invite.email },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = invite.email,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                ScopePill(invite.parsedStatus.name)
+                            }
+                            if (invite.parsedStatus == StaffInviteStatus.APPROVED) {
+                                OutlinedButton(
+                                    onClick = { onRevokeInvite(invite.email) },
+                                    enabled = !isBusy,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text("Revoke", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StaffVerificationStatusBanner(
+    verificationState: StaffGmailVerificationState,
+) {
+    when (verificationState) {
+        StaffGmailVerificationState.Idle,
+        StaffGmailVerificationState.Verifying -> Unit
+
+        is StaffGmailVerificationState.VerifiedExistingStudent -> {
+            Surface(
+                color = EmeraldScale.S500.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_gmail_verified_banner"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = EmeraldScale.S600,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "Verified registered Gmail (${verificationState.user.displayName}). Ready to upgrade to Staff immediately.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+
+        is StaffGmailVerificationState.VerifiedNewGmail -> {
+            Surface(
+                color = IndigoScale.S500.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_gmail_verified_banner"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = IndigoScale.S600,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "Verified Gmail (${verificationState.normalizedEmail}). Pre-approval unlocks Staff access on their verified Google Sign-In.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+
+        is StaffGmailVerificationState.AlreadyAuthorized -> {
+            Surface(
+                color = AmberScale.S500.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = AmberScale.S700,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "${verificationState.normalizedEmail} already has ${verificationState.roleLabel} access.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+
+        is StaffGmailVerificationState.Invalid -> {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_gmail_invalid_banner"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = verificationState.reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
         }
     }
 }
@@ -287,22 +542,20 @@ fun AdminStaffPermissionsTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AdminCollegesTab(
-    states: List<StateEntity>,
-    boards: List<BoardEntity>,
-    colleges: List<CollegeEntity>,
-    onAddCollege: (String, String, String, String, String) -> Unit,
+fun AdminCategoriesTab(
+    categories: List<CategoryEntity>,
+    onAddCategory: (String, String) -> Unit,
+    onDeleteCategory: (CategoryEntity) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var city by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
 
     ResponsiveScreenContainer(maxContentWidth = 760.dp) { metrics ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
@@ -314,20 +567,186 @@ fun AdminCollegesTab(
             item {
                 GlassSurfaceCard(contentPadding = 16.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Add Institution", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        GradientButton(
-                            text = "Add Institution",
-                            onClick = { onAddCollege(name, code, "", "", city); name = ""; code = ""; city = "" },
+                        Text("Add Category", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Categories organize uploaded PDFs for Admin, Staff, and Students.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it; errorMsg = null },
+                            label = { Text("Category Name *") },
+                            placeholder = { Text("e.g., Formula Sheets, Micro Projects") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_category_name_input"),
+                        )
+                        OutlinedTextField(
+                            value = description,
+                            onValueChange = { description = it },
+                            label = { Text("Description (Optional)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
+                        )
+                        errorMsg?.let { err ->
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        GradientButton(
+                            text = "Add Category",
+                            onClick = {
+                                if (name.trim().length < 2) {
+                                    errorMsg = "Enter a category name (at least 2 characters)."
+                                } else {
+                                    onAddCategory(name, description)
+                                    name = ""
+                                    description = ""
+                                    errorMsg = null
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_add_category_button"),
                         )
                     }
                 }
             }
-            items(colleges, key = { it.id }) { c ->
-                CatalogSimpleRow(title = c.name, subtitle = "${c.code} • ${c.city}")
+            item {
+                GlassSurfaceCard(contentPadding = 14.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Built-in Categories", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            MaterialCategory.entries.forEach { cat ->
+                                ScopePill(cat.displayLabel)
+                            }
+                        }
+                    }
+                }
+            }
+            if (categories.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = "No Custom Categories Yet",
+                        subtitle = "Create categories above or directly from the Upload form.",
+                    )
+                }
+            } else {
+                items(categories, key = { it.id }) { cat ->
+                    CatalogSimpleRow(
+                        title = cat.name,
+                        subtitle = cat.description.ifBlank { "Code: ${cat.code}" },
+                        onDelete = { onDeleteCategory(cat) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AdminCollegesTab(
+    states: List<StateEntity>,
+    boards: List<BoardEntity>,
+    colleges: List<CollegeEntity>,
+    onAddCollege: (String, String, String, String, String) -> Unit,
+    onDeleteCollege: (CollegeEntity) -> Unit = {},
+) {
+    var name by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var city by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    ResponsiveScreenContainer(maxContentWidth = 760.dp) { metrics ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = metrics.horizontalPadding,
+                end = metrics.horizontalPadding,
+                top = 10.dp,
+                bottom = 24.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                GlassSurfaceCard(contentPadding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Add Institution (Optional)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "No default colleges are pre-loaded. Add institutions only if needed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it; errorMsg = null },
+                            label = { Text("Institution Name *") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_college_name_input"),
+                        )
+                        OutlinedTextField(
+                            value = code,
+                            onValueChange = { code = it },
+                            label = { Text("Code (Optional)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = city,
+                            onValueChange = { city = it },
+                            label = { Text("City (Optional)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        errorMsg?.let { err ->
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        GradientButton(
+                            text = "Add Institution",
+                            onClick = {
+                                if (name.trim().length < 2) {
+                                    errorMsg = "Enter an institution name (at least 2 characters)."
+                                } else {
+                                    onAddCollege(name, code, "", "", city)
+                                    name = ""
+                                    code = ""
+                                    city = ""
+                                    errorMsg = null
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_add_college_button"),
+                        )
+                    }
+                }
+            }
+            if (colleges.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = "No Institutions Added",
+                        subtitle = "Institutions are optional. Add one above only if required.",
+                    )
+                }
+            } else {
+                items(colleges, key = { it.id }) { c ->
+                    val meta = listOf(c.code, c.city).filter { it.isNotBlank() }.joinToString(" • ")
+                    CatalogSimpleRow(
+                        title = c.name,
+                        subtitle = meta.ifBlank { "Custom Institution" },
+                        onDelete = { onDeleteCollege(c) },
+                    )
+                }
             }
         }
     }
@@ -339,12 +758,11 @@ fun AdminBranchesTab(branches: List<BranchEntity>, onAddBranch: (String, String,
     var code by remember { mutableStateOf("") }
     var desc by remember { mutableStateOf("") }
     var sems by remember { mutableIntStateOf(6) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
 
     ResponsiveScreenContainer(maxContentWidth = 760.dp) { metrics ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
@@ -357,12 +775,25 @@ fun AdminBranchesTab(branches: List<BranchEntity>, onAddBranch: (String, String,
                 GlassSurfaceCard(contentPadding = 16.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Add Branch", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code (e.g., AI-ML)") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = name, onValueChange = { name = it; errorMsg = null }, label = { Text("Name *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = code, onValueChange = { code = it; errorMsg = null }, label = { Text("Code (e.g., AI-ML) *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        errorMsg?.let { err ->
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
                         GradientButton(
                             text = "Add Branch",
-                            onClick = { onAddBranch(name, code, desc, sems); name = ""; code = ""; desc = "" },
+                            onClick = {
+                                if (name.trim().length < 2 || code.trim().length < 2) {
+                                    errorMsg = "Enter both branch name and code (at least 2 characters)."
+                                } else {
+                                    onAddBranch(name, code, desc, sems)
+                                    name = ""
+                                    code = ""
+                                    desc = ""
+                                    errorMsg = null
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -382,9 +813,7 @@ fun AdminSemestersTab(semesters: List<SemesterEntity>, onAddSemester: (Int, Stri
 
     ResponsiveScreenContainer(maxContentWidth = 760.dp) { metrics ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
@@ -426,12 +855,17 @@ fun AdminSubjectsTab(
     var code by remember { mutableStateOf("") }
     var branchId by remember { mutableStateOf(branches.firstOrNull()?.id.orEmpty()) }
     var sem by remember { mutableIntStateOf(3) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(branches) {
+        if (branchId.isBlank() && branches.isNotEmpty()) {
+            branchId = branches.first().id
+        }
+    }
 
     ResponsiveScreenContainer(maxContentWidth = 760.dp) { metrics ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
@@ -444,9 +878,9 @@ fun AdminSubjectsTab(
                 GlassSurfaceCard(contentPadding = 16.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Add Subject", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code (e.g., CS304)") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        CatalogDropdownSelector("Branch", branches.firstOrNull { it.id == branchId }?.name ?: "Select Branch", branches.map { it.id to "${it.shortCode} — ${it.name}" }, { branchId = it }, "admin_sub_branch")
+                        OutlinedTextField(value = name, onValueChange = { name = it; errorMsg = null }, label = { Text("Name *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = code, onValueChange = { code = it; errorMsg = null }, label = { Text("Code (e.g., CS304) *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        CatalogDropdownSelector("Branch", branches.firstOrNull { it.id == branchId }?.name ?: "Select Branch", branches.map { it.id to "${it.shortCode} — ${it.name}" }, { branchId = it; errorMsg = null }, "admin_sub_branch")
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -460,9 +894,24 @@ fun AdminSubjectsTab(
                                 )
                             }
                         }
+                        errorMsg?.let { err ->
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
                         GradientButton(
                             text = "Add Subject",
-                            onClick = { onAddSubject(name, code, branchId, sem, ""); name = ""; code = "" },
+                            onClick = {
+                                when {
+                                    name.trim().length < 2 -> errorMsg = "Enter a subject name (at least 2 characters)."
+                                    code.trim().length < 2 -> errorMsg = "Enter a subject code (at least 2 characters)."
+                                    branchId.isBlank() -> errorMsg = "Select a branch first."
+                                    else -> {
+                                        onAddSubject(name, code, branchId, sem, "")
+                                        name = ""
+                                        code = ""
+                                        errorMsg = null
+                                    }
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("admin_add_subject_button"),
@@ -491,9 +940,7 @@ fun AdminNotificationsTab(
 
     ResponsiveScreenContainer(maxContentWidth = 760.dp) { metrics ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
@@ -565,8 +1012,9 @@ fun AdminSettingsTab(
     config: AppConfig,
     driveStatus: AdminDriveStatusResponse?,
     isBusy: Boolean,
-    onConnectAdminDrive: (String) -> Unit,
-    onVerifyAdminDrive: () -> Unit,
+    onConnectAdminDrive: (String, String) -> Unit,
+    onVerifyAdminDrive: (String) -> Unit,
+    onTestBackend: (String) -> Unit = {},
     onSave: (Boolean, Int, Int, String, Boolean, String, String) -> Unit,
 ) {
     var maintenance by remember(config) { mutableStateOf(config.maintenanceMode) }
@@ -581,12 +1029,17 @@ fun AdminSettingsTab(
 
     val isDriveConnected = driveStatus?.connected ?: config.driveConnected
     val linkedEmailLabel = driveStatus?.linkedEmail?.ifBlank { null } ?: adminDriveEmail
+    val isBackendConfigured = remember(backendUrl) {
+        val clean = backendUrl.trim().lowercase()
+        (clean.startsWith("https://") || clean.startsWith("http://")) &&
+            !clean.contains("example.com") &&
+            !clean.contains("your-cloud-run")
+    }
 
     ResponsiveScreenContainer(maxContentWidth = 720.dp) { metrics ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = metrics.horizontalPadding,
@@ -596,7 +1049,7 @@ fun AdminSettingsTab(
                 ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Google Drive", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Central Super Admin Google Drive", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
             GlassSurfaceCard(contentPadding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -613,6 +1066,25 @@ fun AdminSettingsTab(
                         )
                         Spacer(Modifier.width(8.dp))
                         ScopePill(if (isDriveConnected) "LINKED" else "NOT LINKED")
+                    }
+                    Text(
+                        text = "All Staff and Admin PDF uploads save exclusively into this Super Admin Google Drive.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!isBackendConfigured) {
+                        Surface(
+                            color = AmberScale.S500.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "Enter your deployed Cloud Run Backend URL below, tap Test Server, then tap Link Drive.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
                     }
                     if (driveStatus != null && driveStatus.quotaLimitBytes > 0L) {
                         Text(
@@ -631,29 +1103,40 @@ fun AdminSettingsTab(
                     OutlinedTextField(
                         value = adminDriveEmail,
                         onValueChange = { adminDriveEmail = it },
-                        label = { Text("Admin Drive Gmail") },
+                        label = { Text("Super Admin Drive Gmail") },
                         placeholder = { Text("echo.cloud76@gmail.com") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    OutlinedTextField(
+                        value = backendUrl,
+                        onValueChange = { backendUrl = it },
+                        label = { Text("Backend Server URL (HTTPS)") },
+                        placeholder = { Text("https://diploma-study-hub-api-xxxx.run.app") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_backend_url_input"),
+                    )
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val stackButtons = maxWidth < 340.dp || LocalDensity.current.fontScale >= 1.25f
+                        val stackButtons = maxWidth < 360.dp || LocalDensity.current.fontScale >= 1.25f
                         if (stackButtons) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 GradientButton(
-                                    text = if (isDriveConnected) "Re-link" else "Link Drive",
+                                    text = if (isDriveConnected) "Re-link Drive" else "Link Drive",
                                     enabled = !isBusy,
-                                    onClick = { onConnectAdminDrive(adminDriveEmail) },
+                                    onClick = { onConnectAdminDrive(adminDriveEmail, backendUrl) },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("admin_link_drive_button"),
                                 )
                                 OutlinedButton(
-                                    onClick = onVerifyAdminDrive,
+                                    onClick = { onVerifyAdminDrive(backendUrl) },
                                     enabled = !isBusy,
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
@@ -661,32 +1144,56 @@ fun AdminSettingsTab(
                                         .heightIn(min = 48.dp)
                                         .testTag("admin_verify_drive_button"),
                                 ) {
-                                    Text("Verify", textAlign = TextAlign.Center)
+                                    Text("Verify Drive", textAlign = TextAlign.Center)
+                                }
+                                OutlinedButton(
+                                    onClick = { onTestBackend(backendUrl) },
+                                    enabled = !isBusy,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_test_backend_button"),
+                                ) {
+                                    Text("Test Server", textAlign = TextAlign.Center)
                                 }
                             }
                         } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                GradientButton(
-                                    text = if (isDriveConnected) "Re-link" else "Link Drive",
-                                    enabled = !isBusy,
-                                    onClick = { onConnectAdminDrive(adminDriveEmail) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("admin_link_drive_button"),
-                                )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    GradientButton(
+                                        text = if (isDriveConnected) "Re-link Drive" else "Link Drive",
+                                        enabled = !isBusy,
+                                        onClick = { onConnectAdminDrive(adminDriveEmail, backendUrl) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("admin_link_drive_button"),
+                                    )
+                                    OutlinedButton(
+                                        onClick = { onVerifyAdminDrive(backendUrl) },
+                                        enabled = !isBusy,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("admin_verify_drive_button"),
+                                    ) {
+                                        Text("Verify Drive", textAlign = TextAlign.Center)
+                                    }
+                                }
                                 OutlinedButton(
-                                    onClick = onVerifyAdminDrive,
+                                    onClick = { onTestBackend(backendUrl) },
                                     enabled = !isBusy,
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
-                                        .weight(1f)
+                                        .fillMaxWidth()
                                         .heightIn(min = 48.dp)
-                                        .testTag("admin_verify_drive_button"),
+                                        .testTag("admin_test_backend_button"),
                                 ) {
-                                    Text("Verify", textAlign = TextAlign.Center)
+                                    Text("Test Backend Server", textAlign = TextAlign.Center)
                                 }
                             }
                         }
@@ -715,15 +1222,6 @@ fun AdminSettingsTab(
                         Spacer(Modifier.width(8.dp))
                         Switch(checked = announcements, onCheckedChange = { announcements = it })
                     }
-                    OutlinedTextField(
-                        value = backendUrl,
-                        onValueChange = { backendUrl = it },
-                        label = { Text("Backend URL (HTTPS)") },
-                        placeholder = { Text("https://diploma-study-hub-api-xxxx.run.app") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                     OutlinedTextField(
                         value = githubRepo,
                         onValueChange = { githubRepo = it },
@@ -777,11 +1275,33 @@ fun AdminSettingsTab(
 }
 
 @Composable
-private fun CatalogSimpleRow(title: String, subtitle: String) {
+private fun CatalogSimpleRow(
+    title: String,
+    subtitle: String,
+    onDelete: (() -> Unit)? = null,
+) {
     GlassSurfaceCard(contentPadding = 14.dp) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (onDelete != null) {
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "Remove $title",
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         }
     }
 }
