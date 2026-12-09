@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -50,25 +51,32 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.diplomastudyhub.core.theme.AmberScale
 import com.diplomastudyhub.core.theme.BrandLogoCanvas
-import com.diplomastudyhub.core.theme.NavyScale
+import com.diplomastudyhub.core.theme.CyanScale
+import com.diplomastudyhub.core.theme.LocalDesignGradients
+import com.diplomastudyhub.core.theme.VioletScale
 import com.example.R
 import kotlinx.coroutines.launch
 
 @Composable
 fun BrandLogoMark(
     size: Dp = 88.dp,
-    cornerRadius: Dp = 22.dp,
+    cornerRadius: Dp = 24.dp,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         modifier = modifier.size(size),
         shape = RoundedCornerShape(cornerRadius),
         color = BrandLogoCanvas,
-        shadowElevation = 6.dp,
-        border = BorderStroke(1.dp, AmberScale.S400.copy(alpha = 0.35f)),
+        shadowElevation = 10.dp,
+        border = BorderStroke(
+            width = 1.5.dp,
+            brush = Brush.linearGradient(
+                listOf(CyanScale.S400, VioletScale.S400, AmberScale.S400)
+            ),
+        ),
     ) {
         Image(
-            painter = painterResource(id = R.drawable.ic_brand_logo_1796830533839),
+            painter = painterResource(id = R.drawable.ic_study_emblem_1796833135290),
             contentDescription = "Diploma Study Hub Logo",
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -80,8 +88,8 @@ fun BrandLogoMark(
 
 @Composable
 fun BrandedDotLoader(
-    color: Color = MaterialTheme.colorScheme.primary,
-    dotSize: Dp = 8.dp,
+    colors: List<Color> = listOf(CyanScale.S400, VioletScale.S400, AmberScale.S400),
+    dotSize: Dp = 9.dp,
     modifier: Modifier = Modifier,
 ) {
     val transition = rememberInfiniteTransition(label = "brand_dots")
@@ -89,7 +97,7 @@ fun BrandedDotLoader(
 
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         offsets.forEachIndexed { index, delayMs ->
@@ -112,7 +120,7 @@ fun BrandedDotLoader(
                     .scale(0.75f + (progress * 0.35f))
                     .alpha(progress)
                     .clip(CircleShape)
-                    .background(color),
+                    .background(colors[index % colors.size]),
             )
         }
     }
@@ -122,7 +130,8 @@ fun BrandedDotLoader(
 fun BrandedSplashScreen(
     modifier: Modifier = Modifier,
 ) {
-    val logoScale = remember { Animatable(0.84f) }
+    val gradients = LocalDesignGradients.current
+    val logoScale = remember { Animatable(0.82f) }
     val contentAlpha = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
@@ -146,31 +155,49 @@ fun BrandedSplashScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        NavyScale.S950,
-                        BrandLogoCanvas,
-                        NavyScale.S900,
-                    ),
-                ),
-            )
+            .background(gradients.splash)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(24.dp)
             .testTag("branded_splash_screen"),
         contentAlignment = Alignment.Center,
     ) {
+        // Ambient luminous orbs
+        Box(
+            modifier = Modifier
+                .size(260.dp)
+                .align(Alignment.TopEnd)
+                .offset(x = 80.dp, y = (-60).dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(VioletScale.S500.copy(alpha = 0.28f), Color.Transparent)
+                    )
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .size(240.dp)
+                .align(Alignment.BottomStart)
+                .offset(x = (-70).dp, y = 70.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        listOf(CyanScale.S500.copy(alpha = 0.24f), Color.Transparent)
+                    )
+                ),
+        )
+
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.alpha(contentAlpha.value),
         ) {
             BrandLogoMark(
-                size = 104.dp,
-                cornerRadius = 26.dp,
+                size = 112.dp,
+                cornerRadius = 28.dp,
                 modifier = Modifier.scale(logoScale.value),
             )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(22.dp))
             Text(
                 text = "Diploma Study Hub",
                 style = MaterialTheme.typography.headlineSmall,
@@ -180,16 +207,13 @@ fun BrandedSplashScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Polytechnic Study Library",
+                text = "Digital Study Library",
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.72f),
+                color = CyanScale.S200.copy(alpha = 0.85f),
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(28.dp))
-            BrandedDotLoader(
-                color = AmberScale.S400,
-                dotSize = 9.dp,
-            )
+            BrandedDotLoader()
         }
     }
 }
@@ -201,8 +225,8 @@ fun BrandedLoadingView(
 ) {
     val pulseTransition = rememberInfiniteTransition(label = "brand_loading_pulse")
     val pulseScale by pulseTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.04f,
+        initialValue = 0.95f,
+        targetValue = 1.05f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 850, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse,
@@ -216,11 +240,11 @@ fun BrandedLoadingView(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         BrandLogoMark(
-            size = 68.dp,
-            cornerRadius = 18.dp,
+            size = 76.dp,
+            cornerRadius = 20.dp,
             modifier = Modifier.scale(pulseScale),
         )
-        BrandedDotLoader(color = MaterialTheme.colorScheme.primary)
+        BrandedDotLoader()
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,

@@ -1,6 +1,5 @@
 package com.diplomastudyhub.admin
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -20,9 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,10 +48,11 @@ import com.diplomastudyhub.core.model.CollegeEntity
 import com.diplomastudyhub.core.model.SemesterEntity
 import com.diplomastudyhub.core.model.StaffAssignment
 import com.diplomastudyhub.core.model.StateEntity
-import com.diplomastudyhub.core.model.StateType
 import com.diplomastudyhub.core.model.SubjectEntity
 import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.ui.EmptyStateCard
+import com.diplomastudyhub.core.ui.GlassSurfaceCard
+import com.diplomastudyhub.core.ui.GradientButton
 import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ScopePill
 import com.diplomastudyhub.core.util.FormatUtils
@@ -76,23 +73,18 @@ fun AdminUsersTab(
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 12.dp,
+                top = 10.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { Text("$title (${users.size})", style = MaterialTheme.typography.titleMedium) }
+            item { Text("$title (${users.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             if (users.isEmpty()) {
                 item { EmptyStateCard(title = "No Accounts", subtitle = "Registered accounts appear here.") }
             } else {
                 items(users, key = { it.uid }) { user ->
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassSurfaceCard(contentPadding = 14.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -111,17 +103,16 @@ fun AdminUsersTab(
                             ) {
                                 OutlinedButton(
                                     onClick = { onToggleActive(user) },
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Text(if (user.active) "Disable" else "Reactivate")
                                 }
                                 if (onPromoteToStaff != null) {
-                                    Button(
+                                    GradientButton(
+                                        text = "Promote to Staff",
                                         onClick = { onPromoteToStaff(user) },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                    ) {
-                                        Text("Promote to Staff")
-                                    }
+                                    )
                                 }
                             }
                         }
@@ -145,8 +136,6 @@ fun AdminCreateStaffTab(
     var displayName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var selectedBranches by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var selectedStateId by remember { mutableStateOf("") }
-    var selectedBoardId by remember { mutableStateOf("") }
 
     ResponsiveScreenContainer(maxContentWidth = 720.dp) { metrics ->
         Column(
@@ -157,71 +146,61 @@ fun AdminCreateStaffTab(
                 .padding(
                     start = metrics.horizontalPadding,
                     end = metrics.horizontalPadding,
-                    top = 12.dp,
+                    top = 10.dp,
                     bottom = 24.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Add Staff", style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(
-                value = displayName,
-                onValueChange = { displayName = it },
-                label = { Text("Name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it },
-                label = { Text("Email") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            CatalogDropdownSelector(
-                label = "State (Optional)",
-                selectedLabel = states.firstOrNull { it.id == selectedStateId }?.name ?: "All States",
-                options = listOf("" to "All States") + states.map { it.id to it.name },
-                onSelect = { selectedStateId = it },
-                testTag = "admin_staff_state",
-            )
-            CatalogDropdownSelector(
-                label = "Board (Optional)",
-                selectedLabel = boards.firstOrNull { it.id == selectedBoardId }?.shortCode ?: "All Boards",
-                options = listOf("" to "All Boards") + boards.map { it.id to "${it.shortCode} — ${it.name}" },
-                onSelect = { selectedBoardId = it },
-                testTag = "admin_staff_board",
-            )
-            Text("Branches", style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                branches.forEach { branch ->
-                    val checked = branch.id in selectedBranches
-                    FilterChip(
-                        selected = checked,
-                        onClick = {
-                            selectedBranches = if (checked) selectedBranches - branch.id else selectedBranches + branch.id
-                        },
-                        label = { Text(branch.shortCode) },
+            Text("Add Staff", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            GlassSurfaceCard(contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { displayName = it },
+                        label = { Text("Name") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     )
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = { Text("Email") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Branches", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        branches.forEach { branch ->
+                            val checked = branch.id in selectedBranches
+                            FilterChip(
+                                selected = checked,
+                                onClick = {
+                                    selectedBranches = if (checked) selectedBranches - branch.id else selectedBranches + branch.id
+                                },
+                                label = { Text(branch.shortCode) },
+                            )
+                        }
+                    }
                 }
             }
-            Button(
+            GradientButton(
+                text = "Create Staff",
+                enabled = !isBusy,
+                isLoading = isBusy,
                 onClick = {
                     onCreateStaff(
                         displayName,
                         email,
-                        listOfNotNull(selectedStateId.takeIf { it.isNotBlank() }),
-                        listOfNotNull(selectedBoardId.takeIf { it.isNotBlank() }),
+                        emptyList(),
+                        emptyList(),
                         emptyList(),
                         selectedBranches.toList(),
                     )
                 },
-                enabled = !isBusy,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp),
-            ) {
-                Text("Create Staff", textAlign = TextAlign.Center)
-            }
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -240,12 +219,12 @@ fun AdminStaffPermissionsTab(
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 12.dp,
+                top = 10.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { Text("Staff Permissions", style = MaterialTheme.typography.titleMedium) }
+            item { Text("Staff Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             if (staffUsers.isEmpty()) {
                 item { EmptyStateCard("No Staff", "Create or promote a staff account first.") }
             } else {
@@ -256,14 +235,9 @@ fun AdminStaffPermissionsTab(
                     }
                     var active by remember(staff.uid, current) { mutableStateOf(current?.active ?: true) }
 
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("${staff.displayName} (${staff.email})", style = MaterialTheme.typography.titleSmall)
+                    GlassSurfaceCard(contentPadding = 14.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("${staff.displayName} (${staff.email})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 branches.forEach { branch ->
                                     val selected = branch.id in chosenBranches
@@ -289,7 +263,8 @@ fun AdminStaffPermissionsTab(
                                 Spacer(Modifier.width(8.dp))
                                 Switch(checked = active, onCheckedChange = { active = it })
                             }
-                            Button(
+                            GradientButton(
+                                text = "Save",
                                 onClick = {
                                     onSavePermissions(
                                         staff,
@@ -302,10 +277,8 @@ fun AdminStaffPermissionsTab(
                                         active,
                                     )
                                 },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
-                            ) { Text("Save", textAlign = TextAlign.Center) }
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
@@ -314,113 +287,16 @@ fun AdminStaffPermissionsTab(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AdminStatesTab(states: List<StateEntity>, onAddState: (String, String, StateType) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var type by remember { mutableStateOf(StateType.STATE) }
-
-    ResponsiveScreenContainer(maxContentWidth = 760.dp) { metrics ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
-            contentPadding = PaddingValues(
-                start = metrics.horizontalPadding,
-                end = metrics.horizontalPadding,
-                top = 12.dp,
-                bottom = 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            item {
-                Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Add State / UT", style = MaterialTheme.typography.titleSmall)
-                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code (e.g., MH)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            StateType.entries.forEach { t ->
-                                FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.displayLabel) })
-                            }
-                        }
-                        Button(
-                            onClick = { onAddState(name, code, type); name = ""; code = "" },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) { Text("Save", textAlign = TextAlign.Center) }
-                    }
-                }
-            }
-            items(states, key = { it.id }) { st ->
-                CatalogSimpleRow(title = st.name, subtitle = "${st.code} • ${st.parsedType.displayLabel}")
-            }
-        }
-    }
-}
-
-@Composable
-fun AdminBoardsTab(states: List<StateEntity>, boards: List<BoardEntity>, onAddBoard: (String, String, String, String) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var stateId by remember { mutableStateOf(states.firstOrNull()?.id.orEmpty()) }
-    var website by remember { mutableStateOf("") }
-
-    ResponsiveScreenContainer(maxContentWidth = 760.dp) { metrics ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
-            contentPadding = PaddingValues(
-                start = metrics.horizontalPadding,
-                end = metrics.horizontalPadding,
-                top = 12.dp,
-                bottom = 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            item {
-                Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Add Board", style = MaterialTheme.typography.titleSmall)
-                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code (e.g., MSBTE)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        CatalogDropdownSelector(
-                            label = "State / UT",
-                            selectedLabel = states.firstOrNull { it.id == stateId }?.name ?: "Select State",
-                            options = states.map { it.id to it.name },
-                            onSelect = { stateId = it },
-                            testTag = "admin_board_state",
-                        )
-                        OutlinedTextField(value = website, onValueChange = { website = it }, label = { Text("Website (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Button(
-                            onClick = { onAddBoard(name, code, stateId, website); name = ""; code = ""; website = "" },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) { Text("Add Board", textAlign = TextAlign.Center) }
-                    }
-                }
-            }
-            items(boards, key = { it.id }) { b ->
-                CatalogSimpleRow(title = "${b.shortCode} — ${b.name}", subtitle = "State: ${b.stateId}")
-            }
-        }
-    }
-}
-
-@Composable
-fun AdminCollegesTab(states: List<StateEntity>, boards: List<BoardEntity>, colleges: List<CollegeEntity>, onAddCollege: (String, String, String, String, String) -> Unit) {
+fun AdminCollegesTab(
+    states: List<StateEntity>,
+    boards: List<BoardEntity>,
+    colleges: List<CollegeEntity>,
+    onAddCollege: (String, String, String, String, String) -> Unit,
+) {
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var city by remember { mutableStateOf("") }
-    var stateId by remember { mutableStateOf(states.firstOrNull()?.id.orEmpty()) }
-    var boardId by remember { mutableStateOf(boards.firstOrNull()?.id.orEmpty()) }
 
     ResponsiveScreenContainer(maxContentWidth = 760.dp) { metrics ->
         LazyColumn(
@@ -430,26 +306,23 @@ fun AdminCollegesTab(states: List<StateEntity>, boards: List<BoardEntity>, colle
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 12.dp,
+                top = 10.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Add College", style = MaterialTheme.typography.titleSmall)
-                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        CatalogDropdownSelector("State", states.firstOrNull { it.id == stateId }?.name ?: "Select State", states.map { it.id to it.name }, { stateId = it }, "admin_col_state")
-                        CatalogDropdownSelector("Board", boards.firstOrNull { it.id == boardId }?.shortCode ?: "Select Board", boards.map { it.id to "${it.shortCode} — ${it.name}" }, { boardId = it }, "admin_col_board")
-                        Button(
-                            onClick = { onAddCollege(name, code, stateId, boardId, city); name = ""; code = ""; city = "" },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) { Text("Add College", textAlign = TextAlign.Center) }
+                GlassSurfaceCard(contentPadding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Add Institution", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        GradientButton(
+                            text = "Add Institution",
+                            onClick = { onAddCollege(name, code, "", "", city); name = ""; code = ""; city = "" },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -475,24 +348,23 @@ fun AdminBranchesTab(branches: List<BranchEntity>, onAddBranch: (String, String,
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 12.dp,
+                top = 10.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Add Branch", style = MaterialTheme.typography.titleSmall)
-                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code (e.g., AI-ML)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, modifier = Modifier.fillMaxWidth())
-                        Button(
+                GlassSurfaceCard(contentPadding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Add Branch", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code (e.g., AI-ML)") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        GradientButton(
+                            text = "Add Branch",
                             onClick = { onAddBranch(name, code, desc, sems); name = ""; code = ""; desc = "" },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) { Text("Add Branch", textAlign = TextAlign.Center) }
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -516,23 +388,22 @@ fun AdminSemestersTab(semesters: List<SemesterEntity>, onAddSemester: (Int, Stri
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 12.dp,
+                top = 10.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Add Semester", style = MaterialTheme.typography.titleSmall)
-                        OutlinedTextField(value = numberText, onValueChange = { numberText = it.filter(Char::isDigit) }, label = { Text("Number (1-8)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text("Label") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Button(
+                GlassSurfaceCard(contentPadding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Add Semester", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(value = numberText, onValueChange = { numberText = it.filter(Char::isDigit) }, label = { Text("Number (1-8)") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text("Label") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        GradientButton(
+                            text = "Save",
                             onClick = { onAddSemester(numberText.toIntOrNull() ?: 1, label) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) { Text("Save", textAlign = TextAlign.Center) }
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -555,7 +426,6 @@ fun AdminSubjectsTab(
     var code by remember { mutableStateOf("") }
     var branchId by remember { mutableStateOf(branches.firstOrNull()?.id.orEmpty()) }
     var sem by remember { mutableIntStateOf(3) }
-    var boardId by remember { mutableStateOf("") }
 
     ResponsiveScreenContainer(maxContentWidth = 760.dp) { metrics ->
         LazyColumn(
@@ -565,17 +435,17 @@ fun AdminSubjectsTab(
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 12.dp,
+                top = 10.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Add Subject", style = MaterialTheme.typography.titleSmall)
-                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code (e.g., CS304)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                GlassSurfaceCard(contentPadding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Add Subject", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code (e.g., CS304)") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                         CatalogDropdownSelector("Branch", branches.firstOrNull { it.id == branchId }?.name ?: "Select Branch", branches.map { it.id to "${it.shortCode} — ${it.name}" }, { branchId = it }, "admin_sub_branch")
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -590,14 +460,13 @@ fun AdminSubjectsTab(
                                 )
                             }
                         }
-                        CatalogDropdownSelector("Board (Optional)", boards.firstOrNull { it.id == boardId }?.shortCode ?: "All Boards", listOf("" to "All Boards") + boards.map { it.id to it.shortCode }, { boardId = it }, "admin_sub_board")
-                        Button(
-                            onClick = { onAddSubject(name, code, branchId, sem, boardId); name = ""; code = "" },
+                        GradientButton(
+                            text = "Add Subject",
+                            onClick = { onAddSubject(name, code, branchId, sem, ""); name = ""; code = "" },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
                                 .testTag("admin_add_subject_button"),
-                        ) { Text("Add Subject", textAlign = TextAlign.Center) }
+                        )
                     }
                 }
             }
@@ -628,17 +497,17 @@ fun AdminNotificationsTab(
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 12.dp,
+                top = 10.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
-                Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Send Announcement", style = MaterialTheme.typography.titleSmall)
-                        OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("Message") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                GlassSurfaceCard(contentPadding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Send Announcement", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("Message") }, minLines = 2, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -648,12 +517,11 @@ fun AdminNotificationsTab(
                             }
                         }
                         CatalogDropdownSelector("Branch", branches.firstOrNull { it.id == targetBranchId }?.name ?: "All Branches", listOf("" to "All Branches") + branches.map { it.id to it.name }, { targetBranchId = it }, "admin_notif_branch")
-                        Button(
+                        GradientButton(
+                            text = "Send",
                             onClick = { onBroadcast(title, body, targetRole, targetBranchId, 0); title = ""; body = "" },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) { Text("Send", textAlign = TextAlign.Center) }
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -672,12 +540,12 @@ fun AdminAuditLogsTab(logs: List<AuditLogEntry>) {
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 12.dp,
+                top = 10.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item { Text("Audit Logs (${logs.size})", style = MaterialTheme.typography.titleMedium) }
+            item { Text("Audit Logs (${logs.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             if (logs.isEmpty()) {
                 item { EmptyStateCard("No Audit Logs", "Admin and upload actions appear here.") }
             } else {
@@ -723,29 +591,15 @@ fun AdminSettingsTab(
                 .padding(
                     start = metrics.horizontalPadding,
                     end = metrics.horizontalPadding,
-                    top = 12.dp,
+                    top = 10.dp,
                     bottom = 24.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Google Drive", style = MaterialTheme.typography.titleLarge)
+            Text("Google Drive", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isDriveConnected) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLowest
-                    }
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+            GlassSurfaceCard(contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -780,6 +634,7 @@ fun AdminSettingsTab(
                         label = { Text("Admin Drive Gmail") },
                         placeholder = { Text("echo.cloud76@gmail.com") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -789,22 +644,18 @@ fun AdminSettingsTab(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Button(
-                                    onClick = { onConnectAdminDrive(adminDriveEmail) },
+                                GradientButton(
+                                    text = if (isDriveConnected) "Re-link" else "Link Drive",
                                     enabled = !isBusy,
+                                    onClick = { onConnectAdminDrive(adminDriveEmail) },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
                                         .testTag("admin_link_drive_button"),
-                                ) {
-                                    Text(
-                                        text = if (isDriveConnected) "Re-link" else "Link Drive",
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
+                                )
                                 OutlinedButton(
                                     onClick = onVerifyAdminDrive,
                                     enabled = !isBusy,
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 48.dp)
@@ -818,22 +669,18 @@ fun AdminSettingsTab(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Button(
-                                    onClick = { onConnectAdminDrive(adminDriveEmail) },
+                                GradientButton(
+                                    text = if (isDriveConnected) "Re-link" else "Link Drive",
                                     enabled = !isBusy,
+                                    onClick = { onConnectAdminDrive(adminDriveEmail) },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 48.dp)
                                         .testTag("admin_link_drive_button"),
-                                ) {
-                                    Text(
-                                        text = if (isDriveConnected) "Re-link" else "Link Drive",
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
+                                )
                                 OutlinedButton(
                                     onClick = onVerifyAdminDrive,
                                     enabled = !isBusy,
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
@@ -847,58 +694,69 @@ fun AdminSettingsTab(
                 }
             }
 
-            Text("Configuration", style = MaterialTheme.typography.titleLarge)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Maintenance Mode", modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                Switch(checked = maintenance, onCheckedChange = { maintenance = it })
+            Text("Configuration", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            GlassSurfaceCard(contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Maintenance Mode", modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(8.dp))
+                        Switch(checked = maintenance, onCheckedChange = { maintenance = it })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Announcements", modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(8.dp))
+                        Switch(checked = announcements, onCheckedChange = { announcements = it })
+                    }
+                    OutlinedTextField(
+                        value = backendUrl,
+                        onValueChange = { backendUrl = it },
+                        label = { Text("Backend URL (HTTPS)") },
+                        placeholder = { Text("https://diploma-study-hub-api-xxxx.run.app") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = githubRepo,
+                        onValueChange = { githubRepo = it },
+                        label = { Text("GitHub Repo (owner/repo)") },
+                        placeholder = { Text("owner/repo") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_github_repo_input"),
+                    )
+                    OutlinedTextField(
+                        value = maxUploadMb,
+                        onValueChange = { maxUploadMb = it.filter(Char::isDigit) },
+                        label = { Text("Max PDF Size (MB)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = minVersion,
+                        onValueChange = { minVersion = it.filter(Char::isDigit) },
+                        label = { Text("Min App Version Code") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Announcements", modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                Switch(checked = announcements, onCheckedChange = { announcements = it })
-            }
-            OutlinedTextField(
-                value = backendUrl,
-                onValueChange = { backendUrl = it },
-                label = { Text("Backend URL (HTTPS)") },
-                placeholder = { Text("https://diploma-study-hub-api-xxxx.run.app") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = githubRepo,
-                onValueChange = { githubRepo = it },
-                label = { Text("GitHub Repo (owner/repo)") },
-                placeholder = { Text("owner/repo") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("admin_github_repo_input"),
-            )
-            OutlinedTextField(
-                value = maxUploadMb,
-                onValueChange = { maxUploadMb = it.filter(Char::isDigit) },
-                label = { Text("Max PDF Size (MB)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = minVersion,
-                onValueChange = { minVersion = it.filter(Char::isDigit) },
-                label = { Text("Min App Version Code") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Button(
+            GradientButton(
+                text = "Save",
+                enabled = !isBusy,
+                isLoading = isBusy,
                 onClick = {
                     onSave(
                         maintenance,
@@ -910,27 +768,18 @@ fun AdminSettingsTab(
                         githubRepo,
                     )
                 },
-                enabled = !isBusy,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 50.dp)
                     .testTag("admin_save_config_button"),
-            ) {
-                Text("Save", textAlign = TextAlign.Center)
-            }
+            )
         }
     }
 }
 
 @Composable
 private fun CatalogSimpleRow(title: String, subtitle: String) {
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    GlassSurfaceCard(contentPadding = 14.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

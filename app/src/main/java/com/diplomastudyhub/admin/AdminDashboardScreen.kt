@@ -3,8 +3,9 @@ package com.diplomastudyhub.admin
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,11 +37,7 @@ import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +49,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +59,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -73,8 +74,19 @@ import com.diplomastudyhub.core.model.MaterialStatus
 import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.model.UserRole
+import com.diplomastudyhub.core.theme.AmberScale
+import com.diplomastudyhub.core.theme.CyanScale
+import com.diplomastudyhub.core.theme.EmeraldScale
+import com.diplomastudyhub.core.theme.IndigoScale
+import com.diplomastudyhub.core.theme.LocalDesignGradients
+import com.diplomastudyhub.core.theme.RoseScale
+import com.diplomastudyhub.core.theme.VioletScale
 import com.diplomastudyhub.core.ui.CategoryPill
+import com.diplomastudyhub.core.ui.ColorfulPillTabs
 import com.diplomastudyhub.core.ui.EmptyStateCard
+import com.diplomastudyhub.core.ui.GlassSurfaceCard
+import com.diplomastudyhub.core.ui.GradientButton
+import com.diplomastudyhub.core.ui.GradientHeroCard
 import com.diplomastudyhub.core.ui.ResponsiveCardGrid
 import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ScopePill
@@ -92,9 +104,7 @@ enum class AdminSection(val label: String) {
     STAFF("Staff"),
     CREATE_STAFF("Add Staff"),
     STAFF_PERMISSIONS("Permissions"),
-    STATES("States"),
-    BOARDS("Boards"),
-    COLLEGES("Colleges"),
+    COLLEGES("Institutions"),
     BRANCHES("Branches"),
     SEMESTERS("Semesters"),
     SUBJECTS("Subjects"),
@@ -102,6 +112,13 @@ enum class AdminSection(val label: String) {
     AUDIT_LOGS("Audit"),
     SETTINGS("Settings"),
 }
+
+private data class AdminKpiItem(
+    val label: String,
+    val value: String,
+    val sublabel: String,
+    val gradient: List<Color>,
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -115,6 +132,7 @@ fun AdminDashboardScreen(
 ) {
     BackHandler(onBack = onBackToStudentHub)
 
+    val gradients = LocalDesignGradients.current
     var activeSection by rememberSaveable { mutableStateOf(AdminSection.OVERVIEW) }
     var rejectingMaterial by remember { mutableStateOf<StudyMaterial?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -144,16 +162,29 @@ fun AdminDashboardScreen(
         }
     }
 
+    val adminTabItems = remember(stats.pendingUploads) {
+        AdminSection.entries.map { section ->
+            val badgeCount = if (section == AdminSection.PENDING_APPROVALS && stats.pendingUploads > 0) {
+                " (${stats.pendingUploads})"
+            } else ""
+            "${section.label}$badgeCount" to "admin_tab_${section.name.lowercase()}"
+        }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
                 title = {
                     Column {
                         Text(
                             text = "Admin Console",
                             style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -191,38 +222,22 @@ fun AdminDashboardScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(gradients.surfaceGlow)
                 .padding(innerPadding),
         ) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(AdminSection.entries) { section ->
-                    val badgeCount = if (section == AdminSection.PENDING_APPROVALS && stats.pendingUploads > 0) {
-                        " (${stats.pendingUploads})"
-                    } else ""
-                    FilterChip(
-                        selected = activeSection == section,
-                        onClick = { activeSection = section },
-                        label = {
-                            Text(
-                                text = "${section.label}$badgeCount",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        modifier = Modifier.testTag("admin_tab_${section.name.lowercase()}"),
-                    )
-                }
-            }
+            ColorfulPillTabs(
+                items = adminTabItems,
+                selectedIndex = AdminSection.entries.indexOf(activeSection),
+                onSelect = { idx -> activeSection = AdminSection.entries[idx] },
+            )
 
             when (activeSection) {
                 AdminSection.OVERVIEW -> {
                     val overviewStatCards = listOf(
-                        Triple("Students", stats.totalStudents.toString(), "Active: ${stats.activeStudents}"),
-                        Triple("Staff", stats.totalStaff.toString(), "Active: ${stats.activeStaff}"),
-                        Triple("Published", stats.publishedMaterials.toString(), "Total: ${stats.totalMaterials}"),
-                        Triple("Pending", stats.pendingUploads.toString(), "Awaiting review"),
+                        AdminKpiItem("Students", stats.totalStudents.toString(), "Active: ${stats.activeStudents}", listOf(IndigoScale.S600, CyanScale.S500)),
+                        AdminKpiItem("Staff", stats.totalStaff.toString(), "Active: ${stats.activeStaff}", listOf(VioletScale.S600, RoseScale.S500)),
+                        AdminKpiItem("Published", stats.publishedMaterials.toString(), "Total: ${stats.totalMaterials}", listOf(EmeraldScale.S600, CyanScale.S500)),
+                        AdminKpiItem("Pending", stats.pendingUploads.toString(), "Awaiting review", listOf(AmberScale.S600, RoseScale.S500)),
                     )
                     ResponsiveScreenContainer(maxContentWidth = 920.dp) { metrics ->
                         LazyColumn(
@@ -230,7 +245,7 @@ fun AdminDashboardScreen(
                             contentPadding = PaddingValues(
                                 start = metrics.horizontalPadding,
                                 end = metrics.horizontalPadding,
-                                top = 12.dp,
+                                top = 10.dp,
                                 bottom = 24.dp,
                             ),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -239,24 +254,16 @@ fun AdminDashboardScreen(
                                 ResponsiveCardGrid(
                                     items = overviewStatCards,
                                     columns = metrics.kpiColumns,
-                                ) { (label, value, sublabel), cardModifier ->
-                                    AdminStatCard(label, value, sublabel, cardModifier)
+                                ) { item, cardModifier ->
+                                    AdminStatCard(item, cardModifier)
                                 }
                             }
 
                             item {
                                 val targetAdminEmail = appConfig.adminDriveEmail.ifBlank { adminUser.email }
                                 val connected = driveStatus?.connected ?: appConfig.driveConnected
-                                Card(
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
+                                GlassSurfaceCard(contentPadding = 16.dp) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -265,7 +272,7 @@ fun AdminDashboardScreen(
                                             Text(
                                                 text = "Google Drive",
                                                 style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
+                                                fontWeight = FontWeight.Bold,
                                                 modifier = Modifier.weight(1f),
                                             )
                                             Spacer(Modifier.width(8.dp))
@@ -278,6 +285,7 @@ fun AdminDashboardScreen(
                                         )
                                         OutlinedButton(
                                             onClick = { activeSection = AdminSection.SETTINGS },
+                                            shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier.heightIn(min = 48.dp),
                                         ) {
                                             Text(if (connected) "Manage Drive" else "Connect Drive")
@@ -286,50 +294,43 @@ fun AdminDashboardScreen(
                                 }
                             }
 
-                            if (states.isEmpty() || branches.isEmpty()) {
+                            if (branches.isEmpty()) {
                                 item {
-                                    Card(
-                                        shape = RoundedCornerShape(16.dp),
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
+                                    GradientHeroCard(shape = RoundedCornerShape(20.dp)) {
                                         Column(
-                                            modifier = Modifier.padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
                                             Text(
-                                                text = "Setup India Catalog",
+                                                text = "Setup Starter Catalog",
                                                 style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
                                             )
                                             Text(
-                                                text = "Seed states, boards, branches, and subjects.",
+                                                text = "Seed branches, semesters, and core subjects.",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                color = Color.White.copy(alpha = 0.88f),
                                             )
-                                            Button(
-                                                onClick = viewModel::bootstrapIndiaCatalog,
+                                            GradientButton(
+                                                text = "Setup Catalog",
+                                                icon = Icons.Filled.AutoFixHigh,
+                                                isLoading = isBusy,
+                                                loadingText = "Setting up...",
                                                 enabled = !isBusy,
+                                                onClick = viewModel::bootstrapIndiaCatalog,
+                                                brush = Brush.horizontalGradient(listOf(Color(0xFF1E1B4B), Color(0xFF312E81))),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .heightIn(min = 48.dp)
                                                     .testTag("admin_bootstrap_catalog_button"),
-                                            ) {
-                                                if (isBusy) {
-                                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                                } else {
-                                                    Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                    Spacer(Modifier.width(8.dp))
-                                                    Text("Setup Catalog")
-                                                }
-                                            }
+                                            )
                                         }
                                     }
                                 }
                             }
 
                             item {
-                                Text("Recent Uploads", style = MaterialTheme.typography.titleMedium)
+                                Text("Recent Uploads", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                             if (stats.recentMaterials.isEmpty()) {
                                 item {
@@ -428,8 +429,6 @@ fun AdminDashboardScreen(
                     onSavePermissions = viewModel::saveStaffScope,
                 )
 
-                AdminSection.STATES -> AdminStatesTab(states = states, onAddState = viewModel::addState)
-                AdminSection.BOARDS -> AdminBoardsTab(states = states, boards = boards, onAddBoard = viewModel::addBoard)
                 AdminSection.COLLEGES -> AdminCollegesTab(states = states, boards = boards, colleges = colleges, onAddCollege = viewModel::addCollege)
                 AdminSection.BRANCHES -> AdminBranchesTab(branches = branches, onAddBranch = viewModel::addBranch)
                 AdminSection.SEMESTERS -> AdminSemestersTab(semesters = semesters, onAddSemester = viewModel::addSemester)
@@ -495,24 +494,39 @@ fun AdminDashboardScreen(
 
 @Composable
 private fun AdminStatCard(
-    label: String,
-    value: String,
-    sublabel: String,
+    item: AdminKpiItem,
     modifier: Modifier = Modifier,
 ) {
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier,
+    Box(
+        modifier = modifier
+            .shadow(
+                elevation = 6.dp,
+                shape = RoundedCornerShape(18.dp),
+                ambientColor = item.gradient.first().copy(alpha = 0.35f),
+                spotColor = item.gradient.last().copy(alpha = 0.35f),
+            )
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(item.gradient))
+            .padding(14.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            Text(label, style = MaterialTheme.typography.titleSmall)
-            Text(sublabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = item.value,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+            )
+            Text(
+                text = item.label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+            )
+            Text(
+                text = item.sublabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.85f),
+            )
         }
     }
 }
@@ -533,12 +547,12 @@ private fun AdminMaterialsTab(
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 12.dp,
+                top = 10.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { Text(title, style = MaterialTheme.typography.titleMedium) }
+            item { Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             if (materials.isEmpty()) {
                 item {
                     EmptyStateCard(
@@ -572,22 +586,20 @@ private fun AdminMaterialCard(
     onArchive: (() -> Unit)?,
     onDelete: () -> Unit,
 ) {
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+    GlassSurfaceCard(contentPadding = 14.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusBadge(material.parsedStatus)
                 CategoryPill(material.parsedCategory.shortLabel)
                 ScopePill("SEM ${material.semester}")
             }
-            Text(material.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = material.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 text = "${material.subjectName} • ${material.branchName} • ${FormatUtils.formatDate(material.uploadedAt)}",
                 style = MaterialTheme.typography.bodySmall,
@@ -596,23 +608,35 @@ private fun AdminMaterialCard(
                 overflow = TextOverflow.Ellipsis,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRead, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review") }
+                OutlinedButton(
+                    onClick = onRead,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Review") }
                 if (onApprove != null) {
-                    Button(onClick = onApprove, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Approve")
-                    }
+                    GradientButton(
+                        text = "Approve",
+                        icon = Icons.Filled.Check,
+                        onClick = onApprove,
+                    )
                 }
                 if (onReject != null) {
-                    OutlinedButton(onClick = onReject, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OutlinedButton(
+                        onClick = onReject,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Reject")
                     }
                 }
                 if (onArchive != null) {
-                    OutlinedButton(onClick = onArchive, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OutlinedButton(
+                        onClick = onArchive,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Icon(Icons.Filled.Archive, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Archive")

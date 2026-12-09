@@ -3,8 +3,9 @@ package com.diplomastudyhub.staff
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,10 +38,6 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -56,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,6 +64,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -81,9 +83,20 @@ import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.model.UserRole
 import com.diplomastudyhub.core.model.VisibilityScope
+import com.diplomastudyhub.core.theme.AmberScale
+import com.diplomastudyhub.core.theme.CyanScale
+import com.diplomastudyhub.core.theme.EmeraldScale
+import com.diplomastudyhub.core.theme.IndigoScale
+import com.diplomastudyhub.core.theme.LocalDesignGradients
+import com.diplomastudyhub.core.theme.RoseScale
+import com.diplomastudyhub.core.theme.VioletScale
 import com.diplomastudyhub.core.ui.CategoryPill
+import com.diplomastudyhub.core.ui.ColorfulPillTabs
 import com.diplomastudyhub.core.ui.EmptyStateCard
 import com.diplomastudyhub.core.ui.ErrorRetryCard
+import com.diplomastudyhub.core.ui.GlassSurfaceCard
+import com.diplomastudyhub.core.ui.GradientButton
+import com.diplomastudyhub.core.ui.GradientHeroCard
 import com.diplomastudyhub.core.ui.ResponsiveCardGrid
 import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ScopePill
@@ -105,6 +118,13 @@ enum class StaffSection(val label: String) {
     PROFILE("Profile"),
 }
 
+private data class StaffKpiItem(
+    val label: String,
+    val value: String,
+    val icon: ImageVector,
+    val gradient: List<Color>,
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun StaffDashboardScreen(
@@ -119,14 +139,13 @@ fun StaffDashboardScreen(
 ) {
     BackHandler(onBack = onBackToStudentHub)
 
+    val gradients = LocalDesignGradients.current
     var activeSection by rememberSaveable { mutableStateOf(StaffSection.OVERVIEW) }
     var editingMaterial by remember { mutableStateOf<StudyMaterial?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val uploadsState by viewModel.myUploadsState.collectAsStateWithLifecycle()
     val assignment by viewModel.assignment.collectAsStateWithLifecycle()
-    val states by viewModel.states.collectAsStateWithLifecycle()
-    val boards by viewModel.boards.collectAsStateWithLifecycle()
     val colleges by viewModel.colleges.collectAsStateWithLifecycle()
     val branches by viewModel.branches.collectAsStateWithLifecycle()
     val subjects by viewModel.subjects.collectAsStateWithLifecycle()
@@ -153,16 +172,24 @@ fun StaffDashboardScreen(
         }
     }
 
+    val staffTabItems = remember {
+        StaffSection.entries.map { it.label to "staff_tab_${it.name.lowercase()}" }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
                 title = {
                     Column {
                         Text(
                             text = "Staff Portal",
                             style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -194,29 +221,22 @@ fun StaffDashboardScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(gradients.surfaceGlow)
                 .padding(innerPadding),
         ) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(StaffSection.entries) { sec ->
-                    FilterChip(
-                        selected = activeSection == sec,
-                        onClick = { activeSection = sec },
-                        label = { Text(sec.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.testTag("staff_tab_${sec.name.lowercase()}"),
-                    )
-                }
-            }
+            ColorfulPillTabs(
+                items = staffTabItems,
+                selectedIndex = StaffSection.entries.indexOf(activeSection),
+                onSelect = { idx -> activeSection = StaffSection.entries[idx] },
+            )
 
             when (activeSection) {
                 StaffSection.OVERVIEW -> {
                     val staffKpis = listOf(
-                        Triple("Total", allUploads.size.toString(), Icons.Filled.PictureAsPdf),
-                        Triple("Pending", pendingUploads.size.toString(), Icons.Filled.HourglassTop),
-                        Triple("Approved", approvedUploads.size.toString(), Icons.Filled.CheckCircle),
-                        Triple("Rejected", rejectedUploads.size.toString(), Icons.Filled.ReportProblem),
+                        StaffKpiItem("Total", allUploads.size.toString(), Icons.Filled.PictureAsPdf, listOf(IndigoScale.S600, VioletScale.S500)),
+                        StaffKpiItem("Pending", pendingUploads.size.toString(), Icons.Filled.HourglassTop, listOf(AmberScale.S600, RoseScale.S500)),
+                        StaffKpiItem("Approved", approvedUploads.size.toString(), Icons.Filled.CheckCircle, listOf(EmeraldScale.S600, CyanScale.S500)),
+                        StaffKpiItem("Rejected", rejectedUploads.size.toString(), Icons.Filled.ReportProblem, listOf(RoseScale.S600, VioletScale.S600)),
                     )
                     ResponsiveScreenContainer(maxContentWidth = 880.dp) { metrics ->
                         LazyColumn(
@@ -224,7 +244,7 @@ fun StaffDashboardScreen(
                             contentPadding = PaddingValues(
                                 start = metrics.horizontalPadding,
                                 end = metrics.horizontalPadding,
-                                top = 12.dp,
+                                top = 10.dp,
                                 bottom = 24.dp,
                             ),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -233,28 +253,28 @@ fun StaffDashboardScreen(
                                 ResponsiveCardGrid(
                                     items = staffKpis,
                                     columns = metrics.kpiColumns,
-                                ) { (label, value, icon), cardModifier ->
-                                    StaffKpiCard(label, value, icon, cardModifier)
+                                ) { item, cardModifier ->
+                                    StaffKpiCard(item, cardModifier)
                                 }
                             }
 
                             item {
-                                Button(
+                                GradientButton(
+                                    text = "Upload PDF",
+                                    icon = Icons.Filled.CloudUpload,
                                     onClick = { activeSection = StaffSection.UPLOAD },
-                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 50.dp)
                                         .testTag("staff_start_upload_button"),
-                                ) {
-                                    Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Upload PDF")
-                                }
+                                )
                             }
 
                             item {
-                                Text("Recent Submissions", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Recent Submissions",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
                             }
 
                             when (uploadsState) {
@@ -291,8 +311,6 @@ fun StaffDashboardScreen(
                     StaffUploadForm(
                         user = user,
                         adminDriveEmail = adminDriveEmail,
-                        states = states,
-                        boards = boards,
                         colleges = colleges,
                         allowedBranches = allowedBranches,
                         subjects = subjects,
@@ -342,13 +360,13 @@ fun StaffDashboardScreen(
                             contentPadding = PaddingValues(
                                 start = metrics.horizontalPadding,
                                 end = metrics.horizontalPadding,
-                                top = 12.dp,
+                                top = 10.dp,
                                 bottom = 24.dp,
                             ),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             item {
-                                Text("Activity", style = MaterialTheme.typography.titleMedium)
+                                Text("Activity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                             if (allUploads.isEmpty()) {
                                 item {
@@ -359,23 +377,30 @@ fun StaffDashboardScreen(
                                 }
                             } else {
                                 items(allUploads, key = { "act_${it.id}" }) { mat ->
-                                    Card(
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
+                                    GlassSurfaceCard(contentPadding = 14.dp) {
                                         Row(
-                                            modifier = Modifier.padding(14.dp),
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             verticalAlignment = Alignment.Top,
                                         ) {
-                                            Icon(Icons.Filled.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.History,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
                                             Column(
                                                 modifier = Modifier.weight(1f),
                                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
-                                                Text(mat.title, style = MaterialTheme.typography.titleSmall)
+                                                Text(mat.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                                 Text(
                                                     text = "${mat.parsedStatus.displayLabel} • ${FormatUtils.formatDateTime(mat.updatedAt ?: mat.uploadedAt)}",
                                                     style = MaterialTheme.typography.bodySmall,
@@ -406,35 +431,52 @@ fun StaffDashboardScreen(
                                 .padding(
                                     start = metrics.horizontalPadding,
                                     end = metrics.horizontalPadding,
-                                    top = 12.dp,
+                                    top = 10.dp,
                                     bottom = 24.dp,
                                 ),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Card(
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
+                            GradientHeroCard(shape = RoundedCornerShape(22.dp)) {
                                 Column(
-                                    modifier = Modifier.padding(16.dp),
+                                    modifier = Modifier.padding(18.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(user.displayName, style = MaterialTheme.typography.titleLarge)
-                                    Text(user.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    ScopePill(user.parsedRole.displayLabel.uppercase())
+                                    Text(
+                                        text = user.displayName,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                    )
+                                    Text(
+                                        text = user.email,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.86f),
+                                    )
+                                    Surface(
+                                        color = Color.White.copy(alpha = 0.2f),
+                                        shape = RoundedCornerShape(999.dp),
+                                    ) {
+                                        Text(
+                                            text = user.parsedRole.displayLabel.uppercase(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
                                     Text(
                                         text = "Branches: " + (
                                             assignment?.branchIds?.takeIf { it.isNotEmpty() }?.joinToString(", ")
                                                 ?: if (user.parsedRole == UserRole.SUPER_ADMIN) "All" else "Assigned"
                                         ),
                                         style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.9f),
                                     )
                                 }
                             }
                             OutlinedButton(
                                 onClick = onSignOut,
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp),
@@ -485,13 +527,13 @@ fun StaffDashboardScreen(
                 }
             },
             confirmButton = {
-                Button(
+                GradientButton(
+                    text = "Resubmit",
                     onClick = {
                         viewModel.resubmitOwnMaterial(user, mat, editTitle, editDesc, editCat)
                         editingMaterial = null
                     },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("Resubmit") }
+                )
             },
             dismissButton = {
                 TextButton(
@@ -508,8 +550,6 @@ fun StaffDashboardScreen(
 private fun StaffUploadForm(
     user: UserProfile,
     adminDriveEmail: String,
-    states: List<com.diplomastudyhub.core.model.StateEntity>,
-    boards: List<com.diplomastudyhub.core.model.BoardEntity>,
     colleges: List<com.diplomastudyhub.core.model.CollegeEntity>,
     allowedBranches: List<com.diplomastudyhub.core.model.BranchEntity>,
     subjects: List<com.diplomastudyhub.core.model.SubjectEntity>,
@@ -524,10 +564,7 @@ private fun StaffUploadForm(
     var selectedPdf by remember { mutableStateOf<SelectedPdfMeta?>(null) }
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
-    var selectedStateId by remember { mutableStateOf("") }
-    var selectedBoardId by remember { mutableStateOf("") }
     var selectedCollegeId by remember { mutableStateOf("") }
-    var visibilityScope by remember { mutableStateOf(VisibilityScope.BOARD) }
     var selectedBranchId by remember(allowedBranches) { mutableStateOf(allowedBranches.firstOrNull()?.id.orEmpty()) }
     var selectedSemester by remember { mutableIntStateOf(3) }
     var selectedSubjectId by remember { mutableStateOf("") }
@@ -543,12 +580,6 @@ private fun StaffUploadForm(
         }
     }
 
-    val filteredBoards = remember(boards, selectedStateId) {
-        boards.filter { selectedStateId.isBlank() || it.stateId == selectedStateId }
-    }
-    val filteredColleges = remember(colleges, selectedBoardId) {
-        colleges.filter { selectedBoardId.isBlank() || it.boardId == selectedBoardId }
-    }
     val filteredSubjects = remember(subjects, selectedBranchId, selectedSemester) {
         subjects.filter { it.branchId == selectedBranchId && it.semester == selectedSemester }
     }
@@ -562,136 +593,117 @@ private fun StaffUploadForm(
                 .padding(
                     start = metrics.horizontalPadding,
                     end = metrics.horizontalPadding,
-                    top = 12.dp,
+                    top = 10.dp,
                     bottom = 24.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Upload PDF", style = MaterialTheme.typography.titleLarge)
+            Text("Upload PDF", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(
                 text = "PDF up to ${maxUploadSizeMb} MB • $adminDriveEmail",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            OutlinedButton(
-                onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp)
-                    .testTag("staff_select_pdf_button"),
-            ) {
-                Icon(Icons.Filled.AttachFile, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = selectedPdf?.let { "${it.fileName} (${FormatUtils.formatFileSize(it.sizeBytes)})" }
-                        ?: "Select PDF",
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            GlassSurfaceCard(contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(
+                        onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .testTag("staff_select_pdf_button"),
+                    ) {
+                        Icon(Icons.Filled.AttachFile, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = selectedPdf?.let { "${it.fileName} (${FormatUtils.formatFileSize(it.sizeBytes)})" }
+                                ?: "Select PDF",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
 
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Title *") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("staff_upload_title_input"),
-            )
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Title *") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_upload_title_input"),
+                    )
 
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it },
-                label = { Text("Description") },
-                minLines = 2,
-                modifier = Modifier.fillMaxWidth(),
-            )
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it },
+                        label = { Text("Description") },
+                        minLines = 2,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
 
-            CatalogDropdownSelector(
-                label = "Scope",
-                selectedLabel = visibilityScope.displayLabel,
-                options = VisibilityScope.entries.map { it.name to it.displayLabel },
-                onSelect = { visibilityScope = VisibilityScope.fromRaw(it) },
-                testTag = "staff_upload_scope",
-            )
+                    if (colleges.isNotEmpty()) {
+                        CatalogDropdownSelector(
+                            label = "Institution (Optional)",
+                            selectedLabel = colleges.firstOrNull { it.id == selectedCollegeId }?.name ?: "All Institutions",
+                            options = listOf("" to "All Institutions") + colleges.map { it.id to it.name },
+                            onSelect = { selectedCollegeId = it },
+                            testTag = "staff_upload_college",
+                        )
+                    }
 
-            if (visibilityScope != VisibilityScope.NATIONAL) {
-                CatalogDropdownSelector(
-                    label = "State / UT",
-                    selectedLabel = states.firstOrNull { it.id == selectedStateId }?.name ?: "Select State",
-                    options = states.map { it.id to it.name },
-                    onSelect = { selectedStateId = it; selectedBoardId = ""; selectedCollegeId = "" },
-                    testTag = "staff_upload_state",
-                )
-            }
+                    CatalogDropdownSelector(
+                        label = "Branch *",
+                        selectedLabel = allowedBranches.firstOrNull { it.id == selectedBranchId }?.name ?: "Select Branch",
+                        options = allowedBranches.map { it.id to "${it.shortCode} — ${it.name}" },
+                        onSelect = { selectedBranchId = it; selectedSubjectId = "" },
+                        testTag = "staff_upload_branch",
+                    )
 
-            if (visibilityScope == VisibilityScope.BOARD || visibilityScope == VisibilityScope.COLLEGE) {
-                CatalogDropdownSelector(
-                    label = "Board",
-                    selectedLabel = filteredBoards.firstOrNull { it.id == selectedBoardId }?.name ?: "Select Board",
-                    options = filteredBoards.map { it.id to "${it.shortCode} — ${it.name}" },
-                    onSelect = { selectedBoardId = it; selectedCollegeId = "" },
-                    testTag = "staff_upload_board",
-                )
-            }
+                    Text("Semester *", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        (1..6).forEach { sem ->
+                            FilterChip(
+                                selected = selectedSemester == sem,
+                                onClick = { selectedSemester = sem; selectedSubjectId = "" },
+                                label = { Text("Sem $sem") },
+                            )
+                        }
+                    }
 
-            if (visibilityScope == VisibilityScope.COLLEGE) {
-                CatalogDropdownSelector(
-                    label = "College",
-                    selectedLabel = filteredColleges.firstOrNull { it.id == selectedCollegeId }?.name ?: "Select College",
-                    options = filteredColleges.map { it.id to it.name },
-                    onSelect = { selectedCollegeId = it },
-                    testTag = "staff_upload_college",
-                )
-            }
+                    CatalogDropdownSelector(
+                        label = "Subject *",
+                        selectedLabel = filteredSubjects.firstOrNull { it.id == selectedSubjectId }?.let { "${it.code} — ${it.name}" }
+                            ?: if (filteredSubjects.isEmpty()) "No subjects available" else "Select Subject",
+                        options = filteredSubjects.map { it.id to "${it.code} — ${it.name}" },
+                        onSelect = { selectedSubjectId = it },
+                        testTag = "staff_upload_subject",
+                    )
 
-            CatalogDropdownSelector(
-                label = "Branch *",
-                selectedLabel = allowedBranches.firstOrNull { it.id == selectedBranchId }?.name ?: "Select Branch",
-                options = allowedBranches.map { it.id to "${it.shortCode} — ${it.name}" },
-                onSelect = { selectedBranchId = it; selectedSubjectId = "" },
-                testTag = "staff_upload_branch",
-            )
-
-            Text("Semester *", style = MaterialTheme.typography.labelMedium)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                (1..6).forEach { sem ->
-                    FilterChip(
-                        selected = selectedSemester == sem,
-                        onClick = { selectedSemester = sem; selectedSubjectId = "" },
-                        label = { Text("Sem $sem") },
+                    CatalogDropdownSelector(
+                        label = "Category *",
+                        selectedLabel = selectedCategory.displayLabel,
+                        options = MaterialCategory.entries.map { it.name to it.displayLabel },
+                        onSelect = { selectedCategory = MaterialCategory.fromRaw(it) },
+                        testTag = "staff_upload_category",
                     )
                 }
             }
 
-            CatalogDropdownSelector(
-                label = "Subject *",
-                selectedLabel = filteredSubjects.firstOrNull { it.id == selectedSubjectId }?.let { "${it.code} — ${it.name}" }
-                    ?: if (filteredSubjects.isEmpty()) "No subjects available" else "Select Subject",
-                options = filteredSubjects.map { it.id to "${it.code} — ${it.name}" },
-                onSelect = { selectedSubjectId = it },
-                testTag = "staff_upload_subject",
-            )
-
-            CatalogDropdownSelector(
-                label = "Category *",
-                selectedLabel = selectedCategory.displayLabel,
-                options = MaterialCategory.entries.map { it.name to it.displayLabel },
-                onSelect = { selectedCategory = MaterialCategory.fromRaw(it) },
-                testTag = "staff_upload_category",
-            )
-
-            Button(
+            GradientButton(
+                text = if (user.parsedRole == UserRole.SUPER_ADMIN) "Publish PDF" else "Submit PDF",
+                icon = Icons.Filled.CloudUpload,
+                isLoading = isUploading,
+                loadingText = "Uploading...",
+                enabled = !isUploading,
                 onClick = {
-                    val stateObj = states.firstOrNull { it.id == selectedStateId }
-                    val boardObj = filteredBoards.firstOrNull { it.id == selectedBoardId }
-                    val collegeObj = filteredColleges.firstOrNull { it.id == selectedCollegeId }
+                    val collegeObj = colleges.firstOrNull { it.id == selectedCollegeId }
                     val branchObj = allowedBranches.firstOrNull { it.id == selectedBranchId }
                     val subjectObj = filteredSubjects.firstOrNull { it.id == selectedSubjectId }
                     viewModel.submitMaterialUpload(
@@ -699,13 +711,13 @@ private fun StaffUploadForm(
                         selectedPdf = selectedPdf,
                         title = title,
                         description = description,
-                        stateId = selectedStateId,
-                        stateName = stateObj?.name.orEmpty(),
-                        boardId = selectedBoardId,
-                        boardName = boardObj?.shortCode.orEmpty(),
+                        stateId = "",
+                        stateName = "",
+                        boardId = "",
+                        boardName = "",
                         collegeId = selectedCollegeId,
                         collegeName = collegeObj?.name.orEmpty(),
-                        visibilityScope = visibilityScope,
+                        visibilityScope = VisibilityScope.NATIONAL,
                         branchId = selectedBranchId,
                         branchName = branchObj?.name.orEmpty(),
                         semester = selectedSemester,
@@ -723,51 +735,52 @@ private fun StaffUploadForm(
                         },
                     )
                 },
-                enabled = !isUploading,
-                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 50.dp)
                     .testTag("staff_submit_upload_button"),
-            ) {
-                if (isUploading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text("Uploading...")
-                } else {
-                    Icon(Icons.Filled.CloudUpload, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (user.parsedRole == UserRole.SUPER_ADMIN) "Publish PDF" else "Submit PDF")
-                }
-            }
+            )
         }
     }
 }
 
 @Composable
 private fun StaffKpiCard(
-    label: String,
-    value: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    item: StaffKpiItem,
     modifier: Modifier = Modifier,
 ) {
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier,
+    Box(
+        modifier = modifier
+            .shadow(
+                elevation = 6.dp,
+                shape = RoundedCornerShape(18.dp),
+                ambientColor = item.gradient.first().copy(alpha = 0.35f),
+                spotColor = item.gradient.last().copy(alpha = 0.35f),
+            )
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.linearGradient(item.gradient))
+            .padding(14.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(item.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            Text(
+                text = item.value,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+            )
+            Text(
+                text = item.label,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.88f),
+            )
         }
     }
 }
@@ -786,7 +799,7 @@ private fun StaffMaterialsListSection(
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 12.dp,
+                top = 10.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -815,16 +828,8 @@ private fun StaffMaterialRow(
     onRead: () -> Unit,
     onEdit: (() -> Unit)?,
 ) {
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+    GlassSurfaceCard(contentPadding = 14.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -833,7 +838,13 @@ private fun StaffMaterialRow(
                 CategoryPill(material.parsedCategory.shortLabel)
                 ScopePill("SEM ${material.semester}")
             }
-            Text(material.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = material.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 text = "${material.subjectName} • ${material.branchName}",
                 style = MaterialTheme.typography.bodySmall,
@@ -861,19 +872,17 @@ private fun StaffMaterialRow(
             ) {
                 OutlinedButton(
                     onClick = onRead,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Preview")
                 }
                 if (onEdit != null) {
-                    Button(
+                    GradientButton(
+                        text = "Edit",
+                        icon = Icons.Filled.Edit,
                         onClick = onEdit,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Edit")
-                    }
+                    )
                 }
             }
         }

@@ -1,5 +1,14 @@
 package com.diplomastudyhub.student
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -8,10 +17,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
@@ -24,9 +38,10 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -40,15 +55,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.UserProfile
+import com.diplomastudyhub.core.theme.AccentPalette
+import com.diplomastudyhub.core.theme.LocalDesignGradients
 import com.diplomastudyhub.core.theme.ThemePreference
 import com.diplomastudyhub.updater.GitHubReleaseInfo
 
@@ -59,8 +82,8 @@ enum class StudentTab(
 ) {
     HOME("Home", Icons.Filled.Home, Icons.Outlined.Home),
     BRANCHES("Branches", Icons.Filled.Category, Icons.Outlined.Category),
-    MATERIALS("Materials", Icons.AutoMirrored.Filled.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
-    BOOKMARKS("Bookmarks", Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder),
+    MATERIALS("Library", Icons.AutoMirrored.Filled.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
+    BOOKMARKS("Saved", Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder),
     PROFILE("Profile", Icons.Filled.Person, Icons.Outlined.Person),
 }
 
@@ -69,10 +92,12 @@ fun StudentShell(
     user: UserProfile,
     viewModel: StudentViewModel,
     themePreference: ThemePreference,
+    accentPalette: AccentPalette = AccentPalette.AURORA,
     availableUpdateRelease: GitHubReleaseInfo? = null,
     onOpenUpdatePopup: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onThemeChange: (ThemePreference) -> Unit,
+    onAccentPaletteChange: (AccentPalette) -> Unit = {},
     onOpenMaterialPdf: (StudyMaterial) -> Unit,
     onOpenMaterialById: (materialId: String, title: String) -> Unit,
     onOpenNotifications: () -> Unit,
@@ -110,54 +135,41 @@ fun StudentShell(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
         val fontScale = LocalDensity.current.fontScale
-        val alwaysShowBottomLabels = maxWidth >= 360.dp && fontScale <= 1.2f
+        val showBottomLabels = maxWidth >= 340.dp && fontScale <= 1.25f
         val alwaysShowRailLabels = maxHeight >= 480.dp && fontScale <= 1.25f
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
+            containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (!useNavRail) {
-                    NavigationBar(windowInsets = WindowInsets.navigationBars) {
-                        StudentTab.entries.forEach { tab ->
-                            val selected = activeTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { activeTab = tab },
-                                alwaysShowLabel = alwaysShowBottomLabels,
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label,
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = tab.label,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                modifier = Modifier.testTag("student_nav_${tab.name.lowercase()}"),
-                            )
-                        }
-                    }
+                    FloatingPillNavBar(
+                        activeTab = activeTab,
+                        bookmarkCount = bookmarks.size,
+                        showLabels = showBottomLabels,
+                        onSelectTab = { activeTab = it },
+                    )
                 }
             },
         ) { innerPadding ->
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .background(LocalDesignGradients.current.surfaceGlow)
+                    .padding(innerPadding),
             ) {
                 if (useNavRail) {
-                    NavigationRail(windowInsets = WindowInsets(0, 0, 0, 0)) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxHeight()
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             StudentTab.entries.forEach { tab ->
                                 val selected = activeTab == tab
@@ -166,10 +178,19 @@ fun StudentShell(
                                     onClick = { activeTab = tab },
                                     alwaysShowLabel = alwaysShowRailLabels,
                                     icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label,
-                                        )
+                                        if (tab == StudentTab.BOOKMARKS && bookmarks.isNotEmpty()) {
+                                            BadgedBox(badge = { Badge { Text("${bookmarks.size.coerceAtMost(99)}") } }) {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label,
+                                                )
+                                            }
+                                        } else {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label,
+                                            )
+                                        }
                                     },
                                     label = {
                                         Text(
@@ -203,6 +224,10 @@ fun StudentShell(
                             onSearchQueryChange = viewModel::updateQuery,
                             onSearchSubmit = { activeTab = StudentTab.MATERIALS },
                             onSelectSemester = viewModel::selectSemesterFilter,
+                            onSelectCategory = { category ->
+                                viewModel.selectCategoryFilter(category)
+                                activeTab = StudentTab.MATERIALS
+                            },
                             onOpenBranch = { branchId ->
                                 viewModel.selectBranchFilter(branchId)
                                 activeTab = StudentTab.MATERIALS
@@ -265,16 +290,129 @@ fun StudentShell(
                             colleges = colleges,
                             branches = branches,
                             themePreference = themePreference,
+                            accentPalette = accentPalette,
                             isSaving = isSavingProfile,
                             availableUpdateRelease = availableUpdateRelease,
                             onOpenUpdatePopup = onOpenUpdatePopup,
                             onCheckForUpdates = onCheckForUpdates,
                             onSavePreferences = viewModel::updateAcademicPreferences,
                             onThemeChange = onThemeChange,
+                            onAccentPaletteChange = onAccentPaletteChange,
                             onOpenNotifications = onOpenNotifications,
                             onOpenStaffPortal = onOpenStaffPortal,
                             onOpenAdminPortal = onOpenAdminPortal,
                             onSignOut = onSignOut,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingPillNavBar(
+    activeTab: StudentTab,
+    bookmarkCount: Int,
+    showLabels: Boolean,
+    onSelectTab: (StudentTab) -> Unit,
+) {
+    val gradients = LocalDesignGradients.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(
+                    elevation = 12.dp,
+                    shape = RoundedCornerShape(26.dp),
+                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                    spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                )
+                .clip(RoundedCornerShape(26.dp))
+                .background(gradients.glassSurface)
+                .border(1.dp, gradients.cardBorder, RoundedCornerShape(26.dp))
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StudentTab.entries.forEach { tab ->
+                val selected = activeTab == tab
+                val scale by animateFloatAsState(
+                    targetValue = if (selected) 1.04f else 1f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "nav_scale_${tab.name}",
+                )
+                val labelColor by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = tween(200),
+                    label = "nav_color_${tab.name}",
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .scale(scale)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelectTab(tab) },
+                        )
+                        .padding(vertical = 4.dp)
+                        .testTag("student_nav_${tab.name.lowercase()}"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .then(
+                                if (selected) Modifier.background(gradients.primaryButton)
+                                else Modifier
+                            )
+                            .padding(horizontal = 14.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val iconTint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                        if (tab == StudentTab.BOOKMARKS && bookmarkCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge { Text("${bookmarkCount.coerceAtMost(99)}") }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label,
+                                    tint = iconTint,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = tab.label,
+                                tint = iconTint,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    if (showLabels) {
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = labelColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
                         )
                     }
                 }

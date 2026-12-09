@@ -1,7 +1,7 @@
 package com.diplomastudyhub.student
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,22 +21,28 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Engineering
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,6 +55,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -58,12 +66,19 @@ import com.diplomastudyhub.core.model.AppNotification
 import com.diplomastudyhub.core.model.BoardEntity
 import com.diplomastudyhub.core.model.BranchEntity
 import com.diplomastudyhub.core.model.CollegeEntity
+import com.diplomastudyhub.core.model.MaterialCategory
 import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.SubjectEntity
 import com.diplomastudyhub.core.model.UserProfile
+import com.diplomastudyhub.core.theme.LocalDesignGradients
+import com.diplomastudyhub.core.ui.BentoFeatureTile
 import com.diplomastudyhub.core.ui.BrandLogoMark
+import com.diplomastudyhub.core.ui.ColorfulPillTabs
 import com.diplomastudyhub.core.ui.EmptyStateCard
 import com.diplomastudyhub.core.ui.ErrorRetryCard
+import com.diplomastudyhub.core.ui.GlassSurfaceCard
+import com.diplomastudyhub.core.ui.GradientHeroCard
+import com.diplomastudyhub.core.ui.ResponsiveCardGrid
 import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ResponsiveWidthTier
 import com.diplomastudyhub.core.ui.SkeletonMaterialList
@@ -90,6 +105,7 @@ fun StudentHomeScreen(
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
     onSelectSemester: (Int?) -> Unit,
+    onSelectCategory: (MaterialCategory) -> Unit = {},
     onOpenBranch: (String) -> Unit,
     onOpenAllMaterials: () -> Unit,
     onOpenMaterialPdf: (StudyMaterial) -> Unit,
@@ -97,15 +113,19 @@ fun StudentHomeScreen(
     onOpenNotifications: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    val activeBranchName = remember(branches, user.branchId) {
+    val gradients = LocalDesignGradients.current
+
+    val activeBranchLabel = remember(branches, user.branchId) {
         branches.firstOrNull { it.id == user.branchId }?.shortCode
             ?: IndiaAcademicCatalogSeed.initialBranches.firstOrNull { it.id == user.branchId }?.shortCode
             ?: "All Branches"
     }
-    val activeCollegeOrBoard = remember(colleges, boards, user.collegeId, user.boardId) {
+    val activeInstitution = remember(colleges, user.collegeId) {
         colleges.firstOrNull { it.id == user.collegeId }?.name
-            ?: boards.firstOrNull { it.id == user.boardId }?.shortCode
-            ?: "All India"
+    }
+    val subtitleBadge = remember(activeInstitution, activeBranchLabel, user.semester) {
+        if (!activeInstitution.isNullOrBlank()) "$activeInstitution • $activeBranchLabel"
+        else "$activeBranchLabel • Sem ${user.semester.coerceIn(1, 6)}"
     }
 
     val displayBranches = remember(branches) {
@@ -122,6 +142,33 @@ fun StudentHomeScreen(
     }
     val recentMaterials = remember(semesterFiltered) { semesterFiltered.take(8) }
 
+    val notesCount = remember(allMaterials) { allMaterials.count { it.parsedCategory == MaterialCategory.NOTES } }
+    val papersCount = remember(allMaterials) {
+        allMaterials.count {
+            it.parsedCategory == MaterialCategory.PREVIOUS_PAPER ||
+                it.parsedCategory == MaterialCategory.MODEL_PAPER ||
+                it.parsedCategory == MaterialCategory.IMPORTANT_QUESTIONS
+        }
+    }
+    val labsCount = remember(allMaterials) { allMaterials.count { it.parsedCategory == MaterialCategory.LAB_MANUAL } }
+    val modelCount = remember(allMaterials) { allMaterials.count { it.parsedCategory == MaterialCategory.MODEL_PAPER } }
+
+    val semTabs = remember {
+        listOf("All" to "home_sem_all") + (1..6).map { "Sem $it" to "home_sem_$it" }
+    }
+    val selectedSemIndex = remember(selectedSemester) {
+        if (selectedSemester == null) 0 else selectedSemester.coerceIn(1, 6)
+    }
+
+    val bentoItems = remember(notesCount, papersCount, labsCount, modelCount, gradients) {
+        listOf(
+            Quad("Notes", "$notesCount PDFs", Icons.Filled.Description, gradients.bentoNotes to MaterialCategory.NOTES),
+            Quad("Exam Papers", "$papersCount PDFs", Icons.Filled.Quiz, gradients.bentoPapers to MaterialCategory.PREVIOUS_PAPER),
+            Quad("Lab Manuals", "$labsCount PDFs", Icons.Filled.Science, gradients.bentoLabs to MaterialCategory.LAB_MANUAL),
+            Quad("Model Papers", "$modelCount PDFs", Icons.Filled.MenuBook, gradients.bentoSyllabus to MaterialCategory.MODEL_PAPER),
+        )
+    }
+
     ResponsiveScreenContainer(maxContentWidth = 880.dp) { metrics ->
         val branchCardWidth = if (metrics.widthTier == ResponsiveWidthTier.NARROW) 144.dp else 160.dp
 
@@ -135,50 +182,86 @@ fun StudentHomeScreen(
                 top = 12.dp,
                 bottom = 24.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // 1. Clean Compact Header
+            // 1. Vibrant Gradient Hero Header
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    BrandLogoMark(size = 42.dp, cornerRadius = 11.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = user.displayName.ifBlank { stringResource(R.string.app_name) },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "$activeCollegeOrBoard • $activeBranchName",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenNotifications,
+                GradientHeroCard(shape = RoundedCornerShape(24.dp)) {
+                    Column(
                         modifier = Modifier
-                            .size(48.dp)
-                            .testTag("home_notifications_button"),
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        BadgedBox(
-                            badge = {
-                                if (notifications.isNotEmpty()) {
-                                    Badge { Text("${notifications.size.coerceAtMost(9)}") }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            BrandLogoMark(size = 46.dp, cornerRadius = 13.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = user.displayName.ifBlank { stringResource(R.string.app_name) },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = subtitleBadge,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Surface(
+                                color = Color.White.copy(alpha = 0.18f),
+                                shape = CircleShape,
+                            ) {
+                                IconButton(
+                                    onClick = onOpenNotifications,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("home_notifications_button"),
+                                ) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (notifications.isNotEmpty()) {
+                                                Badge { Text("${notifications.size.coerceAtMost(9)}") }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Notifications,
+                                            contentDescription = stringResource(R.string.cd_notifications),
+                                            tint = Color.White,
+                                        )
+                                    }
                                 }
                             }
+                        }
+
+                        // Compact live stats strip inside hero
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Notifications,
-                                contentDescription = stringResource(R.string.cd_notifications),
-                                tint = MaterialTheme.colorScheme.onBackground,
+                            HeroStatChip(
+                                value = "${allMaterials.size}",
+                                label = "PDFs",
+                                modifier = Modifier.weight(1f),
+                            )
+                            HeroStatChip(
+                                value = "${bookmarkedIds.size}",
+                                label = "Saved",
+                                modifier = Modifier.weight(1f),
+                            )
+                            HeroStatChip(
+                                value = "S${user.semester.coerceIn(1, 6)}",
+                                label = "Active",
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
@@ -199,9 +282,13 @@ fun StudentHomeScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchQueryChange,
-                    placeholder = { Text("Search notes, codes, PYQs") },
+                    placeholder = { Text("Search notes, codes, papers") },
                     leadingIcon = {
-                        Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.cd_search))
+                        Icon(
+                            Icons.Filled.Search,
+                            contentDescription = stringResource(R.string.cd_search),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
                     },
                     trailingIcon = {
                         if (searchQuery.isNotBlank()) {
@@ -213,41 +300,58 @@ fun StudentHomeScreen(
                                 onClick = onSearchSubmit,
                                 modifier = Modifier.testTag("home_search_go_button"),
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Browse materials")
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = "Browse materials",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("home_search_input"),
                 )
             }
 
-            // 3. Semester Filter Chips
+            // 3. Colorful Bento Grid Category Shortcuts
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        FilterChip(
-                            selected = selectedSemester == null,
-                            onClick = { onSelectSemester(null) },
-                            label = { Text("All") },
-                            modifier = Modifier.testTag("home_sem_all"),
-                        )
-                    }
-                    items((1..6).toList()) { sem ->
-                        FilterChip(
-                            selected = selectedSemester == sem,
-                            onClick = { onSelectSemester(if (selectedSemester == sem) null else sem) },
-                            label = { Text("Sem $sem") },
-                            modifier = Modifier.testTag("home_sem_$sem"),
-                        )
-                    }
+                val bentoCols = if (metrics.kpiColumns >= 4) 4 else 2
+                ResponsiveCardGrid(
+                    items = bentoItems,
+                    columns = bentoCols,
+                ) { item, cardModifier ->
+                    BentoFeatureTile(
+                        title = item.first,
+                        subtitle = item.second,
+                        icon = item.third,
+                        gradientColors = item.fourth.first,
+                        onClick = { onSelectCategory(item.fourth.second) },
+                        modifier = cardModifier.testTag("home_bento_${item.fourth.second.name.lowercase()}"),
+                    )
                 }
             }
 
-            // 4. Compact Branches Strip
+            // 4. Colorful Animated Pill Tabs for Semester Filter
+            item {
+                ColorfulPillTabs(
+                    items = semTabs,
+                    selectedIndex = selectedSemIndex,
+                    onSelect = { idx ->
+                        val nextSem = if (idx == 0) null else idx
+                        onSelectSemester(if (selectedSemester == nextSem) null else nextSem)
+                    },
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+                )
+            }
+
+            // 5. Colorful Branches Strip
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(
@@ -256,34 +360,53 @@ fun StudentHomeScreen(
                         onAction = onOpenAllMaterials,
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(displayBranches.take(8), key = { it.id }) { branch ->
-                            Card(
-                                shape = RoundedCornerShape(14.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                                ),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        itemsIndexed(displayBranches.take(8), key = { _, b -> b.id }) { idx, branch ->
+                            val accent = gradients.branchAccents[idx % gradients.branchAccents.size]
+                            Box(
                                 modifier = Modifier
                                     .width(branchCardWidth)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                    .border(1.dp, gradients.cardBorder, RoundedCornerShape(16.dp))
                                     .clickable { onOpenBranch(branch.id) }
+                                    .padding(12.dp)
                                     .testTag("home_branch_card_${branch.id}"),
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = RoundedCornerShape(8.dp),
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Text(
-                                            text = branch.shortCode,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Brush.linearGradient(accent)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Engineering,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(accent.first().copy(alpha = 0.14f))
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        ) {
+                                            Text(
+                                                text = branch.shortCode,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = accent.first(),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = branch.name,
@@ -298,33 +421,37 @@ fun StudentHomeScreen(
                 }
             }
 
-            // 5. Latest Announcement (compact)
+            // 6. Latest Announcement (glass card)
             if (notifications.isNotEmpty()) {
                 item {
                     val latest = notifications.first()
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenNotifications),
+                    GlassSurfaceCard(
+                        shape = RoundedCornerShape(16.dp),
+                        contentPadding = 12.dp,
+                        onClick = onOpenNotifications,
                     ) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Notifications,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(gradients.primaryButton),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Notifications,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = latest.title,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -332,7 +459,7 @@ fun StudentHomeScreen(
                                     Text(
                                         text = latest.body,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -343,7 +470,7 @@ fun StudentHomeScreen(
                 }
             }
 
-            // 6. Recent Materials
+            // 7. Recent Materials
             item {
                 SectionHeader(
                     title = "Recent Materials",
@@ -381,6 +508,40 @@ fun StudentHomeScreen(
     }
 }
 
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+@Composable
+private fun HeroStatChip(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = Color.White.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.8f),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StudentBranchesScreen(
@@ -389,6 +550,7 @@ fun StudentBranchesScreen(
     onSelectSubjectMaterials: (branchId: String, semester: Int, subjectId: String) -> Unit,
     onSelectBranchMaterials: (branchId: String, semester: Int) -> Unit,
 ) {
+    val gradients = LocalDesignGradients.current
     val displayBranches = remember(branches) {
         if (branches.isNotEmpty()) branches
         else IndiaAcademicCatalogSeed.initialBranches.map {
@@ -455,28 +617,42 @@ fun StudentBranchesScreen(
 
             if (selectedBranch != null) {
                 item {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                    GradientHeroCard(shape = RoundedCornerShape(20.dp)) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
                                 text = selectedBranch.name,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
                             )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items((1..selectedBranch.totalSemesters.coerceIn(1, 8)).toList()) { sem ->
-                                    FilterChip(
-                                        selected = selectedSemester == sem,
+                                    val selected = selectedSemester == sem
+                                    Surface(
                                         onClick = { selectedSemester = sem },
-                                        label = { Text("Sem $sem") },
-                                        modifier = Modifier.testTag("branches_sem_$sem"),
-                                    )
+                                        shape = CircleShape,
+                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.18f),
+                                        modifier = Modifier
+                                            .heightIn(min = 36.dp)
+                                            .testTag("branches_sem_$sem"),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = "Sem $sem",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (selected) MaterialTheme.colorScheme.primary else Color.White,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -501,34 +677,31 @@ fun StudentBranchesScreen(
                         )
                     }
                 } else {
-                    items(matchingSubjects, key = { it.id }) { subject ->
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onSelectSubjectMaterials(selectedBranch.id, selectedSemester, subject.id)
-                                }
-                                .testTag("subject_card_${subject.id}"),
+                    itemsIndexed(matchingSubjects, key = { _, s -> s.id }) { idx, subject ->
+                        val accent = gradients.branchAccents[idx % gradients.branchAccents.size]
+                        GlassSurfaceCard(
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = 14.dp,
+                            onClick = {
+                                onSelectSubjectMaterials(selectedBranch.id, selectedSemester, subject.id)
+                            },
+                            modifier = Modifier.testTag("subject_card_${subject.id}"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Brush.linearGradient(accent)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.MenuBook,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        tint = Color.White,
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
@@ -536,7 +709,8 @@ fun StudentBranchesScreen(
                                     Text(
                                         text = subject.code,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accent.first(),
                                     )
                                     Text(
                                         text = subject.name,
@@ -549,7 +723,7 @@ fun StudentBranchesScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                     contentDescription = "Open subject materials",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
                         }
@@ -574,6 +748,7 @@ private fun SectionHeader(
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -586,6 +761,7 @@ private fun SectionHeader(
         ) {
             Text(
                 text = actionText,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

@@ -24,19 +24,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -71,10 +71,17 @@ import com.diplomastudyhub.core.model.StateEntity
 import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.SubjectEntity
 import com.diplomastudyhub.core.model.UserProfile
+import com.diplomastudyhub.core.theme.AccentPalette
 import com.diplomastudyhub.core.theme.ThemePreference
+import com.diplomastudyhub.core.ui.BrandLogoMark
 import com.diplomastudyhub.core.ui.CategoryPill
+import com.diplomastudyhub.core.ui.ColorfulPillTabs
 import com.diplomastudyhub.core.ui.EmptyStateCard
 import com.diplomastudyhub.core.ui.ErrorRetryCard
+import com.diplomastudyhub.core.ui.GlassSurfaceCard
+import com.diplomastudyhub.core.ui.GradientButton
+import com.diplomastudyhub.core.ui.GradientHeroCard
+import com.diplomastudyhub.core.ui.PaletteSwatchChip
 import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ScopePill
 import com.diplomastudyhub.core.ui.SkeletonMaterialList
@@ -85,6 +92,12 @@ import com.diplomastudyhub.security.RoleGuard
 import com.diplomastudyhub.updater.GitHubReleaseInfo
 import com.example.BuildConfig
 import com.example.R
+
+private enum class MaterialSortOption(val label: String) {
+    NEWEST("Newest"),
+    POPULAR("Popular"),
+    TITLE_AZ("A–Z"),
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -109,6 +122,8 @@ fun StudentMaterialsScreen(
     onRetry: () -> Unit,
 ) {
     var showAdvancedFilters by remember { mutableStateOf(false) }
+    var sortOption by remember { mutableStateOf(MaterialSortOption.NEWEST) }
+
     val branchOptions = remember(branches) {
         listOf("" to "All Branches") + if (branches.isNotEmpty()) {
             branches.map { it.id to "${it.shortCode} — ${it.name}" }
@@ -116,23 +131,21 @@ fun StudentMaterialsScreen(
             IndiaAcademicCatalogSeed.initialBranches.map { it.id to "${it.shortCode} — ${it.name}" }
         }
     }
-    val boardOptions = remember(boards) {
-        listOf("" to "All Boards") + if (boards.isNotEmpty()) {
-            boards.map { it.id to "${it.shortCode} — ${it.name}" }
-        } else {
-            IndiaAcademicCatalogSeed.initialBoards.map { it.id to "${it.shortCode} — ${it.name}" }
-        }
-    }
-    val collegeOptions = remember(colleges, filterState.boardId) {
-        listOf("" to "All Colleges") + colleges
-            .filter { filterState.boardId.isBlank() || it.boardId == filterState.boardId }
-            .map { it.id to it.name }
+    val collegeOptions = remember(colleges) {
+        listOf("" to "All Institutions") + colleges.map { it.id to it.name }
     }
     val subjectOptions = remember(subjects, filterState.branchId, filterState.semester) {
         listOf("" to "All Subjects") + subjects
             .filter { filterState.branchId.isBlank() || it.branchId == filterState.branchId }
             .filter { filterState.semester == null || it.semester == filterState.semester }
             .map { it.id to "${it.code} — ${it.name}" }
+    }
+
+    val categoryTabs = remember {
+        listOf("All" to "materials_cat_all") + MaterialCategory.entries.map { it.shortLabel to "materials_cat_${it.name}" }
+    }
+    val selectedCategoryIndex = remember(filterState.category) {
+        filterState.category?.let { MaterialCategory.entries.indexOf(it) + 1 } ?: 0
     }
 
     ResponsiveScreenContainer(maxContentWidth = 880.dp) { metrics ->
@@ -146,7 +159,7 @@ fun StudentMaterialsScreen(
                 top = 14.dp,
                 bottom = 24.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
                 FlowRow(
@@ -155,7 +168,7 @@ fun StudentMaterialsScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "Materials",
+                        text = "Library",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.align(Alignment.CenterVertically),
@@ -186,7 +199,13 @@ fun StudentMaterialsScreen(
                     value = filterState.query,
                     onValueChange = onQueryChange,
                     placeholder = { Text("Search title, subject, code") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.cd_search)) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.Search,
+                            contentDescription = stringResource(R.string.cd_search),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
                     trailingIcon = {
                         if (filterState.query.isNotBlank()) {
                             IconButton(onClick = { onQueryChange("") }) {
@@ -195,35 +214,51 @@ fun StudentMaterialsScreen(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("materials_search_input"),
                 )
             }
 
+            // Colorful category tabs
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        FilterChip(
-                            selected = filterState.category == null,
-                            onClick = { onCategorySelect(null) },
-                            label = { Text("All") },
-                        )
-                    }
-                    items(MaterialCategory.entries) { cat ->
-                        FilterChip(
-                            selected = filterState.category == cat,
-                            onClick = { onCategorySelect(if (filterState.category == cat) null else cat) },
-                            label = { Text(cat.shortLabel) },
-                            modifier = Modifier.testTag("materials_cat_${cat.name}"),
-                        )
-                    }
-                }
+                ColorfulPillTabs(
+                    items = categoryTabs,
+                    selectedIndex = selectedCategoryIndex,
+                    onSelect = { idx ->
+                        val cat = if (idx == 0) null else MaterialCategory.entries[idx - 1]
+                        onCategorySelect(if (filterState.category == cat) null else cat)
+                    },
+                    contentPadding = PaddingValues(0.dp),
+                )
             }
 
+            // Semester & Sort row
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    item {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Sort,
+                            contentDescription = "Sort",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    items(MaterialSortOption.entries) { opt ->
+                        FilterChip(
+                            selected = sortOption == opt,
+                            onClick = { sortOption = opt },
+                            label = { Text(opt.label) },
+                        )
+                    }
                     item {
                         FilterChip(
                             selected = filterState.semester == null,
@@ -243,15 +278,11 @@ fun StudentMaterialsScreen(
 
             if (showAdvancedFilters) {
                 item {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    GlassSurfaceCard(
+                        shape = RoundedCornerShape(18.dp),
+                        contentPadding = 14.dp,
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             CatalogDropdownSelector(
                                 label = "Branch",
                                 selectedLabel = branchOptions.firstOrNull { it.first == filterState.branchId }?.second ?: "All Branches",
@@ -266,20 +297,15 @@ fun StudentMaterialsScreen(
                                 onSelect = onSubjectSelect,
                                 testTag = "filter_subject_dropdown",
                             )
-                            CatalogDropdownSelector(
-                                label = "Board",
-                                selectedLabel = boardOptions.firstOrNull { it.first == filterState.boardId }?.second ?: "All Boards",
-                                options = boardOptions,
-                                onSelect = onBoardSelect,
-                                testTag = "filter_board_dropdown",
-                            )
-                            CatalogDropdownSelector(
-                                label = "College",
-                                selectedLabel = collegeOptions.firstOrNull { it.first == filterState.collegeId }?.second ?: "All Colleges",
-                                options = collegeOptions,
-                                onSelect = onCollegeSelect,
-                                testTag = "filter_college_dropdown",
-                            )
+                            if (colleges.isNotEmpty()) {
+                                CatalogDropdownSelector(
+                                    label = "Institution",
+                                    selectedLabel = collegeOptions.firstOrNull { it.first == filterState.collegeId }?.second ?: "All Institutions",
+                                    options = collegeOptions,
+                                    onSelect = onCollegeSelect,
+                                    testTag = "filter_college_dropdown",
+                                )
+                            }
                         }
                     }
                 }
@@ -289,7 +315,12 @@ fun StudentMaterialsScreen(
                 is UiState.Loading -> item { SkeletonMaterialList(count = 4) }
                 is UiState.Error -> item { ErrorRetryCard(message = materialsState.message, onRetry = onRetry) }
                 is UiState.Success -> {
-                    if (materialsState.data.isEmpty()) {
+                    val sortedMaterials = when (sortOption) {
+                        MaterialSortOption.NEWEST -> materialsState.data
+                        MaterialSortOption.POPULAR -> materialsState.data.sortedByDescending { it.viewCount }
+                        MaterialSortOption.TITLE_AZ -> materialsState.data.sortedBy { it.title.lowercase() }
+                    }
+                    if (sortedMaterials.isEmpty()) {
                         item {
                             EmptyStateCard(
                                 title = "No Materials Found",
@@ -299,7 +330,7 @@ fun StudentMaterialsScreen(
                             )
                         }
                     } else {
-                        items(materialsState.data, key = { it.id }) { material ->
+                        items(sortedMaterials, key = { it.id }) { material ->
                             StudyMaterialCard(
                                 material = material,
                                 isBookmarked = material.id in bookmarkedIds,
@@ -335,7 +366,7 @@ fun StudentBookmarksScreen(
         ) {
             item {
                 Text(
-                    text = "Bookmarks",
+                    text = "Saved Bookmarks",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
@@ -352,16 +383,11 @@ fun StudentBookmarksScreen(
                 }
             } else {
                 items(bookmarks, key = { it.id }) { bm ->
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
+                    GlassSurfaceCard(
+                        shape = RoundedCornerShape(18.dp),
+                        contentPadding = 14.dp,
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -372,6 +398,7 @@ fun StudentBookmarksScreen(
                             Text(
                                 text = bm.materialTitle,
                                 style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -395,14 +422,12 @@ fun StudentBookmarksScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text("Remove")
                                 }
-                                Button(
+                                GradientButton(
+                                    text = "Read PDF",
+                                    icon = Icons.AutoMirrored.Filled.MenuBook,
                                     onClick = { onOpenMaterialById(bm.materialId, bm.materialTitle) },
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Read PDF")
-                                }
+                                    shape = RoundedCornerShape(12.dp),
+                                )
                             }
                         }
                     }
@@ -421,50 +446,31 @@ fun StudentProfileScreen(
     colleges: List<CollegeEntity>,
     branches: List<BranchEntity>,
     themePreference: ThemePreference,
+    accentPalette: AccentPalette = AccentPalette.AURORA,
     isSaving: Boolean,
     availableUpdateRelease: GitHubReleaseInfo? = null,
     onOpenUpdatePopup: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onSavePreferences: (String, String, String, String, String, Int) -> Unit,
     onThemeChange: (ThemePreference) -> Unit,
+    onAccentPaletteChange: (AccentPalette) -> Unit = {},
     onOpenNotifications: () -> Unit,
     onOpenStaffPortal: () -> Unit,
     onOpenAdminPortal: () -> Unit,
     onSignOut: () -> Unit,
 ) {
-    val stateOptions = remember(states) {
-        if (states.isNotEmpty()) states.map { it.id to it.name }
-        else IndiaAcademicCatalogSeed.allStatesAndUTs.map { it.id to it.name }
-    }
     val branchOptions = remember(branches) {
         if (branches.isNotEmpty()) branches.map { it.id to "${it.shortCode} — ${it.name}" }
         else IndiaAcademicCatalogSeed.initialBranches.map { it.id to "${it.shortCode} — ${it.name}" }
     }
+    val collegeOptions = remember(colleges) {
+        listOf("" to "None / General") + colleges.map { it.id to it.name }
+    }
 
     var displayName by remember(user.displayName) { mutableStateOf(user.displayName) }
-    var stateId by remember(user.stateId) { mutableStateOf(user.stateId) }
-    var boardId by remember(user.boardId) { mutableStateOf(user.boardId) }
     var collegeId by remember(user.collegeId) { mutableStateOf(user.collegeId) }
     var branchId by remember(user.branchId) { mutableStateOf(user.branchId) }
     var semester by remember(user.semester) { mutableIntStateOf(user.semester.coerceIn(1, 6)) }
-
-    val boardOptions = remember(boards, stateId) {
-        if (boards.isNotEmpty()) {
-            boards.filter { stateId.isBlank() || it.stateId == stateId }
-                .map { it.id to "${it.shortCode} — ${it.name}" }
-        } else {
-            IndiaAcademicCatalogSeed.initialBoards.filter { stateId.isBlank() || it.stateId == stateId }
-                .map { it.id to "${it.shortCode} — ${it.name}" }
-        }
-    }
-    val collegeOptions = remember(colleges, boardId) {
-        if (colleges.isNotEmpty()) {
-            colleges.filter { boardId.isBlank() || it.boardId == boardId }.map { it.id to it.name }
-        } else {
-            IndiaAcademicCatalogSeed.initialColleges.filter { boardId.isBlank() || it.boardId == boardId }
-                .map { it.id to it.name }
-        }
-    }
 
     ResponsiveScreenContainer(maxContentWidth = 680.dp) { metrics ->
         Column(
@@ -478,115 +484,101 @@ fun StudentProfileScreen(
                     top = 14.dp,
                     bottom = 24.dp,
                 ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Account summary card
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            // Vibrant Gradient Profile Hero Card
+            GradientHeroCard(shape = RoundedCornerShape(22.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    BrandLogoMark(size = 54.dp, cornerRadius = 15.dp)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
-                            text = user.displayName.ifBlank { "Student" },
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(8.dp),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = user.parsedRole.displayLabel.uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimary,
+                                text = user.displayName.ifBlank { "Student" },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f, fill = false),
                             )
+                            Surface(
+                                color = Color.White.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Text(
+                                    text = user.parsedRole.displayLabel.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
                         }
+                        Text(
+                            text = user.email,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    Text(
-                        text = user.email,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
 
             // Role portals (strictly for Staff / Super Admin)
             if (RoleGuard.canAccessStaffDashboard(user) || RoleGuard.canAccessAdminDashboard(user)) {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                GlassSurfaceCard(shape = RoundedCornerShape(18.dp), contentPadding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             text = "Workspaces",
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                         if (RoleGuard.canAccessStaffDashboard(user)) {
-                            Button(
+                            GradientButton(
+                                text = "Staff Portal",
+                                icon = Icons.Filled.UploadFile,
                                 onClick = onOpenStaffPortal,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
                                     .testTag("open_staff_dashboard_button"),
-                            ) {
-                                Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Staff Portal", textAlign = TextAlign.Center)
-                            }
+                            )
                         }
                         if (RoleGuard.canAccessAdminDashboard(user)) {
-                            Button(
+                            GradientButton(
+                                text = "Admin Console",
+                                icon = Icons.Filled.AdminPanelSettings,
                                 onClick = onOpenAdminPortal,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
                                     .testTag("open_admin_dashboard_button"),
-                            ) {
-                                Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Admin Console", textAlign = TextAlign.Center)
-                            }
+                            )
                         }
                     }
                 }
             }
 
-            // Academic Preferences
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("Profile", style = MaterialTheme.typography.titleMedium)
+            // Profile Details (clean — no India State / Board selectors)
+            GlassSurfaceCard(shape = RoundedCornerShape(18.dp), contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Study Profile",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
                     OutlinedTextField(
                         value = displayName,
                         onValueChange = { displayName = it },
@@ -594,27 +586,15 @@ fun StudentProfileScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    CatalogDropdownSelector(
-                        label = "State / UT",
-                        selectedLabel = stateOptions.firstOrNull { it.first == stateId }?.second ?: "Select State",
-                        options = stateOptions,
-                        onSelect = { stateId = it; boardId = ""; collegeId = "" },
-                        testTag = "profile_state_dropdown",
-                    )
-                    CatalogDropdownSelector(
-                        label = "Board",
-                        selectedLabel = boardOptions.firstOrNull { it.first == boardId }?.second ?: "Select Board",
-                        options = boardOptions,
-                        onSelect = { boardId = it; collegeId = "" },
-                        testTag = "profile_board_dropdown",
-                    )
-                    CatalogDropdownSelector(
-                        label = "College",
-                        selectedLabel = collegeOptions.firstOrNull { it.first == collegeId }?.second ?: "Select College",
-                        options = collegeOptions,
-                        onSelect = { collegeId = it },
-                        testTag = "profile_college_dropdown",
-                    )
+                    if (colleges.isNotEmpty()) {
+                        CatalogDropdownSelector(
+                            label = "Institution (Optional)",
+                            selectedLabel = collegeOptions.firstOrNull { it.first == collegeId }?.second ?: "None / General",
+                            options = collegeOptions,
+                            onSelect = { collegeId = it },
+                            testTag = "profile_college_dropdown",
+                        )
+                    }
                     CatalogDropdownSelector(
                         label = "Branch",
                         selectedLabel = branchOptions.firstOrNull { it.first == branchId }?.second ?: "Select Branch",
@@ -635,40 +615,32 @@ fun StudentProfileScreen(
                             )
                         }
                     }
-                    Button(
-                        onClick = { onSavePreferences(displayName, stateId, boardId, collegeId, branchId, semester) },
+                    GradientButton(
+                        text = "Save",
                         enabled = !isSaving,
+                        isLoading = isSaving,
+                        onClick = { onSavePreferences(displayName, "", "", collegeId, branchId, semester) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
                             .testTag("profile_save_button"),
-                    ) {
-                        if (isSaving) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text("Save", textAlign = TextAlign.Center)
-                        }
-                    }
+                    )
                 }
             }
 
-            // Settings & App Info
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+            // Theme & Color Palette Customizer + App Actions
+            GlassSurfaceCard(shape = RoundedCornerShape(18.dp), contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Filled.DarkMode, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Text("Theme", style = MaterialTheme.typography.titleMedium)
+                        Icon(
+                            Icons.Filled.DarkMode,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text("Theme Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -683,7 +655,37 @@ fun StudentProfileScreen(
                             )
                         }
                     }
+
                     HorizontalDivider()
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Palette,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text("Color Palette", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AccentPalette.entries.forEach { palette ->
+                            PaletteSwatchChip(
+                                palette = palette,
+                                selected = accentPalette == palette,
+                                onClick = { onAccentPaletteChange(palette) },
+                                modifier = Modifier.testTag("palette_chip_${palette.name}"),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+
                     OutlinedButton(
                         onClick = onOpenNotifications,
                         modifier = Modifier
@@ -694,24 +696,23 @@ fun StudentProfileScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("Notifications", textAlign = TextAlign.Center)
                     }
+
                     HorizontalDivider()
+
                     Text(
                         text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (availableUpdateRelease != null) {
-                        Button(
+                        GradientButton(
+                            text = "Update (${availableUpdateRelease.tagName})",
+                            icon = Icons.Filled.SystemUpdate,
                             onClick = onOpenUpdatePopup,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
                                 .testTag("profile_install_update_button"),
-                        ) {
-                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Update (${availableUpdateRelease.tagName})", textAlign = TextAlign.Center)
-                        }
+                        )
                     } else {
                         OutlinedButton(
                             onClick = onCheckForUpdates,

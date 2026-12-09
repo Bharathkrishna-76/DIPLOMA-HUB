@@ -36,6 +36,7 @@ import com.diplomastudyhub.authentication.authStateFlow
 import com.diplomastudyhub.authentication.signOutUser
 import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.model.UserRole
+import com.diplomastudyhub.core.theme.AccentPalette
 import com.diplomastudyhub.core.theme.DiplomaStudyHubTheme
 import com.diplomastudyhub.core.theme.ThemePreference
 import com.diplomastudyhub.core.ui.BrandedLoadingView
@@ -76,6 +77,8 @@ fun DiplomaStudyHubApp(container: AppContainer) {
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val themePreference by container.preferencesDataStore.themePreferenceFlow
         .collectAsStateWithLifecycle(initialValue = ThemePreference.SYSTEM)
+    val accentPalette by container.preferencesDataStore.accentPaletteFlow
+        .collectAsStateWithLifecycle(initialValue = AccentPalette.AURORA)
     val scope = rememberCoroutineScope()
     var showSplash by rememberSaveable { mutableStateOf(true) }
 
@@ -115,7 +118,10 @@ fun DiplomaStudyHubApp(container: AppContainer) {
         }
     }
 
-    DiplomaStudyHubTheme(themePreference = themePreference) {
+    DiplomaStudyHubTheme(
+        themePreference = themePreference,
+        accentPalette = accentPalette,
+    ) {
         Crossfade(
             targetState = showSplash,
             animationSpec = tween(durationMillis = 320),
@@ -134,8 +140,12 @@ fun DiplomaStudyHubApp(container: AppContainer) {
                             container = container,
                             appUpdateViewModel = appUpdateViewModel,
                             themePreference = themePreference,
+                            accentPalette = accentPalette,
                             onThemeChange = { pref ->
                                 scope.launch { container.preferencesDataStore.setThemePreference(pref) }
+                            },
+                            onAccentPaletteChange = { palette ->
+                                scope.launch { container.preferencesDataStore.setAccentPalette(palette) }
                             },
                         )
                     }
@@ -171,7 +181,9 @@ private fun AuthenticatedWorkspace(
     container: AppContainer,
     appUpdateViewModel: AppUpdateViewModel,
     themePreference: ThemePreference,
+    accentPalette: AccentPalette,
     onThemeChange: (ThemePreference) -> Unit,
+    onAccentPaletteChange: (AccentPalette) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -447,10 +459,12 @@ private fun AuthenticatedWorkspace(
                 user = profile,
                 viewModel = studentViewModel,
                 themePreference = themePreference,
+                accentPalette = accentPalette,
                 availableUpdateRelease = availableUpdateRelease,
                 onOpenUpdatePopup = appUpdateViewModel::reopenPopup,
                 onCheckForUpdates = manualUpdateCheck,
                 onThemeChange = onThemeChange,
+                onAccentPaletteChange = onAccentPaletteChange,
                 onOpenMaterialPdf = { mat -> openPdf(mat.id, mat.title) },
                 onOpenMaterialById = openPdf,
                 onOpenNotifications = {

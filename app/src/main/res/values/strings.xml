@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Diploma Study Hub</string>
-    <string name="app_tagline">India\'s Digital Polytechnic Library</string>
+    <string name="app_tagline">Modern Digital Polytechnic Library</string>
     <string name="sign_in_google">Continue with Google</string>
     <string name="sign_out">Sign Out</string>
     <string name="retry">Retry</string>

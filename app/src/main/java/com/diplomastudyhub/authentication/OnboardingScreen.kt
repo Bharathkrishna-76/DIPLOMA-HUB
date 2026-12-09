@@ -1,11 +1,13 @@
 package com.diplomastudyhub.authentication
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,11 +25,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -54,6 +56,11 @@ import com.diplomastudyhub.core.model.BranchEntity
 import com.diplomastudyhub.core.model.CollegeEntity
 import com.diplomastudyhub.core.model.StateEntity
 import com.diplomastudyhub.core.model.UserProfile
+import com.diplomastudyhub.core.theme.LocalDesignGradients
+import com.diplomastudyhub.core.ui.BrandLogoMark
+import com.diplomastudyhub.core.ui.GlassSurfaceCard
+import com.diplomastudyhub.core.ui.GradientButton
+import com.diplomastudyhub.core.ui.GradientHeroCard
 import com.diplomastudyhub.core.util.IndiaAcademicCatalogSeed
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -76,51 +83,25 @@ fun OnboardingScreen(
     ) -> Unit,
     onSkip: () -> Unit,
 ) {
-    val stateOptions = remember(states) {
-        if (states.isNotEmpty()) states.map { it.id to it.name }
-        else IndiaAcademicCatalogSeed.allStatesAndUTs.map { it.id to it.name }
-    }
+    val gradients = LocalDesignGradients.current
     val branchOptions = remember(branches) {
         if (branches.isNotEmpty()) branches.map { it.id to "${it.shortCode} — ${it.name}" }
         else IndiaAcademicCatalogSeed.initialBranches.map { it.id to "${it.shortCode} — ${it.name}" }
     }
+    val institutionOptions = remember(colleges) {
+        colleges.map { it.id to it.name }
+    }
 
     var displayName by remember(userProfile.displayName) { mutableStateOf(userProfile.displayName) }
-    var selectedStateId by remember(userProfile.stateId) { mutableStateOf(userProfile.stateId) }
-    var selectedBoardId by remember(userProfile.boardId) { mutableStateOf(userProfile.boardId) }
     var selectedCollegeId by remember(userProfile.collegeId) { mutableStateOf(userProfile.collegeId) }
     var selectedBranchId by remember(userProfile.branchId) { mutableStateOf(userProfile.branchId) }
     var selectedSemester by remember(userProfile.semester) { mutableIntStateOf(userProfile.semester.coerceIn(1, 6)) }
-
-    val boardOptions = remember(boards, selectedStateId) {
-        if (boards.isNotEmpty()) {
-            boards.filter { selectedStateId.isBlank() || it.stateId == selectedStateId }
-                .map { it.id to "${it.shortCode} — ${it.name}" }
-        } else {
-            IndiaAcademicCatalogSeed.initialBoards
-                .filter { selectedStateId.isBlank() || it.stateId == selectedStateId }
-                .map { it.id to "${it.shortCode} — ${it.name}" }
-        }
-    }
-
-    val collegeOptions = remember(colleges, selectedBoardId, selectedStateId) {
-        if (colleges.isNotEmpty()) {
-            colleges.filter {
-                (selectedBoardId.isBlank() || it.boardId == selectedBoardId) &&
-                    (selectedStateId.isBlank() || it.stateId == selectedStateId)
-            }.map { it.id to it.name }
-        } else {
-            IndiaAcademicCatalogSeed.initialColleges.filter {
-                (selectedBoardId.isBlank() || it.boardId == selectedBoardId) &&
-                    (selectedStateId.isBlank() || it.stateId == selectedStateId)
-            }.map { it.id to it.name }
-        }
-    }
 
     Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(gradients.surfaceGlow)
                 .padding(innerPadding)
                 .imePadding(),
             contentAlignment = Alignment.TopCenter,
@@ -130,88 +111,97 @@ fun OnboardingScreen(
                     .fillMaxSize()
                     .widthIn(max = 560.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text(
-                    text = "Setup Profile",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = { displayName = it },
-                    label = { Text("Name") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("onboarding_name_input"),
-                )
-
-                CatalogDropdownSelector(
-                    label = "State / UT",
-                    selectedLabel = stateOptions.firstOrNull { it.first == selectedStateId }?.second
-                        ?: "Select State",
-                    options = stateOptions,
-                    onSelect = { id ->
-                        selectedStateId = id
-                        selectedBoardId = ""
-                        selectedCollegeId = ""
-                    },
-                    testTag = "onboarding_state_dropdown",
-                )
-
-                CatalogDropdownSelector(
-                    label = "Board",
-                    selectedLabel = boardOptions.firstOrNull { it.first == selectedBoardId }?.second
-                        ?: if (boardOptions.isEmpty()) "All India" else "Select Board",
-                    options = boardOptions,
-                    onSelect = { id ->
-                        selectedBoardId = id
-                        selectedCollegeId = ""
-                    },
-                    testTag = "onboarding_board_dropdown",
-                )
-
-                CatalogDropdownSelector(
-                    label = "College (Optional)",
-                    selectedLabel = collegeOptions.firstOrNull { it.first == selectedCollegeId }?.second
-                        ?: "Select College",
-                    options = collegeOptions,
-                    onSelect = { selectedCollegeId = it },
-                    testTag = "onboarding_college_dropdown",
-                )
-
-                CatalogDropdownSelector(
-                    label = "Branch",
-                    selectedLabel = branchOptions.firstOrNull { it.first == selectedBranchId }?.second
-                        ?: "Select Branch",
-                    options = branchOptions,
-                    onSelect = { selectedBranchId = it },
-                    testTag = "onboarding_branch_dropdown",
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Semester",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                GradientHeroCard(shape = RoundedCornerShape(22.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        (1..6).forEach { sem ->
-                            FilterChip(
-                                selected = selectedSemester == sem,
-                                onClick = { selectedSemester = sem },
-                                label = { Text("Sem $sem") },
-                                leadingIcon = if (selectedSemester == sem) {
-                                    { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                } else null,
-                                modifier = Modifier.testTag("onboarding_sem_$sem"),
+                        BrandLogoMark(size = 54.dp, cornerRadius = 16.dp)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "Setup Profile",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
                             )
+                            Text(
+                                text = "Choose your branch and semester.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.88f),
+                            )
+                        }
+                    }
+                }
+
+                GlassSurfaceCard(contentPadding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        OutlinedTextField(
+                            value = displayName,
+                            onValueChange = { displayName = it },
+                            label = { Text("Name") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_name_input"),
+                        )
+
+                        if (institutionOptions.isNotEmpty()) {
+                            CatalogDropdownSelector(
+                                label = "Institution (Optional)",
+                                selectedLabel = institutionOptions.firstOrNull { it.first == selectedCollegeId }?.second
+                                    ?: "Select Institution",
+                                options = institutionOptions,
+                                onSelect = { selectedCollegeId = it },
+                                testTag = "onboarding_college_dropdown",
+                            )
+                        }
+
+                        CatalogDropdownSelector(
+                            label = "Branch",
+                            selectedLabel = branchOptions.firstOrNull { it.first == selectedBranchId }?.second
+                                ?: "Select Branch",
+                            options = branchOptions,
+                            onSelect = { selectedBranchId = it },
+                            testTag = "onboarding_branch_dropdown",
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Semester",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                (1..6).forEach { sem ->
+                                    FilterChip(
+                                        selected = selectedSemester == sem,
+                                        onClick = { selectedSemester = sem },
+                                        label = { Text("Sem $sem") },
+                                        leadingIcon = if (selectedSemester == sem) {
+                                            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        ),
+                                        modifier = Modifier.testTag("onboarding_sem_$sem"),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -219,7 +209,7 @@ fun OnboardingScreen(
                 if (errorMessage != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
@@ -231,36 +221,27 @@ fun OnboardingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
 
-                Button(
+                GradientButton(
+                    text = "Continue",
                     onClick = {
                         onSavePreferences(
                             displayName,
-                            selectedStateId,
-                            selectedBoardId,
+                            "",
+                            "",
                             selectedCollegeId,
                             selectedBranchId,
                             selectedSemester,
                         )
                     },
                     enabled = !isSaving,
-                    shape = RoundedCornerShape(12.dp),
+                    isLoading = isSaving,
+                    loadingText = "Saving...",
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 50.dp)
                         .testTag("onboarding_save_button"),
-                ) {
-                    if (isSaving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Text("Continue", textAlign = TextAlign.Center)
-                    }
-                }
+                )
 
                 TextButton(
                     onClick = onSkip,
@@ -295,13 +276,14 @@ fun CatalogDropdownSelector(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Box(modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = { if (options.isNotEmpty()) expanded = true },
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 50.dp)
@@ -317,7 +299,7 @@ fun CatalogDropdownSelector(
                 Icon(
                     imageVector = Icons.Filled.ArrowDropDown,
                     contentDescription = "Open $label options",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
             DropdownMenu(
