@@ -254,6 +254,7 @@ jobs:
           name: Diploma Study Hub ${{ steps.version.outputs.release_tag }} (Admin & Staff Test)
           prerelease: true
           make_latest: false
+          fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
             ${{ github.event.inputs.test_notes }}
@@ -267,3 +268,25 @@ jobs:
           files: |
             ${{ steps.build_apk.outputs.apk_path }}
             ${{ steps.build_apk.outputs.sha_path }}
+
+      - name: Upload Test APK as Workflow Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: diploma-study-hub-${{ steps.version.outputs.release_tag }}-apk
+          path: |
+            ${{ steps.build_apk.outputs.apk_path }}
+            ${{ steps.build_apk.outputs.sha_path }}
+          retention-days: 30
+
+      - name: Publish Direct Download Links in Job Summary
+        shell: bash
+        run: |
+          TAG="${{ steps.version.outputs.release_tag }}"
+          REPO="${{ github.repository }}"
+          {
+            echo "## Test APK Ready (Admin & Staff)"
+            echo "- **Version:** \`${TAG}\` (code \`${{ steps.version.outputs.version_code }}\`)"
+            echo "- **Direct APK Download:** https://github.com/${REPO}/releases/download/${TAG}/diploma-study-hub-${TAG}.apk"
+            echo "- **Release Page:** https://github.com/${REPO}/releases/tag/${TAG}"
+            echo "- **Workflow Artifact:** Also attached under **Artifacts** below on this run page."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -123,36 +123,63 @@
 
     async function loadLatestRelease() {
       const metaEl = document.getElementById('release-meta');
+      const downloadBtn = document.getElementById('download-apk-btn');
+      const releasePageLink = document.getElementById('release-page-link');
       const repo = resolveGitHubRepo();
       if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo)) {
         metaEl.textContent = 'Set GITHUB_REPO in docs/index.html (or host via GitHub Pages) to load the latest APK.';
         return;
       }
-      try {
-        const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`);
-        if (!res.ok) throw new Error('No published release found yet.');
-        const data = await res.json();
-        const apkAsset = (data.assets || []).find((a) => a.name.endsWith('.apk'));
 
-        document.getElementById('release-tag').textContent = data.tag_name || 'Latest';
+      const releasesUrl = `https://github.com/${repo}/releases`;
+      releasePageLink.href = releasesUrl;
+      downloadBtn.href = releasesUrl;
+
+      try {
+        let res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`);
+        let data = null;
+        if (res.ok) {
+          data = await res.json();
+        } else {
+          // Fall back to latest published release (including Admin & Staff Test Pre-Release before first Production Rollout)
+          const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=10`);
+          if (listRes.ok) {
+            const list = await listRes.json();
+            if (Array.isArray(list) && list.length > 0) {
+              data = list.find((r) => !r.draft && (r.assets || []).some((a) => a.name.endsWith('.apk'))) || list.find((r) => !r.draft) || null;
+            }
+          }
+        }
+
+        if (!data) {
+          downloadBtn.textContent = 'Open GitHub Releases';
+          metaEl.textContent = 'Open GitHub Releases to download the APK (sign in to GitHub if this repository is private).';
+          return;
+        }
+
+        const apkAsset = (data.assets || []).find((a) => a.name.endsWith('.apk'));
+        const channelLabel = data.prerelease ? 'Test Pre-Release' : 'Latest Stable';
+
+        document.getElementById('release-tag').textContent = data.tag_name || channelLabel;
         document.getElementById('release-title').textContent = data.name || 'Diploma Study Hub';
         if (data.html_url && isTrustedGitHubUrl(data.html_url)) {
-          document.getElementById('release-page-link').href = data.html_url;
+          releasePageLink.href = data.html_url;
         }
         document.getElementById('release-notes').textContent =
           data.body || 'Bug fixes, academic catalog updates, and performance improvements.';
 
         if (apkAsset && isTrustedGitHubUrl(apkAsset.browser_download_url)) {
-          const btn = document.getElementById('download-apk-btn');
-          btn.href = apkAsset.browser_download_url;
-          btn.textContent = `Download ${data.tag_name} APK`;
+          downloadBtn.href = apkAsset.browser_download_url;
+          downloadBtn.textContent = `Download ${data.tag_name} APK`;
           const sizeMb = (apkAsset.size / (1024 * 1024)).toFixed(1);
-          metaEl.textContent = `Latest version ${data.tag_name} • ${sizeMb} MB • Android 7.0+`;
+          metaEl.textContent = `${channelLabel} ${data.tag_name} • ${sizeMb} MB • Android 7.0+`;
         } else {
-          metaEl.textContent = `Latest release ${data.tag_name} available on GitHub Releases.`;
+          downloadBtn.textContent = `Open ${data.tag_name} on GitHub`;
+          metaEl.textContent = `${channelLabel} ${data.tag_name} available on GitHub Releases.`;
         }
       } catch (err) {
-        metaEl.textContent = 'Check GitHub Releases for the latest signed Android APK.';
+        downloadBtn.textContent = 'Open GitHub Releases';
+        metaEl.textContent = 'Open GitHub Releases to download the signed Android APK.';
       }
     }
     loadLatestRelease();
