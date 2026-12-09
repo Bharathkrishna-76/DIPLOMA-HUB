@@ -578,6 +578,17 @@ class AppUpdateWorkflowEndToEndTest {
         assertTrue("pages.yml must support manual workflow_dispatch", pagesYml.contains("workflow_dispatch:"))
         assertTrue("docs/index.html must exist for GitHub Pages", File(repoRoot, "docs/index.html").exists())
         assertTrue("docs/.nojekyll must exist for GitHub Pages", File(repoRoot, "docs/.nojekyll").exists())
+
+        // Node 24 action upgrades & Android SDK 36.1 + keystore CI preparation
+        listOf(testReleaseYml, prodReleaseYml, ciYml, testingYml).forEach { yml ->
+            assertFalse("Workflow must not use deprecated actions/checkout@v4", yml.contains("actions/checkout@v4"))
+            assertFalse("Workflow must not use deprecated actions/setup-java@v4", yml.contains("actions/setup-java@v4"))
+            assertFalse("Workflow must not use deprecated gradle/actions/setup-gradle@v4", yml.contains("gradle/actions/setup-gradle@v4"))
+            assertTrue("Android workflow must install platforms;android-36.1", yml.contains("platforms;android-36.1"))
+            assertTrue("Android workflow must decode debug.keystore.base64", yml.contains("debug.keystore.base64"))
+        }
+        assertFalse("testing.yml must not use deprecated actions/setup-node@v4", testingYml.contains("actions/setup-node@v4"))
+        assertFalse("pages.yml must not use deprecated actions/checkout@v4", pagesYml.contains("actions/checkout@v4"))
     }
 
     private fun waitForCondition(

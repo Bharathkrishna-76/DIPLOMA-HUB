@@ -30,21 +30,55 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+
+      - name: Verify GitHub Pages Is Enabled
+        id: check_pages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${{ github.repository }}/pages")
+          if [[ "$STATUS" == "200" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "GitHub Pages site is enabled."
+          else
+            # Attempt automatic workflow-based Pages activation when repository permissions allow
+            CREATE_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -d '{"build_type":"workflow"}' \
+              "https://api.github.com/repos/${{ github.repository }}/pages")
+            if [[ "$CREATE_STATUS" == "201" || "$CREATE_STATUS" == "200" || "$CREATE_STATUS" == "409" ]]; then
+              echo "enabled=true" >> "$GITHUB_OUTPUT"
+              echo "GitHub Pages site enabled automatically."
+            else
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              echo "::warning::GitHub Pages is not enabled yet on this repository. Open GitHub Repo -> Settings -> Pages -> Source -> select 'GitHub Actions', then re-run this workflow."
+            fi
+          fi
 
       - name: Inject Repository Config for Live Release Links
+        if: steps.check_pages.outputs.enabled == 'true'
         shell: bash
         run: |
           printf 'window.DSH_GITHUB_REPO = "%s";\n' "${{ github.repository }}" > docs/repo-config.js
 
       - name: Setup GitHub Pages
+        if: steps.check_pages.outputs.enabled == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload docs/ Artifact for GitHub Pages
+        if: steps.check_pages.outputs.enabled == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs
 
       - name: Deploy to GitHub Pages
+        if: steps.check_pages.outputs.enabled == 'true'
         id: deployment
         uses: actions/deploy-pages@v4
