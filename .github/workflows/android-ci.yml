@@ -41,6 +41,8 @@ jobs:
             base64 --decode debug.keystore.base64 > debug.keystore
           fi
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
           SDKMANAGER=""
           for candidate in \
             "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
@@ -59,15 +61,29 @@ jobs:
           fi
 
       - name: Run Android Unit Tests
-        run: gradle :app:testDebugUnitTest --stacktrace
+        shell: bash
+        run: |
+          set +e
+          gradle :app:testDebugUnitTest --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g --stacktrace 2>&1 | tee /tmp/gradle-test.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          set -e
+          if [[ "$EXIT_CODE" -ne 0 ]]; then
+            echo "### Gradle Test Failure Details" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            grep -E 'FAILED|FAILURE:|What went wrong:|Caused by:|Execution failed|Could not|Exception|Error:' /tmp/gradle-test.log | tail -n 45 >> "$GITHUB_STEP_SUMMARY" || tail -n 45 /tmp/gradle-test.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            SUMMARY=$(grep -E 'FAILED|What went wrong:|Caused by:|Could not|Execution failed' /tmp/gradle-test.log | head -n 6 | tr '\n' ' ' | cut -c1-480)
+            echo "::error::${SUMMARY:-Gradle :app:testDebugUnitTest failed (see Job Summary)}"
+            exit "$EXIT_CODE"
+          fi
 
       - name: Run Android Lint
-        run: gradle :app:lintDebug --stacktrace
+        run: gradle :app:lintDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g --stacktrace
 
       - name: Assemble Debug APK (Auto-Update Enabled)
         env:
           GITHUB_RELEASES_REPO: ${{ github.repository }}
-        run: gradle :app:assembleDebug -PGITHUB_RELEASES_REPO="$GITHUB_RELEASES_REPO" --stacktrace
+        run: gradle :app:assembleDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g -PGITHUB_RELEASES_REPO="$GITHUB_RELEASES_REPO" --stacktrace
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v6

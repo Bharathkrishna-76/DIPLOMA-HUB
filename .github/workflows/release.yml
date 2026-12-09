@@ -70,6 +70,8 @@ jobs:
             base64 --decode debug.keystore.base64 > debug.keystore
           fi
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
           SDKMANAGER=""
           for candidate in \
             "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
@@ -146,11 +148,25 @@ jobs:
           echo "Resolved PRODUCTION rollout: ${TAG} (versionName=${VERSION_NAME}, versionCode=${VERSION_CODE})"
 
       - name: Run Automated Unit, Updater & Responsive UI Tests
+        shell: bash
         env:
           APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
           APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
           GITHUB_RELEASES_REPO: ${{ github.repository }}
-        run: gradle :app:testDebugUnitTest --stacktrace
+        run: |
+          set +e
+          gradle :app:testDebugUnitTest --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g --stacktrace 2>&1 | tee /tmp/gradle-test.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          set -e
+          if [[ "$EXIT_CODE" -ne 0 ]]; then
+            echo "### Gradle Test Failure Details" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            grep -E 'FAILED|FAILURE:|What went wrong:|Caused by:|Execution failed|Could not|Exception|Error:' /tmp/gradle-test.log | tail -n 45 >> "$GITHUB_STEP_SUMMARY" || tail -n 45 /tmp/gradle-test.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            SUMMARY=$(grep -E 'FAILED|What went wrong:|Caused by:|Could not|Execution failed' /tmp/gradle-test.log | head -n 6 | tr '\n' ' ' | cut -c1-480)
+            echo "::error::${SUMMARY:-Gradle :app:testDebugUnitTest failed (see Job Summary)}"
+            exit "$EXIT_CODE"
+          fi
 
       - name: Prepare Signing Keystore & Build Production APK
         id: build_apk
@@ -168,6 +184,7 @@ jobs:
             echo "Building production signed Release APK..."
             echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
             KEYSTORE_PATH="${GITHUB_WORKSPACE}/my-upload-key.jks" gradle :app:assembleRelease \
+              --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g \
               -PAPP_VERSION_NAME="$APP_VERSION_NAME" \
               -PAPP_VERSION_CODE="$APP_VERSION_CODE" \
               -PGITHUB_RELEASES_REPO="$GITHUB_RELEASES_REPO" \
@@ -177,6 +194,7 @@ jobs:
           else
             echo "Release keystore secrets not set yet; building consistently signed APK with repo debug.keystore so in-app upgrades work immediately."
             gradle :app:assembleDebug \
+              --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g \
               -PAPP_VERSION_NAME="$APP_VERSION_NAME" \
               -PAPP_VERSION_CODE="$APP_VERSION_CODE" \
               -PGITHUB_RELEASES_REPO="$GITHUB_RELEASES_REPO" \

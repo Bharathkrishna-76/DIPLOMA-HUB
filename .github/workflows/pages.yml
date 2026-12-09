@@ -67,6 +67,7 @@ jobs:
         shell: bash
         run: |
           printf 'window.DSH_GITHUB_REPO = "%s";\n' "${{ github.repository }}" > docs/repo-config.js
+          touch docs/.nojekyll
 
       - name: Setup GitHub Pages
         if: steps.check_pages.outputs.enabled == 'true'

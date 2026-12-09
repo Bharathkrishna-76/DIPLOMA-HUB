@@ -83,6 +83,7 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all { test ->
+        test.maxHeapSize = "1536m"
         test.systemProperty(
           "robolectric.dependency.repo.url",
           "https://maven-central.storage-download.googleapis.com/maven2",

@@ -576,8 +576,10 @@ class AppUpdateWorkflowEndToEndTest {
         assertTrue("pages.yml must deploy docs/ via actions/deploy-pages", pagesYml.contains("actions/deploy-pages@v4"))
         assertTrue("pages.yml must upload docs path", pagesYml.contains("path: docs"))
         assertTrue("pages.yml must support manual workflow_dispatch", pagesYml.contains("workflow_dispatch:"))
+        assertTrue("pages.yml must ensure docs/.nojekyll exists", pagesYml.contains("docs/.nojekyll"))
         assertTrue("docs/index.html must exist for GitHub Pages", File(repoRoot, "docs/index.html").exists())
-        assertTrue("docs/.nojekyll must exist for GitHub Pages", File(repoRoot, "docs/.nojekyll").exists())
+        assertTrue("docs/privacy.html must exist for GitHub Pages", File(repoRoot, "docs/privacy.html").exists())
+        assertTrue("docs/styles.css must exist for GitHub Pages", File(repoRoot, "docs/styles.css").exists())
 
         // Node 24 action upgrades, Gradle 9.3.1 direct provisioning & Android SDK 36.1 + keystore CI preparation
         listOf(testReleaseYml, prodReleaseYml, ciYml, testingYml).forEach { yml ->
