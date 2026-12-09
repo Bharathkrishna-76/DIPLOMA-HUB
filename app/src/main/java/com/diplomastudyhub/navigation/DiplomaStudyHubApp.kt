@@ -1,17 +1,14 @@
 package com.diplomastudyhub.navigation
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +38,8 @@ import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.model.UserRole
 import com.diplomastudyhub.core.theme.DiplomaStudyHubTheme
 import com.diplomastudyhub.core.theme.ThemePreference
+import com.diplomastudyhub.core.ui.BrandedLoadingView
+import com.diplomastudyhub.core.ui.BrandedSplashScreen
 import com.diplomastudyhub.core.ui.ErrorRetryCard
 import com.diplomastudyhub.notifications.NotificationCenterScreen
 import com.diplomastudyhub.pdf.SecurePdfViewerScreen
@@ -58,6 +57,7 @@ import com.example.BuildConfig
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
@@ -77,6 +77,14 @@ fun DiplomaStudyHubApp(container: AppContainer) {
     val themePreference by container.preferencesDataStore.themePreferenceFlow
         .collectAsStateWithLifecycle(initialValue = ThemePreference.SYSTEM)
     val scope = rememberCoroutineScope()
+    var showSplash by rememberSaveable { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        if (showSplash) {
+            delay(950)
+            showSplash = false
+        }
+    }
 
     // Hoisted at root so automatic GitHub Release check & download/install pop-up appear
     // immediately when opening the app (Auth, Onboarding, Student, Staff, or Admin).
@@ -108,24 +116,34 @@ fun DiplomaStudyHubApp(container: AppContainer) {
     }
 
     DiplomaStudyHubTheme(themePreference = themePreference) {
-        val user = currentUser
-        if (user == null) {
-            AuthScreen(onAuthSuccess = {})
-        } else {
-            key(user.uid) {
-                AuthenticatedWorkspace(
-                    firebaseUser = user,
-                    container = container,
-                    appUpdateViewModel = appUpdateViewModel,
-                    themePreference = themePreference,
-                    onThemeChange = { pref ->
-                        scope.launch { container.preferencesDataStore.setThemePreference(pref) }
-                    },
-                )
+        Crossfade(
+            targetState = showSplash,
+            animationSpec = tween(durationMillis = 320),
+            label = "app_splash_transition",
+        ) { splashActive ->
+            if (splashActive) {
+                BrandedSplashScreen()
+            } else {
+                val user = currentUser
+                if (user == null) {
+                    AuthScreen(onAuthSuccess = {})
+                } else {
+                    key(user.uid) {
+                        AuthenticatedWorkspace(
+                            firebaseUser = user,
+                            container = container,
+                            appUpdateViewModel = appUpdateViewModel,
+                            themePreference = themePreference,
+                            onThemeChange = { pref ->
+                                scope.launch { container.preferencesDataStore.setThemePreference(pref) }
+                            },
+                        )
+                    }
+                }
             }
         }
 
-        if (showUpdatePopup && updateUiState !is AppUpdateUiState.Idle) {
+        if (!showSplash && showUpdatePopup && updateUiState !is AppUpdateUiState.Idle) {
             AppUpdateDialog(
                 uiState = updateUiState,
                 onStartDownload = { release ->
@@ -223,13 +241,7 @@ private fun AuthenticatedWorkspace(
                     .padding(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    CircularProgressIndicator()
-                    Text("Verifying your academic account...", style = MaterialTheme.typography.bodyMedium)
-                }
+                BrandedLoadingView(label = "Loading account...")
             }
         }
         return

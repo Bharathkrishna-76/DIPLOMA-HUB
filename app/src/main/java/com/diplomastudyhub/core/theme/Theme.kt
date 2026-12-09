@@ -1,14 +1,11 @@
 package com.diplomastudyhub.core.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 
 private val LightColorScheme = lightColorScheme(
     primary = AcademicNavy,
@@ -67,17 +64,9 @@ private val DarkColorScheme = darkColorScheme(
     outline = DarkOutline,
     outlineVariant = DarkOutlineVariant,
     error = ErrorDark,
-    onError = Color(0xFF690005),
+    onError = ErrorScale.S800,
     errorContainer = ErrorContainerDark,
     onErrorContainer = OnErrorContainerDark,
-)
-
-val DiplomaShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp),
 )
 
 enum class ThemePreference {
@@ -92,7 +81,7 @@ enum class ThemePreference {
 @Composable
 fun DiplomaStudyHubTheme(
     themePreference: ThemePreference = ThemePreference.SYSTEM,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themePreference) {
         ThemePreference.SYSTEM -> isSystemInDarkTheme()
@@ -104,6 +93,6 @@ fun DiplomaStudyHubTheme(
         colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
         typography = DiplomaTypography,
         shapes = DiplomaShapes,
-        content = content
+        content = content,
     )
 }

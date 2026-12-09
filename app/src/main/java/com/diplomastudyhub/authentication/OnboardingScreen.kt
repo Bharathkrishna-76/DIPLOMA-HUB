@@ -23,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -46,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,7 +76,6 @@ fun OnboardingScreen(
     ) -> Unit,
     onSkip: () -> Unit,
 ) {
-    // Fallback to authoritative India catalog names if Admin has not yet seeded Firestore collections
     val stateOptions = remember(states) {
         if (states.isNotEmpty()) states.map { it.id to it.name }
         else IndiaAcademicCatalogSeed.allStatesAndUTs.map { it.id to it.name }
@@ -94,7 +93,7 @@ fun OnboardingScreen(
     var selectedSemester by remember(userProfile.semester) { mutableIntStateOf(userProfile.semester.coerceIn(1, 6)) }
 
     val boardOptions = remember(boards, selectedStateId) {
-        val source = if (boards.isNotEmpty()) {
+        if (boards.isNotEmpty()) {
             boards.filter { selectedStateId.isBlank() || it.stateId == selectedStateId }
                 .map { it.id to "${it.shortCode} — ${it.name}" }
         } else {
@@ -102,7 +101,6 @@ fun OnboardingScreen(
                 .filter { selectedStateId.isBlank() || it.stateId == selectedStateId }
                 .map { it.id to "${it.shortCode} — ${it.name}" }
         }
-        source
     }
 
     val collegeOptions = remember(colleges, selectedBoardId, selectedStateId) {
@@ -130,40 +128,21 @@ fun OnboardingScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 580.dp)
+                    .widthIn(max = 560.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(horizontal = 16.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.size(52.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.School,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
-                }
-
                 Text(
-                    text = "Personalize Your Diploma Hub",
-                    style = MaterialTheme.typography.headlineMedium,
-                )
-                Text(
-                    text = "Select your State/UT, Diploma Education Board, Polytechnic College, Branch, and Semester. You can update these anytime from Profile.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "Setup Profile",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
                 )
 
                 OutlinedTextField(
                     value = displayName,
                     onValueChange = { displayName = it },
-                    label = { Text("Student Name") },
+                    label = { Text("Name") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -171,9 +150,9 @@ fun OnboardingScreen(
                 )
 
                 CatalogDropdownSelector(
-                    label = "State / Union Territory (India)",
+                    label = "State / UT",
                     selectedLabel = stateOptions.firstOrNull { it.first == selectedStateId }?.second
-                        ?: "Select State or UT",
+                        ?: "Select State",
                     options = stateOptions,
                     onSelect = { id ->
                         selectedStateId = id
@@ -184,9 +163,9 @@ fun OnboardingScreen(
                 )
 
                 CatalogDropdownSelector(
-                    label = "Diploma Education Board",
+                    label = "Board",
                     selectedLabel = boardOptions.firstOrNull { it.first == selectedBoardId }?.second
-                        ?: if (boardOptions.isEmpty()) "All India / General Board" else "Select Education Board",
+                        ?: if (boardOptions.isEmpty()) "All India" else "Select Board",
                     options = boardOptions,
                     onSelect = { id ->
                         selectedBoardId = id
@@ -196,18 +175,18 @@ fun OnboardingScreen(
                 )
 
                 CatalogDropdownSelector(
-                    label = "Polytechnic / Diploma College (Optional)",
+                    label = "College (Optional)",
                     selectedLabel = collegeOptions.firstOrNull { it.first == selectedCollegeId }?.second
-                        ?: "Select College (Optional)",
+                        ?: "Select College",
                     options = collegeOptions,
                     onSelect = { selectedCollegeId = it },
                     testTag = "onboarding_college_dropdown",
                 )
 
                 CatalogDropdownSelector(
-                    label = "Engineering Branch",
+                    label = "Branch",
                     selectedLabel = branchOptions.firstOrNull { it.first == selectedBranchId }?.second
-                        ?: "Select Your Branch",
+                        ?: "Select Branch",
                     options = branchOptions,
                     onSelect = { selectedBranchId = it },
                     testTag = "onboarding_branch_dropdown",
@@ -215,8 +194,9 @@ fun OnboardingScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Current Semester",
-                        style = MaterialTheme.typography.titleSmall,
+                        text = "Semester",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -265,10 +245,10 @@ fun OnboardingScreen(
                         )
                     },
                     enabled = !isSaving,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = 50.dp)
                         .testTag("onboarding_save_button"),
                 ) {
                     if (isSaving) {
@@ -278,7 +258,7 @@ fun OnboardingScreen(
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                     } else {
-                        Text("Save & Enter Study Hub", textAlign = TextAlign.Center)
+                        Text("Continue", textAlign = TextAlign.Center)
                     }
                 }
 
@@ -290,10 +270,7 @@ fun OnboardingScreen(
                         .heightIn(min = 48.dp)
                         .testTag("onboarding_skip_button"),
                 ) {
-                    Text(
-                        text = "Skip for now — browse All India materials",
-                        textAlign = TextAlign.Center,
-                    )
+                    Text("Skip", textAlign = TextAlign.Center)
                 }
             }
         }
@@ -327,7 +304,7 @@ fun CatalogDropdownSelector(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 52.dp)
+                    .heightIn(min = 50.dp)
                     .testTag(testTag),
             ) {
                 Text(

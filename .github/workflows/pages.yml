@@ -21,12 +21,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy Download Website to GitHub Pages
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
+    name: Build & Package Download Website
     runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check_pages.outputs.enabled }}
 
     steps:
       - name: Checkout repository
@@ -47,7 +46,6 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
             echo "GitHub Pages site is enabled."
           else
-            # Attempt automatic workflow-based Pages activation when repository permissions allow
             CREATE_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
               -H "Accept: application/vnd.github+json" \
               -H "Authorization: Bearer $GH_TOKEN" \
@@ -68,6 +66,7 @@ jobs:
         run: |
           printf 'window.DSH_GITHUB_REPO = "%s";\n' "${{ github.repository }}" > docs/repo-config.js
           touch docs/.nojekyll
+          ls -la docs
 
       - name: Setup GitHub Pages
         if: steps.check_pages.outputs.enabled == 'true'
@@ -79,7 +78,16 @@ jobs:
         with:
           path: docs
 
+  deploy:
+    name: Deploy Download Website to GitHub Pages
+    needs: build
+    if: needs.build.outputs.enabled == 'true'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+
+    steps:
       - name: Deploy to GitHub Pages
-        if: steps.check_pages.outputs.enabled == 'true'
         id: deployment
         uses: actions/deploy-pages@v4

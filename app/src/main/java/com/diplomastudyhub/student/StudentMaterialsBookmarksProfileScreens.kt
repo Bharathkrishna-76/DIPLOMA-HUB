@@ -143,10 +143,10 @@ fun StudentMaterialsScreen(
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 16.dp,
+                top = 14.dp,
                 bottom = 24.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
                 FlowRow(
@@ -155,8 +155,9 @@ fun StudentMaterialsScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "Study Materials",
+                        text = "Materials",
                         style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
                         modifier = Modifier.align(Alignment.CenterVertically),
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -168,7 +169,7 @@ fun StudentMaterialsScreen(
                         ) {
                             Icon(Icons.Filled.FilterList, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (showAdvancedFilters) "Hide Filters" else "Filters")
+                            Text(if (showAdvancedFilters) "Hide" else "Filters")
                         }
                         if (filterState != MaterialFilterState()) {
                             TextButton(
@@ -180,137 +181,135 @@ fun StudentMaterialsScreen(
                 }
             }
 
-        item {
-            OutlinedTextField(
-                value = filterState.query,
-                onValueChange = onQueryChange,
-                placeholder = { Text("Search by title, subject, code, or branch...") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.cd_search)) },
-                trailingIcon = {
-                    if (filterState.query.isNotBlank()) {
-                        IconButton(onClick = { onQueryChange("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_search))
+            item {
+                OutlinedTextField(
+                    value = filterState.query,
+                    onValueChange = onQueryChange,
+                    placeholder = { Text("Search title, subject, code") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.cd_search)) },
+                    trailingIcon = {
+                        if (filterState.query.isNotBlank()) {
+                            IconButton(onClick = { onQueryChange("") }) {
+                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_search))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("materials_search_input"),
+                )
+            }
+
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            selected = filterState.category == null,
+                            onClick = { onCategorySelect(null) },
+                            label = { Text("All") },
+                        )
+                    }
+                    items(MaterialCategory.entries) { cat ->
+                        FilterChip(
+                            selected = filterState.category == cat,
+                            onClick = { onCategorySelect(if (filterState.category == cat) null else cat) },
+                            label = { Text(cat.shortLabel) },
+                            modifier = Modifier.testTag("materials_cat_${cat.name}"),
+                        )
+                    }
+                }
+            }
+
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            selected = filterState.semester == null,
+                            onClick = { onSemesterSelect(null) },
+                            label = { Text("Any Sem") },
+                        )
+                    }
+                    items((1..6).toList()) { sem ->
+                        FilterChip(
+                            selected = filterState.semester == sem,
+                            onClick = { onSemesterSelect(if (filterState.semester == sem) null else sem) },
+                            label = { Text("Sem $sem") },
+                        )
+                    }
+                }
+            }
+
+            if (showAdvancedFilters) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CatalogDropdownSelector(
+                                label = "Branch",
+                                selectedLabel = branchOptions.firstOrNull { it.first == filterState.branchId }?.second ?: "All Branches",
+                                options = branchOptions,
+                                onSelect = onBranchSelect,
+                                testTag = "filter_branch_dropdown",
+                            )
+                            CatalogDropdownSelector(
+                                label = "Subject",
+                                selectedLabel = subjectOptions.firstOrNull { it.first == filterState.subjectId }?.second ?: "All Subjects",
+                                options = subjectOptions,
+                                onSelect = onSubjectSelect,
+                                testTag = "filter_subject_dropdown",
+                            )
+                            CatalogDropdownSelector(
+                                label = "Board",
+                                selectedLabel = boardOptions.firstOrNull { it.first == filterState.boardId }?.second ?: "All Boards",
+                                options = boardOptions,
+                                onSelect = onBoardSelect,
+                                testTag = "filter_board_dropdown",
+                            )
+                            CatalogDropdownSelector(
+                                label = "College",
+                                selectedLabel = collegeOptions.firstOrNull { it.first == filterState.collegeId }?.second ?: "All Colleges",
+                                options = collegeOptions,
+                                onSelect = onCollegeSelect,
+                                testTag = "filter_college_dropdown",
+                            )
                         }
                     }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("materials_search_input"),
-            )
-        }
-
-        // Category chips
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    FilterChip(
-                        selected = filterState.category == null,
-                        onClick = { onCategorySelect(null) },
-                        label = { Text("All Types") },
-                    )
-                }
-                items(MaterialCategory.entries) { cat ->
-                    FilterChip(
-                        selected = filterState.category == cat,
-                        onClick = { onCategorySelect(if (filterState.category == cat) null else cat) },
-                        label = { Text(cat.shortLabel) },
-                        modifier = Modifier.testTag("materials_cat_${cat.name}"),
-                    )
                 }
             }
-        }
 
-        // Semester chips
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    FilterChip(
-                        selected = filterState.semester == null,
-                        onClick = { onSemesterSelect(null) },
-                        label = { Text("Any Sem") },
-                    )
-                }
-                items((1..6).toList()) { sem ->
-                    FilterChip(
-                        selected = filterState.semester == sem,
-                        onClick = { onSemesterSelect(if (filterState.semester == sem) null else sem) },
-                        label = { Text("Sem $sem") },
-                    )
-                }
-            }
-        }
-
-        if (showAdvancedFilters) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        CatalogDropdownSelector(
-                            label = "Branch",
-                            selectedLabel = branchOptions.firstOrNull { it.first == filterState.branchId }?.second ?: "All Branches",
-                            options = branchOptions,
-                            onSelect = onBranchSelect,
-                            testTag = "filter_branch_dropdown",
-                        )
-                        CatalogDropdownSelector(
-                            label = "Subject",
-                            selectedLabel = subjectOptions.firstOrNull { it.first == filterState.subjectId }?.second ?: "All Subjects",
-                            options = subjectOptions,
-                            onSelect = onSubjectSelect,
-                            testTag = "filter_subject_dropdown",
-                        )
-                        CatalogDropdownSelector(
-                            label = "Education Board",
-                            selectedLabel = boardOptions.firstOrNull { it.first == filterState.boardId }?.second ?: "All Boards",
-                            options = boardOptions,
-                            onSelect = onBoardSelect,
-                            testTag = "filter_board_dropdown",
-                        )
-                        CatalogDropdownSelector(
-                            label = "College",
-                            selectedLabel = collegeOptions.firstOrNull { it.first == filterState.collegeId }?.second ?: "All Colleges",
-                            options = collegeOptions,
-                            onSelect = onCollegeSelect,
-                            testTag = "filter_college_dropdown",
-                        )
+            when (materialsState) {
+                is UiState.Loading -> item { SkeletonMaterialList(count = 4) }
+                is UiState.Error -> item { ErrorRetryCard(message = materialsState.message, onRetry = onRetry) }
+                is UiState.Success -> {
+                    if (materialsState.data.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                title = "No Materials Found",
+                                subtitle = "Try clearing active filters.",
+                                actionLabel = "Reset",
+                                onAction = onClearFilters,
+                            )
+                        }
+                    } else {
+                        items(materialsState.data, key = { it.id }) { material ->
+                            StudyMaterialCard(
+                                material = material,
+                                isBookmarked = material.id in bookmarkedIds,
+                                onReadClick = { onOpenMaterialPdf(material) },
+                                onBookmarkToggle = { onToggleBookmark(material) },
+                            )
+                        }
                     }
                 }
             }
-        }
-
-        when (materialsState) {
-            is UiState.Loading -> item { SkeletonMaterialList(count = 4) }
-            is UiState.Error -> item { ErrorRetryCard(message = materialsState.message, onRetry = onRetry) }
-            is UiState.Success -> {
-                if (materialsState.data.isEmpty()) {
-                    item {
-                        EmptyStateCard(
-                            title = "No Matching Study Materials",
-                            subtitle = "Try clearing filters or selecting another branch, semester, or document category.",
-                            actionLabel = "Reset Filters",
-                            onAction = onClearFilters,
-                        )
-                    }
-                } else {
-                    items(materialsState.data, key = { it.id }) { material ->
-                        StudyMaterialCard(
-                            material = material,
-                            isBookmarked = material.id in bookmarkedIds,
-                            onReadClick = { onOpenMaterialPdf(material) },
-                            onBookmarkToggle = { onToggleBookmark(material) },
-                        )
-                    }
-                }
-            }
-        }
         }
     }
 }
@@ -329,42 +328,39 @@ fun StudentBookmarksScreen(
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 16.dp,
+                top = 14.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Saved Bookmarks", style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        text = "Synced securely to your account and cached locally for fast exam revision.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    text = "Bookmarks",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
             }
 
             if (bookmarks.isEmpty()) {
                 item {
                     EmptyStateCard(
-                        title = "No Bookmarks Yet",
-                        subtitle = "Tap the bookmark icon on any study note, lab manual, or question paper to keep it handy for quick revision.",
-                        actionLabel = "Browse Materials",
+                        title = "No Bookmarks",
+                        subtitle = "Save materials for quick access.",
+                        actionLabel = "Browse",
                         onAction = onBrowseMaterials,
                     )
                 }
             } else {
                 items(bookmarks, key = { it.id }) { bm ->
                     Card(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -376,11 +372,15 @@ fun StudentBookmarksScreen(
                             Text(
                                 text = bm.materialTitle,
                                 style = MaterialTheme.typography.titleMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "${bm.subjectName} • ${bm.branchName}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
@@ -391,7 +391,7 @@ fun StudentBookmarksScreen(
                                     onClick = { onRemoveBookmark(bm.id) },
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Remove")
                                 }
@@ -399,7 +399,7 @@ fun StudentBookmarksScreen(
                                     onClick = { onOpenMaterialById(bm.materialId, bm.materialTitle) },
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Read PDF")
                                 }
@@ -475,20 +475,20 @@ fun StudentProfileScreen(
                 .padding(
                     start = metrics.horizontalPadding,
                     end = metrics.horizontalPadding,
-                    top = 16.dp,
+                    top = 14.dp,
                     bottom = 24.dp,
                 ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // Account summary card
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -496,10 +496,10 @@ fun StudentProfileScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = user.displayName.ifBlank { "Diploma Student" },
+                            text = user.displayName.ifBlank { "Student" },
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
@@ -522,25 +522,25 @@ fun StudentProfileScreen(
                         text = user.email,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
 
-            // Verified role portals (visible strictly to authorized Staff / Super Admin)
+            // Role portals (strictly for Staff / Super Admin)
             if (RoleGuard.canAccessStaffDashboard(user) || RoleGuard.canAccessAdminDashboard(user)) {
                 Card(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = "Authorized Role Workspaces",
+                            text = "Workspaces",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -555,7 +555,7 @@ fun StudentProfileScreen(
                             ) {
                                 Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Open Staff Upload Dashboard", textAlign = TextAlign.Center)
+                                Text("Staff Portal", textAlign = TextAlign.Center)
                             }
                         }
                         if (RoleGuard.canAccessAdminDashboard(user)) {
@@ -568,42 +568,42 @@ fun StudentProfileScreen(
                             ) {
                                 Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Open Super Admin Governance Dashboard", textAlign = TextAlign.Center)
+                                Text("Admin Console", textAlign = TextAlign.Center)
                             }
                         }
                     }
                 }
             }
 
-            // Academic Preferences Editor
+            // Academic Preferences
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Academic Preferences", style = MaterialTheme.typography.titleMedium)
+                    Text("Profile", style = MaterialTheme.typography.titleMedium)
                     OutlinedTextField(
                         value = displayName,
                         onValueChange = { displayName = it },
-                        label = { Text("Display Name") },
+                        label = { Text("Name") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     CatalogDropdownSelector(
-                        label = "State / Union Territory",
-                        selectedLabel = stateOptions.firstOrNull { it.first == stateId }?.second ?: "Select State / UT",
+                        label = "State / UT",
+                        selectedLabel = stateOptions.firstOrNull { it.first == stateId }?.second ?: "Select State",
                         options = stateOptions,
                         onSelect = { stateId = it; boardId = ""; collegeId = "" },
                         testTag = "profile_state_dropdown",
                     )
                     CatalogDropdownSelector(
-                        label = "Education Board",
-                        selectedLabel = boardOptions.firstOrNull { it.first == boardId }?.second ?: "Select Education Board",
+                        label = "Board",
+                        selectedLabel = boardOptions.firstOrNull { it.first == boardId }?.second ?: "Select Board",
                         options = boardOptions,
                         onSelect = { boardId = it; collegeId = "" },
                         testTag = "profile_board_dropdown",
@@ -616,13 +616,13 @@ fun StudentProfileScreen(
                         testTag = "profile_college_dropdown",
                     )
                     CatalogDropdownSelector(
-                        label = "Preferred Branch",
+                        label = "Branch",
                         selectedLabel = branchOptions.firstOrNull { it.first == branchId }?.second ?: "Select Branch",
                         options = branchOptions,
                         onSelect = { branchId = it },
                         testTag = "profile_branch_dropdown",
                     )
-                    Text("Preferred Semester", style = MaterialTheme.typography.labelMedium)
+                    Text("Semester", style = MaterialTheme.typography.labelMedium)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -646,29 +646,29 @@ fun StudentProfileScreen(
                         if (isSaving) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         } else {
-                            Text("Save Academic Preferences", textAlign = TextAlign.Center)
+                            Text("Save", textAlign = TextAlign.Center)
                         }
                     }
                 }
             }
 
-            // Appearance & Notifications
+            // Settings & App Info
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Filled.DarkMode, contentDescription = null)
-                        Text("Appearance", style = MaterialTheme.typography.titleMedium)
+                        Icon(Icons.Filled.DarkMode, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text("Theme", style = MaterialTheme.typography.titleMedium)
                     }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -692,11 +692,11 @@ fun StudentProfileScreen(
                     ) {
                         Icon(Icons.Filled.Notifications, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Notifications & Announcements", textAlign = TextAlign.Center)
+                        Text("Notifications", textAlign = TextAlign.Center)
                     }
                     HorizontalDivider()
                     Text(
-                        text = "App Version v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                        text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -710,7 +710,7 @@ fun StudentProfileScreen(
                         ) {
                             Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Update Available (${availableUpdateRelease.tagName})", textAlign = TextAlign.Center)
+                            Text("Update (${availableUpdateRelease.tagName})", textAlign = TextAlign.Center)
                         }
                     } else {
                         OutlinedButton(
@@ -722,7 +722,7 @@ fun StudentProfileScreen(
                         ) {
                             Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Check for App Updates (GitHub)", textAlign = TextAlign.Center)
+                            Text("Check Updates", textAlign = TextAlign.Center)
                         }
                     }
                     OutlinedButton(

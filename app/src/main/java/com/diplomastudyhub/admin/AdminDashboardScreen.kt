@@ -50,7 +50,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -85,22 +84,22 @@ import com.example.R
 
 enum class AdminSection(val label: String) {
     OVERVIEW("Overview"),
-    PENDING_APPROVALS("Pending Approvals"),
-    ALL_MATERIALS("All Materials"),
+    PENDING_APPROVALS("Pending"),
+    ALL_MATERIALS("Materials"),
     PUBLISHED_MATERIALS("Published"),
     REJECTED_MATERIALS("Rejected"),
     STUDENTS("Students"),
     STAFF("Staff"),
-    CREATE_STAFF("Create Staff"),
-    STAFF_PERMISSIONS("Staff Permissions"),
-    STATES("States & UTs"),
+    CREATE_STAFF("Add Staff"),
+    STAFF_PERMISSIONS("Permissions"),
+    STATES("States"),
     BOARDS("Boards"),
     COLLEGES("Colleges"),
     BRANCHES("Branches"),
     SEMESTERS("Semesters"),
     SUBJECTS("Subjects"),
-    NOTIFICATIONS("Notifications"),
-    AUDIT_LOGS("Audit Logs"),
+    NOTIFICATIONS("Alerts"),
+    AUDIT_LOGS("Audit"),
     SETTINGS("Settings"),
 }
 
@@ -153,7 +152,7 @@ fun AdminDashboardScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Super Admin Console",
+                            text = "Admin Console",
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -177,13 +176,13 @@ fun AdminDashboardScreen(
                         onClick = onCheckForUpdates,
                         modifier = Modifier.testTag("admin_check_updates_button"),
                     ) {
-                        Icon(Icons.Filled.SystemUpdate, contentDescription = "Check for test updates")
+                        Icon(Icons.Filled.SystemUpdate, contentDescription = "Check updates")
                     }
                     IconButton(
                         onClick = onOpenDirectUpload,
                         modifier = Modifier.testTag("admin_direct_upload_button"),
                     ) {
-                        Icon(Icons.Filled.UploadFile, contentDescription = "Upload PDF directly")
+                        Icon(Icons.Filled.UploadFile, contentDescription = "Upload PDF")
                     }
                 },
             )
@@ -220,12 +219,10 @@ fun AdminDashboardScreen(
             when (activeSection) {
                 AdminSection.OVERVIEW -> {
                     val overviewStatCards = listOf(
-                        Triple("Total Students", stats.totalStudents.toString(), "Active: ${stats.activeStudents}"),
-                        Triple("Total Staff", stats.totalStaff.toString(), "Active: ${stats.activeStaff}"),
-                        Triple("Colleges", stats.totalColleges.toString(), "Branches: ${stats.totalBranches}"),
-                        Triple("Total Materials", stats.totalMaterials.toString(), "Published: ${stats.publishedMaterials}"),
-                        Triple("Pending Queue", stats.pendingUploads.toString(), "Awaiting review"),
-                        Triple("States & UTs", states.size.toString(), "Boards: ${boards.size}"),
+                        Triple("Students", stats.totalStudents.toString(), "Active: ${stats.activeStudents}"),
+                        Triple("Staff", stats.totalStaff.toString(), "Active: ${stats.activeStaff}"),
+                        Triple("Published", stats.publishedMaterials.toString(), "Total: ${stats.totalMaterials}"),
+                        Triple("Pending", stats.pendingUploads.toString(), "Awaiting review"),
                     )
                     ResponsiveScreenContainer(maxContentWidth = 920.dp) { metrics ->
                         LazyColumn(
@@ -236,16 +233,12 @@ fun AdminDashboardScreen(
                                 top = 12.dp,
                                 bottom = 24.dp,
                             ),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             item {
-                                Text("Platform Governance Metrics", style = MaterialTheme.typography.titleMedium)
-                            }
-                            item {
-                                val statCols = if (metrics.kpiColumns >= 3) 3 else metrics.kpiColumns
                                 ResponsiveCardGrid(
                                     items = overviewStatCards,
-                                    columns = statCols,
+                                    columns = metrics.kpiColumns,
                                 ) { (label, value, sublabel), cardModifier ->
                                     AdminStatCard(label, value, sublabel, cardModifier)
                                 }
@@ -255,14 +248,14 @@ fun AdminDashboardScreen(
                                 val targetAdminEmail = appConfig.adminDriveEmail.ifBlank { adminUser.email }
                                 val connected = driveStatus?.connected ?: appConfig.driveConnected
                                 Card(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -270,16 +263,16 @@ fun AdminDashboardScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Text(
-                                                text = "Central Google Drive Storage",
+                                                text = "Google Drive",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 modifier = Modifier.weight(1f),
                                             )
                                             Spacer(Modifier.width(8.dp))
-                                            ScopePill(if (connected) "LINKED" else "CONFIGURE")
+                                            ScopePill(if (connected) "LINKED" else "NOT LINKED")
                                         }
                                         Text(
-                                            text = "All Staff & Admin uploads are linked to Admin Gmail: $targetAdminEmail",
+                                            text = targetAdminEmail,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -287,7 +280,7 @@ fun AdminDashboardScreen(
                                             onClick = { activeSection = AdminSection.SETTINGS },
                                             modifier = Modifier.heightIn(min = 48.dp),
                                         ) {
-                                            Text(if (connected) "Manage Admin Drive Link" else "Connect Admin Gmail Drive")
+                                            Text(if (connected) "Manage Drive" else "Connect Drive")
                                         }
                                     }
                                 }
@@ -296,21 +289,21 @@ fun AdminDashboardScreen(
                             if (states.isEmpty() || branches.isEmpty()) {
                                 item {
                                     Card(
-                                        shape = RoundedCornerShape(18.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(16.dp),
+                                            modifier = Modifier.padding(14.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
                                             Text(
-                                                text = "Initialize All-India Academic Hierarchy",
+                                                text = "Setup India Catalog",
                                                 style = MaterialTheme.typography.titleMedium,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             )
                                             Text(
-                                                text = "Populate Firestore with all 28 Indian States + 8 UTs, 16 major Diploma Education Boards, Polytechnic Colleges, 10 Branches, 6 Semesters, and foundational Subjects.",
+                                                text = "Seed states, boards, branches, and subjects.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             )
@@ -327,7 +320,7 @@ fun AdminDashboardScreen(
                                                 } else {
                                                     Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
                                                     Spacer(Modifier.width(8.dp))
-                                                    Text("Bootstrap India Catalog in Firestore")
+                                                    Text("Setup Catalog")
                                                 }
                                             }
                                         }
@@ -335,36 +328,36 @@ fun AdminDashboardScreen(
                                 }
                             }
 
-                        item {
-                            Text("Recently Uploaded Documents", style = MaterialTheme.typography.titleMedium)
-                        }
-                        if (stats.recentMaterials.isEmpty()) {
                             item {
-                                EmptyStateCard(
-                                    title = "No Documents Uploaded Yet",
-                                    subtitle = "Upload study materials directly or review Staff submissions once uploaded.",
-                                    actionLabel = "Upload Material",
-                                    onAction = onOpenDirectUpload,
-                                )
+                                Text("Recent Uploads", style = MaterialTheme.typography.titleMedium)
                             }
-                        } else {
-                            items(stats.recentMaterials, key = { it.id }) { mat ->
-                                AdminMaterialCard(
-                                    material = mat,
-                                    onRead = { onOpenMaterialPdf(mat) },
-                                    onApprove = if (mat.parsedStatus != MaterialStatus.PUBLISHED) ({ viewModel.approveMaterial(mat) }) else null,
-                                    onReject = if (mat.parsedStatus == MaterialStatus.PENDING) ({ rejectingMaterial = mat }) else null,
-                                    onArchive = if (mat.parsedStatus == MaterialStatus.PUBLISHED) ({ viewModel.archiveMaterial(mat) }) else null,
-                                    onDelete = { viewModel.deleteMaterial(mat) },
-                                )
+                            if (stats.recentMaterials.isEmpty()) {
+                                item {
+                                    EmptyStateCard(
+                                        title = "No Uploads Yet",
+                                        subtitle = "Uploaded documents appear here.",
+                                        actionLabel = "Upload",
+                                        onAction = onOpenDirectUpload,
+                                    )
+                                }
+                            } else {
+                                items(stats.recentMaterials, key = { it.id }) { mat ->
+                                    AdminMaterialCard(
+                                        material = mat,
+                                        onRead = { onOpenMaterialPdf(mat) },
+                                        onApprove = if (mat.parsedStatus != MaterialStatus.PUBLISHED) ({ viewModel.approveMaterial(mat) }) else null,
+                                        onReject = if (mat.parsedStatus == MaterialStatus.PENDING) ({ rejectingMaterial = mat }) else null,
+                                        onArchive = if (mat.parsedStatus == MaterialStatus.PUBLISHED) ({ viewModel.archiveMaterial(mat) }) else null,
+                                        onDelete = { viewModel.deleteMaterial(mat) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                }
 
                 AdminSection.PENDING_APPROVALS -> AdminMaterialsTab(
-                    title = "Pending Staff Approvals",
+                    title = "Pending Approvals",
                     materials = materials.filter { it.parsedStatus == MaterialStatus.PENDING },
                     onRead = onOpenMaterialPdf,
                     onApprove = { viewModel.approveMaterial(it) },
@@ -374,7 +367,7 @@ fun AdminDashboardScreen(
                 )
 
                 AdminSection.ALL_MATERIALS -> AdminMaterialsTab(
-                    title = "All Materials (${materials.size})",
+                    title = "Materials (${materials.size})",
                     materials = materials,
                     onRead = onOpenMaterialPdf,
                     onApprove = { viewModel.approveMaterial(it) },
@@ -384,7 +377,7 @@ fun AdminDashboardScreen(
                 )
 
                 AdminSection.PUBLISHED_MATERIALS -> AdminMaterialsTab(
-                    title = "Published Materials",
+                    title = "Published",
                     materials = materials.filter { it.parsedStatus == MaterialStatus.PUBLISHED },
                     onRead = onOpenMaterialPdf,
                     onApprove = null,
@@ -394,7 +387,7 @@ fun AdminDashboardScreen(
                 )
 
                 AdminSection.REJECTED_MATERIALS -> AdminMaterialsTab(
-                    title = "Rejected Materials",
+                    title = "Rejected",
                     materials = materials.filter { it.parsedStatus == MaterialStatus.REJECTED },
                     onRead = onOpenMaterialPdf,
                     onApprove = { viewModel.approveMaterial(it) },
@@ -404,7 +397,7 @@ fun AdminDashboardScreen(
                 )
 
                 AdminSection.STUDENTS -> AdminUsersTab(
-                    title = "Registered Students",
+                    title = "Students",
                     users = users.filter { it.parsedRole == UserRole.STUDENT },
                     branches = branches,
                     onToggleActive = viewModel::toggleUserActive,
@@ -412,7 +405,7 @@ fun AdminDashboardScreen(
                 )
 
                 AdminSection.STAFF -> AdminUsersTab(
-                    title = "Authorized Staff Accounts",
+                    title = "Staff",
                     users = users.filter { it.parsedRole == UserRole.STAFF },
                     branches = branches,
                     onToggleActive = viewModel::toggleUserActive,
@@ -470,11 +463,11 @@ fun AdminDashboardScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Provide feedback so ${mat.publisherName} can correct and resubmit '${mat.title}'.")
+                    Text("Reason for rejecting '${mat.title}':")
                     OutlinedTextField(
                         value = reason,
                         onValueChange = { reason = it },
-                        label = { Text("Rejection Reason") },
+                        label = { Text("Reason") },
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -508,16 +501,16 @@ private fun AdminStatCard(
     modifier: Modifier = Modifier,
 ) {
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier,
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
             Text(label, style = MaterialTheme.typography.titleSmall)
             Text(sublabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -543,14 +536,14 @@ private fun AdminMaterialsTab(
                 top = 12.dp,
                 bottom = 24.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item { Text(title, style = MaterialTheme.typography.titleMedium) }
             if (materials.isEmpty()) {
                 item {
                     EmptyStateCard(
                         title = "Queue Empty",
-                        subtitle = "No documents match this moderation state.",
+                        subtitle = "No documents in this section.",
                     )
                 }
             } else {
@@ -580,7 +573,7 @@ private fun AdminMaterialCard(
     onDelete: () -> Unit,
 ) {
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
@@ -593,24 +586,17 @@ private fun AdminMaterialCard(
                 StatusBadge(material.parsedStatus)
                 CategoryPill(material.parsedCategory.shortLabel)
                 ScopePill("SEM ${material.semester}")
-                ScopePill(material.parsedVisibility.name)
             }
-            Text(material.title, style = MaterialTheme.typography.titleMedium)
+            Text(material.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                text = "${material.subjectName} • ${material.branchName} • By ${material.publisherName} (${FormatUtils.formatDate(material.uploadedAt)})",
+                text = "${material.subjectName} • ${material.branchName} • ${FormatUtils.formatDate(material.uploadedAt)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            if (material.driveOwnerEmail.isNotBlank()) {
-                Text(
-                    text = "Admin Drive: ${material.driveOwnerEmail}" +
-                        if (material.driveFolderPath.isNotBlank()) " • ${material.driveFolderPath}" else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRead, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review PDF") }
+                OutlinedButton(onClick = onRead, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review") }
                 if (onApprove != null) {
                     Button(onClick = onApprove, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
