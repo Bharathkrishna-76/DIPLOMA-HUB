@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +48,8 @@ class AppUpdateViewModel(
     val showPopup: StateFlow<Boolean> = _showPopup.asStateFlow()
 
     private var lastCheckedKey: String = ""
+    private var checkJob: Job? = null
+    private var checkSequence: Long = 0L
 
     /**
      * Automatically checks GitHub Releases when the app opens (and re-checks if
@@ -91,7 +94,9 @@ class AppUpdateViewModel(
             return
         }
 
-        viewModelScope.launch {
+        checkJob?.cancel()
+        val token = ++checkSequence
+        checkJob = viewModelScope.launch {
             _uiState.value = AppUpdateUiState.Checking
             if (manualTrigger) _showPopup.value = true
 
@@ -102,6 +107,8 @@ class AppUpdateViewModel(
                 minRequiredVersionCode = minRequiredVersionCode,
                 channel = channel,
             )
+
+            if (token != checkSequence) return@launch
 
             result.onSuccess { release ->
                 if (release != null) {

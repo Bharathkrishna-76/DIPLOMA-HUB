@@ -53,13 +53,21 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           if [[ -f gradlew ]]; then
             chmod +x gradlew
           fi
-          if [[ ! -f debug.keystore && -f debug.keystore.base64 ]]; then
-            base64 --decode debug.keystore.base64 > debug.keystore
+          if [[ ! -f debug.keystore ]]; then
+            if [[ -f debug.keystore.base64 ]]; then
+              base64 --decode debug.keystore.base64 > debug.keystore
+            elif [[ -n "${DEBUG_KEYSTORE_BASE64:-}" ]]; then
+              echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+            else
+              echo "::warning::debug.keystore.base64 not found in repo or DEBUG_KEYSTORE_BASE64 secret; generating temporary debug.keystore for APK signing."
+              keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
           if [[ ! -f app/google-services.json ]]; then
             if [[ -n "${GOOGLE_SERVICES_JSON:-}" ]]; then
@@ -180,6 +188,7 @@ jobs:
           GITHUB_RELEASES_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          set +e
           if [[ -n "${RELEASE_KEYSTORE_BASE64:-}" && -n "${STORE_PASSWORD:-}" && -n "${KEY_PASSWORD:-}" ]]; then
             echo "Building signed Release APK for Admin & Staff test track..."
             echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
@@ -188,19 +197,31 @@ jobs:
               -PAPP_VERSION_NAME="$APP_VERSION_NAME" \
               -PAPP_VERSION_CODE="$APP_VERSION_CODE" \
               -PGITHUB_RELEASES_REPO="$GITHUB_RELEASES_REPO" \
-              --stacktrace
-            APK_SRC=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)
+              --stacktrace 2>&1 | tee /tmp/gradle-assemble.log
+            EXIT_CODE=${PIPESTATUS[0]}
+            APK_SRC=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' 2>/dev/null | head -n 1 || true)
             echo "signing_mode=release" >> "$GITHUB_OUTPUT"
           else
-            echo "Building consistently signed Test APK with repo debug.keystore so in-app upgrades work immediately."
+            echo "Building consistently signed Test APK with debug.keystore so in-app upgrades work immediately."
             gradle :app:assembleDebug \
               --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g \
               -PAPP_VERSION_NAME="$APP_VERSION_NAME" \
               -PAPP_VERSION_CODE="$APP_VERSION_CODE" \
               -PGITHUB_RELEASES_REPO="$GITHUB_RELEASES_REPO" \
-              --stacktrace
-            APK_SRC=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
+              --stacktrace 2>&1 | tee /tmp/gradle-assemble.log
+            EXIT_CODE=${PIPESTATUS[0]}
+            APK_SRC=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' 2>/dev/null | head -n 1 || true)
             echo "signing_mode=consistent-test-key" >> "$GITHUB_OUTPUT"
+          fi
+          set -e
+          if [[ "$EXIT_CODE" -ne 0 ]]; then
+            echo "### Gradle Assemble Failure Details" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            grep -E '^e: |FAILED|FAILURE:|What went wrong:|Caused by:|Execution failed|Could not|Keystore|Error:' /tmp/gradle-assemble.log | tail -n 45 >> "$GITHUB_STEP_SUMMARY" || tail -n 45 /tmp/gradle-assemble.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            SUMMARY=$(grep -E 'Keystore|What went wrong:|Caused by:|Could not|Execution failed' /tmp/gradle-assemble.log | head -n 6 | tr '\n' ' ' | cut -c1-480)
+            echo "::error::${SUMMARY:-Gradle APK build failed (see Job Summary)}"
+            exit "$EXIT_CODE"
           fi
 
           if [[ -z "${APK_SRC:-}" || ! -f "$APK_SRC" ]]; then

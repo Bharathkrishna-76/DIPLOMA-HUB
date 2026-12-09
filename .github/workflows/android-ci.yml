@@ -35,13 +35,20 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           if [[ -f gradlew ]]; then
             chmod +x gradlew
           fi
-          if [[ ! -f debug.keystore && -f debug.keystore.base64 ]]; then
-            base64 --decode debug.keystore.base64 > debug.keystore
+          if [[ ! -f debug.keystore ]]; then
+            if [[ -f debug.keystore.base64 ]]; then
+              base64 --decode debug.keystore.base64 > debug.keystore
+            elif [[ -n "${DEBUG_KEYSTORE_BASE64:-}" ]]; then
+              echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+            else
+              keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
           if [[ ! -f app/google-services.json ]]; then
             if [[ -n "${GOOGLE_SERVICES_JSON:-}" ]]; then
@@ -91,12 +98,36 @@ jobs:
           fi
 
       - name: Run Android Lint
-        run: gradle :app:lintDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g --stacktrace
+        shell: bash
+        run: |
+          set +e
+          gradle :app:lintDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g --stacktrace 2>&1 | tee /tmp/gradle-lint.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          set -e
+          if [[ "$EXIT_CODE" -ne 0 ]]; then
+            SUMMARY=$(grep -E 'Error:|What went wrong:|Caused by:|Execution failed' /tmp/gradle-lint.log | head -n 6 | tr '\n' ' ' | cut -c1-480)
+            echo "::error::${SUMMARY:-Gradle :app:lintDebug failed}"
+            exit "$EXIT_CODE"
+          fi
 
       - name: Assemble Debug APK (Auto-Update Enabled)
+        shell: bash
         env:
           GITHUB_RELEASES_REPO: ${{ github.repository }}
-        run: gradle :app:assembleDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g -PGITHUB_RELEASES_REPO="$GITHUB_RELEASES_REPO" --stacktrace
+        run: |
+          set +e
+          gradle :app:assembleDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g -PGITHUB_RELEASES_REPO="$GITHUB_RELEASES_REPO" --stacktrace 2>&1 | tee /tmp/gradle-assemble.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          set -e
+          if [[ "$EXIT_CODE" -ne 0 ]]; then
+            echo "### Gradle Assemble Failure Details" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            grep -E '^e: |FAILED|FAILURE:|What went wrong:|Caused by:|Execution failed|Could not|Keystore|Error:' /tmp/gradle-assemble.log | tail -n 45 >> "$GITHUB_STEP_SUMMARY" || tail -n 45 /tmp/gradle-assemble.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            SUMMARY=$(grep -E 'Keystore|What went wrong:|Caused by:|Could not|Execution failed' /tmp/gradle-assemble.log | head -n 6 | tr '\n' ' ' | cut -c1-480)
+            echo "::error::${SUMMARY:-Gradle :app:assembleDebug failed}"
+            exit "$EXIT_CODE"
+          fi
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v6
