@@ -21,11 +21,15 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '9.3.1'
       - name: Prepare Android SDK (36.1), Licenses & Keystore
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x gradlew
+          if [[ -f gradlew ]]; then
+            chmod +x gradlew
+          fi
           if [[ ! -f debug.keystore && -f debug.keystore.base64 ]]; then
             base64 --decode debug.keystore.base64 > debug.keystore
           fi
@@ -41,10 +45,12 @@ jobs:
             fi
           done
           if [[ -n "$SDKMANAGER" ]]; then
+            set +o pipefail
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36.1" "build-tools;36.0.0"
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-36.1" "build-tools;36.0.0" "platform-tools"
+            set -o pipefail
           fi
-      - run: ./gradlew :app:testDebugUnitTest --stacktrace
+      - run: gradle :app:testDebugUnitTest --stacktrace
 
   backend-authz-tests:
     name: Backend Authorization & PDF Validation Tests

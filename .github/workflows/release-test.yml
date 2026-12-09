@@ -43,14 +43,18 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Setup Gradle
+      - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '9.3.1'
 
       - name: Prepare Android SDK (36.1), Licenses & Keystore
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x gradlew
+          if [[ -f gradlew ]]; then
+            chmod +x gradlew
+          fi
           if [[ ! -f debug.keystore && -f debug.keystore.base64 ]]; then
             base64 --decode debug.keystore.base64 > debug.keystore
           fi
@@ -66,8 +70,10 @@ jobs:
             fi
           done
           if [[ -n "$SDKMANAGER" ]]; then
+            set +o pipefail
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36.1" "build-tools;36.0.0"
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-36.1" "build-tools;36.0.0" "platform-tools"
+            set -o pipefail
           fi
 
       - name: Resolve Automatic Test Pre-Release Version & Version Code
@@ -128,7 +134,7 @@ jobs:
           APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
           APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
           GITHUB_RELEASES_REPO: ${{ github.repository }}
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: gradle :app:testDebugUnitTest --stacktrace
 
       - name: Prepare Signing Keystore & Build Test APK
         id: build_apk
@@ -145,7 +151,7 @@ jobs:
           if [[ -n "${RELEASE_KEYSTORE_BASE64:-}" && -n "${STORE_PASSWORD:-}" && -n "${KEY_PASSWORD:-}" ]]; then
             echo "Building signed Release APK for Admin & Staff test track..."
             echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
-            KEYSTORE_PATH="${GITHUB_WORKSPACE}/my-upload-key.jks" ./gradlew :app:assembleRelease \
+            KEYSTORE_PATH="${GITHUB_WORKSPACE}/my-upload-key.jks" gradle :app:assembleRelease \
               -PAPP_VERSION_NAME="$APP_VERSION_NAME" \
               -PAPP_VERSION_CODE="$APP_VERSION_CODE" \
               -PGITHUB_RELEASES_REPO="$GITHUB_RELEASES_REPO" \
@@ -154,7 +160,7 @@ jobs:
             echo "signing_mode=release" >> "$GITHUB_OUTPUT"
           else
             echo "Building consistently signed Test APK with repo debug.keystore so in-app upgrades work immediately."
-            ./gradlew :app:assembleDebug \
+            gradle :app:assembleDebug \
               -PAPP_VERSION_NAME="$APP_VERSION_NAME" \
               -PAPP_VERSION_CODE="$APP_VERSION_CODE" \
               -PGITHUB_RELEASES_REPO="$GITHUB_RELEASES_REPO" \
