@@ -11,12 +11,11 @@ import com.diplomastudyhub.data.repository.StaffAdminRepository
 import com.diplomastudyhub.data.repository.UserRepository
 import com.diplomastudyhub.updater.GitHubReleaseUpdater
 import com.example.BuildConfig
-import com.example.R
 import com.google.firebase.firestore.FirebaseFirestore
 
 /**
  * Clean constructor-injection container resolving the provisioned named Firestore database ID
- * (`R.string.firestore_database_id`), Room local cache database, DataStore preferences,
+ * (`firestore_database_id`), Room local cache database, DataStore preferences,
  * authenticated Retrofit backend client, and GitHub Releases in-app updater at the DI boundary.
  */
 class AppContainer(context: Context) {
@@ -25,8 +24,22 @@ class AppContainer(context: Context) {
     @Volatile
     var dynamicBackendBaseUrl: String = BuildConfig.BACKEND_BASE_URL
 
-    val firestoreDatabaseId: String = appContext.getString(R.string.firestore_database_id)
+    val firestoreDatabaseId: String = resolveFirestoreDatabaseId(appContext)
     val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(firestoreDatabaseId)
+
+    @Suppress("DiscouragedApi")
+    private fun resolveFirestoreDatabaseId(context: Context): String {
+        val resId = context.resources.getIdentifier(
+            "firestore_database_id",
+            "string",
+            context.packageName,
+        )
+        if (resId == 0) return "(default)"
+        return runCatching { context.getString(resId) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: "(default)"
+    }
     val roomDatabase: DiplomaCacheDatabase = DiplomaCacheDatabase.getInstance(appContext)
     val preferencesDataStore: PreferencesDataStore = PreferencesDataStore(appContext)
 
