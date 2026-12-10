@@ -381,66 +381,136 @@ class AcademicCatalogRepository(
         }
     }
 
+    data class AutoSetupCatalogResult(
+        val branchesAdded: Int = 0,
+        val semestersAdded: Int = 0,
+        val subjectsAdded: Int = 0,
+        val categoriesAdded: Int = 0,
+    ) {
+        val totalAdded: Int get() = branchesAdded + semestersAdded + subjectsAdded + categoriesAdded
+    }
+
     /**
-     * Super Admin one-tap starter catalog setup for Branches, Semesters, and foundational Subjects.
-     * Deliberately does NOT seed default colleges/institutes.
+     * Idempotent automatic setup for Super Admin: creates any missing starter Branches,
+     * Semesters 1–6, foundational Subjects, and core study Categories without overwriting
+     * existing entries or seeding default colleges/institutes.
      */
-    suspend fun bootstrapIndiaAcademicCatalog(): Result<Int> {
+    suspend fun ensureStarterCatalogAutoSetup(): Result<AutoSetupCatalogResult> {
         return try {
-            requireUserId()
-            var count = 0
+            val uid = requireUserId()
+            val existingBranchIds = db.collection("branches").get().await().documents.map { it.id }.toSet()
+            val existingSemesterIds = db.collection("semesters").get().await().documents.map { it.id }.toSet()
+            val existingSubjectIds = db.collection("subjects").get().await().documents.map { it.id }.toSet()
+            val existingCategoryIds = db.collection("categories").get().await().documents.map { it.id }.toSet()
+
+            var branchesAdded = 0
+            var semestersAdded = 0
+            var subjectsAdded = 0
+            var categoriesAdded = 0
+
             val batch = db.batch()
-            IndiaAcademicCatalogSeed.initialBranches.forEach { branch ->
-                batch.set(
-                    db.collection("branches").document(branch.id),
-                    mapOf(
-                        "name" to branch.name,
-                        "shortCode" to branch.shortCode,
-                        "description" to branch.description,
-                        "totalSemesters" to branch.totalSemesters,
-                        "active" to true,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
+
+            if (existingBranchIds.isEmpty()) {
+                IndiaAcademicCatalogSeed.initialBranches.forEach { branch ->
+                    batch.set(
+                        db.collection("branches").document(branch.id),
+                        mapOf(
+                            "name" to branch.name,
+                            "shortCode" to branch.shortCode,
+                            "description" to branch.description,
+                            "totalSemesters" to branch.totalSemesters,
+                            "active" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
                     )
-                )
-                count++
+                    branchesAdded++
+                }
             }
-            for (sem in 1..6) {
-                batch.set(
-                    db.collection("semesters").document("sem_$sem"),
-                    mapOf(
-                        "number" to sem,
-                        "label" to "Semester $sem",
-                        "active" to true,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
+
+            if (existingSemesterIds.isEmpty()) {
+                for (sem in 1..6) {
+                    batch.set(
+                        db.collection("semesters").document("sem_$sem"),
+                        mapOf(
+                            "number" to sem,
+                            "label" to "Semester $sem",
+                            "active" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
                     )
-                )
-                count++
+                    semestersAdded++
+                }
             }
-            IndiaAcademicCatalogSeed.initialSubjects.forEach { sub ->
-                batch.set(
-                    db.collection("subjects").document(sub.id),
-                    mapOf(
-                        "name" to sub.name,
-                        "code" to sub.code,
-                        "branchId" to sub.branchId,
-                        "semester" to sub.semester,
-                        "boardId" to sub.boardId,
-                        "active" to true,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
+
+            if (existingSubjectIds.isEmpty()) {
+                IndiaAcademicCatalogSeed.initialSubjects.forEach { sub ->
+                    batch.set(
+                        db.collection("subjects").document(sub.id),
+                        mapOf(
+                            "name" to sub.name,
+                            "code" to sub.code,
+                            "branchId" to sub.branchId,
+                            "semester" to sub.semester,
+                            "boardId" to sub.boardId,
+                            "active" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
                     )
-                )
-                count++
+                    subjectsAdded++
+                }
             }
-            batch.commit().await()
-            Result.success(count)
+
+            if (existingCategoryIds.isEmpty()) {
+                val starterCategories = listOf(
+                    Triple("study_notes", "Study Notes", "Unit-wise lecture notes and concise summaries"),
+                    Triple("previous_papers", "Previous Year Papers", "Past diploma board exam question papers"),
+                    Triple("syllabus", "Syllabus", "Official branch and semester curriculum copies"),
+                    Triple("lab_manuals", "Lab Manuals", "Practical experiments and viva preparation"),
+                    Triple("question_banks", "Question Banks", "Important exam questions and model answers"),
+                    Triple("lecture_slides", "Lecture Slides", "Classroom presentations and notebooks"),
+                )
+                starterCategories.forEach { (id, name, desc) ->
+                    batch.set(
+                        db.collection("categories").document(id),
+                        mapOf(
+                            "name" to name,
+                            "code" to id.uppercase(),
+                            "description" to desc,
+                            "createdBy" to uid,
+                            "active" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                    categoriesAdded++
+                }
+            }
+
+            val result = AutoSetupCatalogResult(
+                branchesAdded = branchesAdded,
+                semestersAdded = semestersAdded,
+                subjectsAdded = subjectsAdded,
+                categoriesAdded = categoriesAdded,
+            )
+            if (result.totalAdded > 0) {
+                batch.commit().await()
+            }
+            Result.success(result)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "catalog_bootstrap")
+            handleFirestoreError(e, OperationType.WRITE, "catalog_auto_setup")
             Result.failure(e)
         }
     }
+
+    /**
+     * Super Admin one-tap starter catalog setup for Branches, Semesters, foundational Subjects,
+     * and Categories. Deliberately does NOT seed default colleges/institutes.
+     */
+    suspend fun bootstrapIndiaAcademicCatalog(): Result<Int> =
+        ensureStarterCatalogAutoSetup().map { it.totalAdded }
 }

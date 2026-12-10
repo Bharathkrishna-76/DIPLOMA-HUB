@@ -57,6 +57,16 @@ data class AdminOverviewStats(
     val recentMaterials: List<StudyMaterial> = emptyList(),
 )
 
+data class AutoSetupState(
+    val isRunning: Boolean = false,
+    val completed: Boolean = false,
+    val cloudStorageReady: Boolean = true,
+    val catalogReady: Boolean = false,
+    val itemsProvisioned: Int = 0,
+    val summary: String = "Checking automatic setup...",
+    val errorMessage: String? = null,
+)
+
 sealed interface StaffGmailVerificationState {
     data object Idle : StaffGmailVerificationState
     data object Verifying : StaffGmailVerificationState
@@ -97,10 +107,122 @@ class AdminViewModel(
     private val _driveStatus = MutableStateFlow<AdminDriveStatusResponse?>(null)
     val driveStatus: StateFlow<AdminDriveStatusResponse?> = _driveStatus.asStateFlow()
 
+    private val _autoSetupState = MutableStateFlow(AutoSetupState(isRunning = true))
+    val autoSetupState: StateFlow<AutoSetupState> = _autoSetupState.asStateFlow()
+
     init {
-        // Silently remove any legacy default Indian colleges written by earlier app builds
+        // Automatic zero-click setup on Super Admin launch:
+        // 1. Clean any legacy seeded colleges
+        // 2. Auto-configure Built-in Cloud Storage (appConfig/global)
+        // 3. Auto-seed starter Branches, Semesters, Subjects, and Categories if missing
+        // 4. Verify live storage status
+        runAutoSetupInternal(manualTrigger = false)
+    }
+
+    fun runAutoSetupNow() {
+        runAutoSetupInternal(manualTrigger = true)
+    }
+
+    private fun runAutoSetupInternal(manualTrigger: Boolean) {
         viewModelScope.launch {
-            runCatching { catalogRepository.purgeLegacySeededColleges() }
+            if (manualTrigger) _isBusy.value = true
+            _autoSetupState.value = _autoSetupState.value.copy(
+                isRunning = true,
+                errorMessage = null,
+                summary = "Running automatic cloud & catalog setup...",
+            )
+            try {
+                runCatching { catalogRepository.purgeLegacySeededColleges() }
+
+                val configPair = staffAdminRepository.ensureAutoAppConfig().getOrNull()
+                if (configPair != null) {
+                    onBackendUrlUpdated(configPair.first.backendBaseUrl.trim())
+                }
+
+                val catalogRes = catalogRepository.ensureStarterCatalogAutoSetup().getOrNull()
+                val addedCount = catalogRes?.totalAdded ?: 0
+
+                val storageStatus = backendClient.fetchAdminDriveStatus().getOrNull()
+                if (storageStatus != null) {
+                    _driveStatus.value = storageStatus
+                }
+
+                val configRepaired = configPair?.second == true
+                if (configRepaired || addedCount > 0) {
+                    runCatching {
+                        staffAdminRepository.appendAuditLog(
+                            actorRole = UserRole.SUPER_ADMIN,
+                            action = "AUTO_SETUP_COMPLETED",
+                            targetType = "platform",
+                            targetId = "global",
+                            summary = "Auto-setup completed: cloudStorage=READY, catalogItemsAdded=$addedCount",
+                        )
+                    }
+                }
+
+                val storageMode = if (backendClient.isAppsScriptConfigured()) {
+                    "Personal Google Drive"
+                } else {
+                    "Built-in Cloud Storage"
+                }
+                val summaryMsg = when {
+                    addedCount > 0 ->
+                        "Auto-setup complete: $storageMode ready & seeded $addedCount starter catalog items."
+                    configRepaired ->
+                        "Auto-setup complete: $storageMode auto-configured and ready."
+                    else ->
+                        "$storageMode, branches, semesters, subjects & categories are all ready."
+                }
+                _autoSetupState.value = AutoSetupState(
+                    isRunning = false,
+                    completed = true,
+                    cloudStorageReady = storageStatus?.connected ?: true,
+                    catalogReady = true,
+                    itemsProvisioned = addedCount,
+                    summary = summaryMsg,
+                    errorMessage = null,
+                )
+                if (manualTrigger) {
+                    _isMessageError.value = false
+                    _message.value = summaryMsg
+                }
+            } catch (e: Exception) {
+                val err = e.message ?: "Automatic setup paused. Tap Re-run Auto-Setup to retry."
+                Log.w(TAG, "Auto-setup warning: $err")
+                _autoSetupState.value = _autoSetupState.value.copy(
+                    isRunning = false,
+                    completed = false,
+                    errorMessage = err,
+                    summary = err,
+                )
+                if (manualTrigger) {
+                    _isMessageError.value = true
+                    _message.value = err
+                }
+            } finally {
+                if (manualTrigger) _isBusy.value = false
+            }
+        }
+    }
+
+    fun switchToBuiltInCloudAuto() {
+        runAction("Switched to Built-in Cloud Storage (Zero Setup).") {
+            val current = appConfig.value
+            staffAdminRepository.saveAppConfig(
+                maintenanceMode = current.maintenanceMode,
+                minAppVersionCode = current.minAppVersionCode,
+                maxUploadSizeMb = current.maxUploadSizeMb,
+                backendBaseUrl = "",
+                announcementsEnabled = current.announcementsEnabled,
+                adminDriveEmail = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
+                driveConnected = true,
+                driveRootFolderName = com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER,
+                githubRepo = current.githubRepo,
+            ).getOrThrow()
+            onBackendUrlUpdated("")
+            val status = backendClient.fetchAdminDriveStatus().getOrNull()
+            if (status != null) _driveStatus.value = status
+            "Built-in Cloud Storage is now active for all Staff & Students — zero external setup needed."
         }
     }
 
@@ -841,25 +963,19 @@ class AdminViewModel(
     }
 
     fun testBackendConnection(pendingBackendUrl: String = "") {
-        val cleanUrl = pendingBackendUrl.trim()
-        if (cleanUrl.isNotBlank()) {
-            onBackendUrlUpdated(cleanUrl)
-        }
-        runAction("Backend connection verified.") {
+        onBackendUrlUpdated(pendingBackendUrl.trim())
+        runAction("Cloud storage is ready.") {
             backendClient.checkBackendHealth().getOrThrow()
         }
     }
 
     fun verifyAdminDriveConnection(pendingBackendUrl: String = "") {
         val cleanUrl = pendingBackendUrl.trim()
-        if (cleanUrl.isNotBlank()) {
-            onBackendUrlUpdated(cleanUrl)
-        }
-        runAction("Admin Google Drive verified.") {
+        onBackendUrlUpdated(cleanUrl)
+        runAction("Cloud storage verified.") {
             val status = backendClient.fetchAdminDriveStatus().getOrThrow()
             _driveStatus.value = status
             val current = appConfig.value
-            val resolvedBackendUrl = cleanUrl.ifBlank { current.backendBaseUrl }
             val resolvedRoot = status.rootFolderName.trim().ifBlank {
                 com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER
             }
@@ -867,7 +983,7 @@ class AdminViewModel(
                 maintenanceMode = current.maintenanceMode,
                 minAppVersionCode = current.minAppVersionCode,
                 maxUploadSizeMb = current.maxUploadSizeMb,
-                backendBaseUrl = resolvedBackendUrl,
+                backendBaseUrl = cleanUrl,
                 announcementsEnabled = current.announcementsEnabled,
                 adminDriveEmail = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
                 driveConnected = status.connected,
@@ -876,9 +992,9 @@ class AdminViewModel(
             )
             status.message.ifBlank {
                 if (status.connected) {
-                    "Connected to central Drive (${status.linkedEmail}) → $resolvedRoot."
+                    "Storage active (${status.linkedEmail}) → $resolvedRoot."
                 } else {
-                    "Central Drive (${com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL}) is not connected yet."
+                    "Storage verification incomplete for ${com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL}."
                 }
             }
         }
@@ -891,13 +1007,15 @@ class AdminViewModel(
     ) {
         val targetEmail = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL
         val cleanUrl = pendingBackendUrl.trim()
-        if (cleanUrl.isNotBlank()) {
-            onBackendUrlUpdated(cleanUrl)
-        }
-        runAction("Opening Google Drive authorization for $targetEmail...") {
+        onBackendUrlUpdated(cleanUrl)
+        runAction("Opening free Google Apps Script setup for $targetEmail...") {
             val resp = backendClient.requestAdminDriveConnectUrl(targetEmail).getOrThrow()
             onUrlReady(resp.authUrl)
-            "Sign in with $targetEmail to link central Drive folder '${com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER}'."
+            if (resp.authUrl == com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.APPS_SCRIPT_START_URL) {
+                "Sign in at script.google.com as $targetEmail, paste the copied script, deploy as Web App, and paste the /exec URL here."
+            } else {
+                "Sign in with $targetEmail to link folder '${com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER}'."
+            }
         }
     }
 
@@ -912,33 +1030,35 @@ class AdminViewModel(
     ) {
         val lockedAdminEmail = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL
         val lockedRootFolder = com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER
+        val cleanBackendUrl = backendBaseUrl.trim()
         val normalizedGithubRepo = githubRepo.trim()
         if (normalizedGithubRepo.isNotBlank() && !GitHubReleaseUpdater.isValidRepoSlug(normalizedGithubRepo)) {
             _message.value = "GitHub repository must be formatted as owner/repo (e.g., my-org/diploma-study-hub)."
             return
         }
-        runAction("Configuration saved and auto-synced to all users.") {
+        runAction("Configuration saved and synced to all users.") {
             val current = appConfig.value
+            val storageReady = cleanBackendUrl.isBlank() ||
+                com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.isAppsScriptUrl(cleanBackendUrl) ||
+                current.driveConnected
             staffAdminRepository.saveAppConfig(
                 maintenanceMode = maintenanceMode,
                 minAppVersionCode = minAppVersionCode,
                 maxUploadSizeMb = maxUploadSizeMb,
-                backendBaseUrl = backendBaseUrl,
+                backendBaseUrl = cleanBackendUrl,
                 announcementsEnabled = announcementsEnabled,
                 adminDriveEmail = lockedAdminEmail,
-                driveConnected = current.driveConnected,
+                driveConnected = storageReady,
                 driveRootFolderName = lockedRootFolder,
                 githubRepo = normalizedGithubRepo,
             ).getOrThrow()
-            if (backendBaseUrl.isNotBlank()) {
-                onBackendUrlUpdated(backendBaseUrl)
-            }
+            onBackendUrlUpdated(cleanBackendUrl)
             staffAdminRepository.appendAuditLog(
                 actorRole = UserRole.SUPER_ADMIN,
                 action = "UPDATE_APP_CONFIG",
                 targetType = "appConfig",
                 targetId = "global",
-                summary = "Updated config: drive=$lockedAdminEmail/$lockedRootFolder, githubRepo=$normalizedGithubRepo, maintenance=$maintenanceMode, maxUpload=${maxUploadSizeMb}MB",
+                summary = "Updated config: storage=${if (cleanBackendUrl.isBlank()) "Built-in Cloud" else "Personal Drive"}, githubRepo=$normalizedGithubRepo, maintenance=$maintenanceMode, maxUpload=${maxUploadSizeMb}MB",
             )
             null
         }

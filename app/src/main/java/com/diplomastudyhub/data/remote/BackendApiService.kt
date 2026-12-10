@@ -2,7 +2,10 @@ package com.diplomastudyhub.data.remote
 
 import android.content.Context
 import android.net.Uri
+import android.util.Base64
 import android.util.Log
+import com.diplomastudyhub.core.model.DocumentFormat
+import com.diplomastudyhub.data.repository.MaterialRepository
 import com.example.BuildConfig
 import com.google.firebase.Firebase
 import com.google.firebase.appcheck.FirebaseAppCheck
@@ -10,6 +13,8 @@ import com.google.firebase.auth.auth
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
@@ -170,19 +175,28 @@ interface BackendApiService {
 class BackendNetworkClient(
     private val context: Context,
     private val baseUrlProvider: () -> String = { BuildConfig.BACKEND_BASE_URL },
+    private val materialRepository: MaterialRepository? = null,
 ) {
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .writeTimeout(90, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     private val moshi: Moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
         .build()
 
-    private fun rawConfiguredUrl(): String =
-        baseUrlProvider().trim().ifBlank { BuildConfig.BACKEND_BASE_URL.trim() }
+    private fun rawConfiguredUrl(): String {
+        val dynamic = baseUrlProvider().trim()
+        if (dynamic.isNotBlank()) return dynamic
+        return BuildConfig.BACKEND_BASE_URL.trim()
+    }
+
+    fun isAppsScriptConfigured(): Boolean =
+        PersonalDriveScriptTemplate.isAppsScriptUrl(rawConfiguredUrl())
 
     fun isBackendConfigured(): Boolean {
         val raw = rawConfiguredUrl()
@@ -193,14 +207,27 @@ class BackendNetworkClient(
         return hasScheme && !isPlaceholder
     }
 
+    fun isCustomBackendConfigured(): Boolean =
+        isBackendConfigured() && !isAppsScriptConfigured()
+
+    fun isBuiltInVaultActive(): Boolean =
+        !isAppsScriptConfigured() && !isCustomBackendConfigured()
+
     private fun unconfiguredBackendError(): IllegalStateException =
         IllegalStateException(
-            "Google Drive backend URL is not configured. Open Admin Console → Settings, enter your deployed Cloud Run HTTPS URL, and tap Save."
+            "Optional external server URL is not set. Built-in Cloud Storage is active by default."
         )
 
     private fun normalizedBaseUrl(): String {
         val raw = rawConfiguredUrl()
         return if (raw.endsWith("/")) raw else "$raw/"
+    }
+
+    suspend fun readSelectedDocumentBytes(fileUri: Uri): Result<ByteArray> = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openInputStream(fileUri)?.use { it.readBytes() }
+                ?: throw IllegalArgumentException("Unable to read selected document.")
+        }
     }
 
     private fun extractErrorMessage(response: Response<*>, fallback: String): String {
@@ -245,21 +272,72 @@ class BackendNetworkClient(
         return "Bearer $idToken" to appCheckToken
     }
 
+    private fun appendQueryParam(baseUrl: String, query: String): String =
+        if (baseUrl.contains("?")) "$baseUrl&$query" else "$baseUrl?$query"
+
+    private fun parseAppsScriptStatus(rawJson: String): AdminDriveStatusResponse {
+        val json = JSONObject(rawJson)
+        if (!json.optBoolean("ok", true) && json.has("error")) {
+            throw IllegalStateException(json.optString("error", "Personal Drive script error."))
+        }
+        val linkedEmail = json.optString("linkedEmail", "").trim().lowercase()
+        val expected = DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL
+        val matches = json.optBoolean("matchesExpectedAdmin", linkedEmail == expected)
+        val connected = json.optBoolean("connected", matches)
+        val rootFolder = json.optString("rootFolderName", DocumentFormat.APP_DRIVE_ROOT_FOLDER)
+            .ifBlank { DocumentFormat.APP_DRIVE_ROOT_FOLDER }
+        val message = json.optString("message", "").ifBlank {
+            if (connected) {
+                "Personal Google Drive linked ($linkedEmail → $rootFolder)."
+            } else {
+                "Deploy the free Apps Script while signed in as $expected."
+            }
+        }
+        return AdminDriveStatusResponse(
+            connected = connected,
+            expectedAdminEmail = expected,
+            linkedEmail = linkedEmail,
+            matchesExpectedAdmin = matches,
+            rootFolderName = rootFolder,
+            message = message,
+        )
+    }
+
     suspend fun checkBackendHealth(): Result<String> = withContext(Dispatchers.IO) {
-        if (!isBackendConfigured()) {
-            return@withContext Result.failure(unconfiguredBackendError())
+        if (isBuiltInVaultActive()) {
+            return@withContext Result.success(
+                "Built-in Cloud Storage is active and ready (zero setup required)."
+            )
+        }
+        if (isAppsScriptConfigured()) {
+            return@withContext fetchAdminDriveStatus().map { status ->
+                if (status.connected) {
+                    "Personal Google Drive relay reachable (${status.linkedEmail} → ${status.rootFolderName})."
+                } else {
+                    status.message
+                }
+            }
         }
         try {
-            val request = Request.Builder()
+            val healthzRequest = Request.Builder()
+                .url("${normalizedBaseUrl()}healthz")
+                .get()
+                .build()
+            okHttpClient.newCall(healthzRequest).execute().use { response ->
+                if (response.isSuccessful) {
+                    return@withContext Result.success("Storage server reachable at ${normalizedBaseUrl().removeSuffix("/")}")
+                }
+            }
+            val fallbackRequest = Request.Builder()
                 .url("${normalizedBaseUrl()}health")
                 .get()
                 .build()
-            okHttpClient.newCall(request).execute().use { response ->
+            okHttpClient.newCall(fallbackRequest).execute().use { response ->
                 if (response.isSuccessful) {
-                    Result.success("Backend reachable at ${normalizedBaseUrl().removeSuffix("/")}")
+                    Result.success("Storage server reachable at ${normalizedBaseUrl().removeSuffix("/")}")
                 } else {
                     Result.failure(
-                        IllegalStateException("Backend server responded with HTTP ${response.code}. Verify your Cloud Run service URL.")
+                        IllegalStateException("Storage server responded with HTTP ${response.code}. Verify the HTTPS URL in Admin Settings.")
                     )
                 }
             }
@@ -267,14 +345,46 @@ class BackendNetworkClient(
             throw e
         } catch (e: Exception) {
             Result.failure(
-                IllegalStateException("Cannot reach backend server (${e.message ?: "connection failed"}). Check your Cloud Run HTTPS URL and internet connection.")
+                IllegalStateException("Cannot reach storage server (${e.message ?: "connection failed"}). Check the HTTPS URL and internet connection.")
             )
         }
     }
 
     suspend fun fetchAdminDriveStatus(): Result<AdminDriveStatusResponse> = withContext(Dispatchers.IO) {
-        if (!isBackendConfigured()) {
-            return@withContext Result.failure(unconfiguredBackendError())
+        if (isBuiltInVaultActive()) {
+            return@withContext Result.success(
+                AdminDriveStatusResponse(
+                    connected = true,
+                    expectedAdminEmail = DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
+                    linkedEmail = DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
+                    matchesExpectedAdmin = true,
+                    rootFolderName = DocumentFormat.APP_DRIVE_ROOT_FOLDER,
+                    message = "Built-in Cloud Storage active — uploads and in-app reading work immediately with zero setup.",
+                )
+            )
+        }
+        if (isAppsScriptConfigured()) {
+            return@withContext try {
+                val url = appendQueryParam(rawConfiguredUrl(), "action=status")
+                val request = Request.Builder().url(url).get().build()
+                okHttpClient.newCall(request).execute().use { response ->
+                    val bodyText = response.body?.string().orEmpty().trim()
+                    if (!response.isSuccessful || !bodyText.startsWith("{")) {
+                        return@withContext Result.failure(
+                            IllegalStateException(
+                                "Personal Drive Apps Script returned HTTP ${response.code}. Ensure deployment access is set to 'Anyone' and URL ends with /exec."
+                            )
+                        )
+                    }
+                    Result.success(parseAppsScriptStatus(bodyText))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(
+                    IllegalStateException("Personal Drive check failed: ${e.message ?: "Unable to reach Apps Script URL."}")
+                )
+            }
         }
         try {
             val (bearer, appCheck) = getAuthHeaders()
@@ -284,7 +394,7 @@ class BackendNetworkClient(
             } else {
                 val detail = extractErrorMessage(
                     response,
-                    "Admin Drive status returned HTTP ${response.code()}. Verify your Cloud Run service URL and Google OAuth credentials.",
+                    "Storage status returned HTTP ${response.code()}. Verify the HTTPS URL in Admin Settings.",
                 )
                 Result.failure(IllegalStateException(detail))
             }
@@ -292,15 +402,20 @@ class BackendNetworkClient(
             throw e
         } catch (e: Exception) {
             Result.failure(
-                IllegalStateException("Google Drive check failed: ${e.message ?: "Unable to reach backend server."}")
+                IllegalStateException("Storage check failed: ${e.message ?: "Unable to reach server."}")
             )
         }
     }
 
     suspend fun requestAdminDriveConnectUrl(adminDriveEmail: String): Result<AdminDriveConnectResponse> =
         withContext(Dispatchers.IO) {
-            if (!isBackendConfigured()) {
-                return@withContext Result.failure(unconfiguredBackendError())
+            if (!isCustomBackendConfigured()) {
+                return@withContext Result.success(
+                    AdminDriveConnectResponse(
+                        authUrl = PersonalDriveScriptTemplate.APPS_SCRIPT_START_URL,
+                        expectedAdminEmail = DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
+                    )
+                )
             }
             try {
                 val (bearer, appCheck) = getAuthHeaders()
@@ -311,17 +426,16 @@ class BackendNetworkClient(
                 )
                 if (response.isSuccessful && response.body() != null) {
                     val body = response.body()!!
-                    // Validate OAuth URL strictly points to Google's official HTTPS accounts host
                     if (!body.authUrl.startsWith("https://accounts.google.com/")) {
                         return@withContext Result.failure(
-                            IllegalStateException("Unexpected OAuth authorization host returned by backend.")
+                            IllegalStateException("Unexpected OAuth authorization host returned by server.")
                         )
                     }
                     Result.success(body)
                 } else {
                     val detail = extractErrorMessage(
                         response,
-                        "Drive OAuth connect endpoint returned HTTP ${response.code()}. Ensure Google OAuth client credentials are configured on your Cloud Run backend.",
+                        "Drive connect endpoint returned HTTP ${response.code()}.",
                     )
                     Result.failure(IllegalStateException(detail))
                 }
@@ -329,10 +443,100 @@ class BackendNetworkClient(
                 throw e
             } catch (e: Exception) {
                 Result.failure(
-                    IllegalStateException("Unable to start Google Drive sign-in: ${e.message ?: "Cannot reach backend server."}")
+                    IllegalStateException("Unable to start Drive sign-in: ${e.message ?: "Cannot reach server."}")
                 )
             }
         }
+
+    private suspend fun uploadViaAppsScript(
+        bytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        stateName: String,
+        boardName: String,
+        collegeName: String,
+        branchName: String,
+        semester: Int,
+        subjectName: String,
+        category: String,
+        title: String,
+    ): Result<DriveUploadResponse> = withContext(Dispatchers.IO) {
+        try {
+            val segments = JSONArray().apply {
+                stateName.trim().takeIf { it.isNotBlank() }?.let { put(it) }
+                boardName.trim().takeIf { it.isNotBlank() }?.let { put(it) }
+                collegeName.trim().takeIf { it.isNotBlank() }?.let { put(it) }
+                put(branchName.trim().ifBlank { "General Branch" })
+                put("Semester ${semester.coerceIn(1, 8)}")
+                subjectName.trim().takeIf { it.isNotBlank() }?.let { put(it) }
+                category.trim().takeIf { it.isNotBlank() }?.let { put(it) }
+            }
+            val payload = JSONObject().apply {
+                put("action", "upload")
+                put("fileName", fileName)
+                put("mimeType", mimeType)
+                put("title", title.trim())
+                put("folderSegments", segments)
+                put("fileBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            }
+            val request = Request.Builder()
+                .url(rawConfiguredUrl())
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            okHttpClient.newCall(request).execute().use { response ->
+                val bodyText = response.body?.string().orEmpty().trim()
+                if (!response.isSuccessful || !bodyText.startsWith("{")) {
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "Personal Drive upload failed (HTTP ${response.code}). Verify the Apps Script Web App URL in Admin Settings."
+                        )
+                    )
+                }
+                val json = JSONObject(bodyText)
+                if (!json.optBoolean("ok", false)) {
+                    return@withContext Result.failure(
+                        IllegalStateException(json.optString("error", "Personal Drive upload rejected."))
+                    )
+                }
+                val fileId = json.optString("driveFileId", "").trim()
+                if (fileId.isBlank()) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Personal Drive did not return a valid file ID.")
+                    )
+                }
+                Result.success(
+                    DriveUploadResponse(
+                        driveFileId = fileId,
+                        folderPath = json.optString(
+                            "folderPath",
+                            PersonalDriveScriptTemplate.buildStructuredFolderPath(
+                                stateName = stateName,
+                                boardName = boardName,
+                                collegeName = collegeName,
+                                branchName = branchName,
+                                semester = semester,
+                                subjectName = subjectName,
+                                category = category,
+                            )
+                        ),
+                        driveOwnerEmail = json.optString("driveOwnerEmail", DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL),
+                        fileName = json.optString("fileName", fileName),
+                        mimeType = json.optString("mimeType", mimeType),
+                        fileSizeBytes = json.optLong("fileSizeBytes", bytes.size.toLong()),
+                        message = json.optString("message", "Saved structure-wise to Personal Google Drive."),
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Apps Script Drive upload failed: ${e.message}")
+            Result.failure(
+                IllegalStateException("Personal Drive upload failed: ${e.message ?: "Check internet connection."}")
+            )
+        }
+    }
 
     suspend fun uploadPdfToBackend(
         fileUri: Uri,
@@ -352,14 +556,31 @@ class BackendNetworkClient(
         category: String,
         title: String,
     ): Result<DriveUploadResponse> = withContext(Dispatchers.IO) {
-        if (!isBackendConfigured()) {
+        val bytes = context.contentResolver.openInputStream(fileUri)?.use { it.readBytes() }
+            ?: return@withContext Result.failure(IllegalArgumentException("Unable to read selected document."))
+        val resolvedFormat = DocumentFormat.detectOrDefault(fileName, mimeType)
+
+        if (isAppsScriptConfigured()) {
+            return@withContext uploadViaAppsScript(
+                bytes = bytes,
+                fileName = fileName,
+                mimeType = resolvedFormat.primaryMimeType,
+                stateName = stateName,
+                boardName = boardName,
+                collegeName = collegeName,
+                branchName = branchName,
+                semester = semester,
+                subjectName = subjectName,
+                category = category,
+                title = title,
+            )
+        }
+
+        if (!isCustomBackendConfigured()) {
             return@withContext Result.failure(unconfiguredBackendError())
         }
         try {
             val (bearer, appCheck) = getAuthHeaders()
-            val bytes = context.contentResolver.openInputStream(fileUri)?.use { it.readBytes() }
-                ?: return@withContext Result.failure(IllegalArgumentException("Unable to read selected document."))
-            val resolvedFormat = com.diplomastudyhub.core.model.DocumentFormat.detectOrDefault(fileName, mimeType)
             val fileBody = bytes.toRequestBody(resolvedFormat.primaryMimeType.toMediaType())
             val filePart = MultipartBody.Part.createFormData("file", fileName, fileBody)
             val textType = "text/plain".toMediaType()
@@ -386,80 +607,71 @@ class BackendNetworkClient(
             } else {
                 val detail = extractErrorMessage(
                     response,
-                    "Backend upload returned HTTP ${response.code()}. Ensure central Drive (${com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL}) is linked in Admin Settings.",
+                    "Storage upload returned HTTP ${response.code()}.",
                 )
                 Result.failure(IllegalStateException(detail))
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Backend document upload failed: ${e.message}")
+            Log.w(TAG, "Storage document upload failed: ${e.message}")
             Result.failure(
-                IllegalStateException("Upload failed: ${e.message ?: "Unable to connect to Google Drive backend."}")
+                IllegalStateException("Upload failed: ${e.message ?: "Unable to connect to storage server."}")
             )
         }
     }
 
-    /**
-     * Streams PDF, Word (.docx), PowerPoint (.pptx), or Jupyter Notebook (.ipynb) content
-     * from the trusted backend into app-private cacheDir only (never shared external storage)
-     * for strictly in-app reading.
-     */
-    suspend fun streamDocumentToPrivateCache(
-        materialId: String,
-        fileNameHint: String = "",
-        mimeTypeHint: String = "",
+    private suspend fun downloadViaAppsScript(
+        driveFileId: String,
+        targetFile: File,
+        fallbackFileName: String,
+        fallbackMimeType: String,
     ): Result<StreamedDocument> = withContext(Dispatchers.IO) {
-        if (!isBackendConfigured()) {
-            return@withContext Result.failure(unconfiguredBackendError())
+        if (!isAppsScriptConfigured()) {
+            return@withContext Result.failure(
+                IllegalStateException(
+                    "This document is stored in Personal Google Drive. Paste the free Apps Script URL in Admin Settings to open it."
+                )
+            )
         }
         try {
-            val (bearer, appCheck) = getAuthHeaders()
-            val streamUrl = "${normalizedBaseUrl()}api/v1/materials/$materialId/stream"
-            val request = Request.Builder()
-                .url(streamUrl)
-                .header("Authorization", bearer)
-                .apply {
-                    if (appCheck.isNotBlank()) header("X-Firebase-AppCheck", appCheck)
-                }
-                .get()
-                .build()
-
+            val cleanId = driveFileId.removePrefix(PersonalDriveScriptTemplate.APPS_SCRIPT_DRIVE_PREFIX).trim()
+            val url = appendQueryParam(
+                rawConfiguredUrl(),
+                "action=download&fileId=${Uri.encode(cleanId)}",
+            )
+            val request = Request.Builder().url(url).get().build()
             okHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val reason = when (response.code) {
-                        401, 403 -> "Access denied by server authorization (${response.code})."
-                        404 -> "Document not found on private Drive storage (404)."
-                        else -> "Unable to stream document (HTTP ${response.code})."
-                    }
-                    return@withContext Result.failure(IllegalStateException(reason))
+                val bodyText = response.body?.string().orEmpty().trim()
+                if (!response.isSuccessful || !bodyText.startsWith("{")) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Unable to load document from Personal Google Drive (HTTP ${response.code}).")
+                    )
                 }
-                val body = response.body
-                    ?: return@withContext Result.failure(IllegalStateException("Empty document response stream."))
-
-                val responseMime = response.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
-                val dispositionFileName = response.header("Content-Disposition")
-                    ?.let { Regex("filename=\"?([^\";]+)\"?").find(it)?.groupValues?.getOrNull(1) }
-                    .orEmpty()
-                val resolvedFileName = dispositionFileName.ifBlank { fileNameHint }
-                val resolvedFormat = com.diplomastudyhub.core.model.DocumentFormat.detect(
-                    fileName = resolvedFileName,
-                    mimeType = responseMime.ifBlank { mimeTypeHint },
-                ) ?: com.diplomastudyhub.core.model.DocumentFormat.detectOrDefault(fileNameHint, mimeTypeHint)
-
-                val secureDir = File(context.cacheDir, "secure_doc_sessions").apply { mkdirs() }
-                val safeId = materialId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                val targetFile = File(secureDir, "session_${safeId}${resolvedFormat.extension}")
-                body.byteStream().use { input ->
-                    FileOutputStream(targetFile).use { output ->
-                        input.copyTo(output)
-                    }
+                val json = JSONObject(bodyText)
+                if (!json.optBoolean("ok", false)) {
+                    return@withContext Result.failure(
+                        IllegalStateException(json.optString("error", "Document not available in Personal Google Drive."))
+                    )
                 }
+                val b64 = json.optString("fileBase64", "")
+                if (b64.isBlank()) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Empty document returned from Personal Google Drive.")
+                    )
+                }
+                val decoded = Base64.decode(b64, Base64.DEFAULT)
+                targetFile.parentFile?.mkdirs()
+                FileOutputStream(targetFile).use { it.write(decoded) }
+                val resolvedName = json.optString("fileName", fallbackFileName).ifBlank { fallbackFileName }
+                val resolvedMime = json.optString("mimeType", fallbackMimeType).ifBlank { fallbackMimeType }
+                val resolvedFormat = DocumentFormat.detect(resolvedName, resolvedMime)
+                    ?: DocumentFormat.detectOrDefault(fallbackFileName, fallbackMimeType)
                 Result.success(
                     StreamedDocument(
                         file = targetFile,
                         format = resolvedFormat,
-                        fileName = resolvedFileName.ifBlank { "document${resolvedFormat.extension}" },
+                        fileName = resolvedName.ifBlank { "document${resolvedFormat.extension}" },
                         mimeType = resolvedFormat.primaryMimeType,
                     )
                 )
@@ -467,9 +679,135 @@ class BackendNetworkClient(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Document stream failed for $materialId: ${e.message}")
-            Result.failure(e)
+            Log.w(TAG, "Apps Script download failed: ${e.message}")
+            Result.failure(
+                IllegalStateException("Unable to load document from Personal Google Drive: ${e.message ?: "connection error"}")
+            )
         }
+    }
+
+    /**
+     * Streams PDF, Word (.docx), PowerPoint (.pptx), or Jupyter Notebook (.ipynb) content
+     * from Built-in Cloud Storage, Personal Google Drive (Apps Script), or custom HTTPS server
+     * into app-private cacheDir only (never shared external storage) for strictly in-app reading.
+     */
+    suspend fun streamDocumentToPrivateCache(
+        materialId: String,
+        fileNameHint: String = "",
+        mimeTypeHint: String = "",
+    ): Result<StreamedDocument> = withContext(Dispatchers.IO) {
+        val materialMeta = materialRepository?.getMaterialById(materialId)?.getOrNull()
+        val effectiveFileName = materialMeta?.fileName?.ifBlank { fileNameHint } ?: fileNameHint
+        val effectiveMimeType = materialMeta?.mimeType?.ifBlank { mimeTypeHint } ?: mimeTypeHint
+        val initialFormat = DocumentFormat.detectOrDefault(effectiveFileName, effectiveMimeType)
+        val secureDir = File(context.cacheDir, "secure_doc_sessions").apply { mkdirs() }
+        val safeId = materialId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        val targetFile = File(secureDir, "session_${safeId}${initialFormat.extension}")
+        val driveFileId = materialMeta?.driveFileId.orEmpty().trim()
+
+        // 1. Built-in Zero-Setup Cloud Vault (default — works out of the box with no external server)
+        if (driveFileId.startsWith(PersonalDriveScriptTemplate.FIRESTORE_VAULT_PREFIX)) {
+            val repo = materialRepository
+                ?: return@withContext Result.failure(IllegalStateException("Built-in cloud storage is unavailable."))
+            return@withContext repo.downloadDocumentChunksFromVault(materialId, targetFile).map { file ->
+                StreamedDocument(
+                    file = file,
+                    format = initialFormat,
+                    fileName = effectiveFileName.ifBlank { "document${initialFormat.extension}" },
+                    mimeType = initialFormat.primaryMimeType,
+                )
+            }
+        }
+
+        // 2. Optional Free Personal Google Drive via Google Apps Script
+        if (driveFileId.startsWith(PersonalDriveScriptTemplate.APPS_SCRIPT_DRIVE_PREFIX)) {
+            return@withContext downloadViaAppsScript(
+                driveFileId = driveFileId,
+                targetFile = targetFile,
+                fallbackFileName = effectiveFileName,
+                fallbackMimeType = effectiveMimeType,
+            )
+        }
+
+        // 3. Optional Custom HTTPS Storage Server (if explicitly configured)
+        if (isCustomBackendConfigured()) {
+            try {
+                val (bearer, appCheck) = getAuthHeaders()
+                val streamUrl = "${normalizedBaseUrl()}api/v1/materials/$materialId/stream"
+                val request = Request.Builder()
+                    .url(streamUrl)
+                    .header("Authorization", bearer)
+                    .apply {
+                        if (appCheck.isNotBlank()) header("X-Firebase-AppCheck", appCheck)
+                    }
+                    .get()
+                    .build()
+
+                okHttpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        val reason = when (response.code) {
+                            401, 403 -> "Access denied by server authorization (${response.code})."
+                            404 -> "Document not found on storage server (404)."
+                            else -> "Unable to load document (HTTP ${response.code})."
+                        }
+                        return@withContext Result.failure(IllegalStateException(reason))
+                    }
+                    val body = response.body
+                        ?: return@withContext Result.failure(IllegalStateException("Empty document response stream."))
+
+                    val responseMime = response.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
+                    val dispositionFileName = response.header("Content-Disposition")
+                        ?.let { Regex("filename=\"?([^\";]+)\"?").find(it)?.groupValues?.getOrNull(1) }
+                        .orEmpty()
+                    val resolvedFileName = dispositionFileName.ifBlank { effectiveFileName }
+                    val resolvedFormat = DocumentFormat.detect(
+                        fileName = resolvedFileName,
+                        mimeType = responseMime.ifBlank { effectiveMimeType },
+                    ) ?: initialFormat
+
+                    val finalFile = File(secureDir, "session_${safeId}${resolvedFormat.extension}")
+                    body.byteStream().use { input ->
+                        FileOutputStream(finalFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    return@withContext Result.success(
+                        StreamedDocument(
+                            file = finalFile,
+                            format = resolvedFormat,
+                            fileName = resolvedFileName.ifBlank { "document${resolvedFormat.extension}" },
+                            mimeType = resolvedFormat.primaryMimeType,
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Document stream failed for $materialId: ${e.message}")
+                return@withContext Result.failure(e)
+            }
+        }
+
+        // 4. Fallback: check built-in cloud vault chunks before returning a clean message
+        if (materialRepository != null) {
+            val fallback = materialRepository.downloadDocumentChunksFromVault(materialId, targetFile)
+            if (fallback.isSuccess) {
+                return@withContext fallback.map { file ->
+                    StreamedDocument(
+                        file = file,
+                        format = initialFormat,
+                        fileName = effectiveFileName.ifBlank { "document${initialFormat.extension}" },
+                        mimeType = initialFormat.primaryMimeType,
+                    )
+                }
+            }
+        }
+
+        Result.failure(
+            IllegalStateException(
+                "Document file could not be loaded. Re-upload this file or verify the optional Personal Drive link in Admin Settings."
+            )
+        )
     }
 
     suspend fun streamPdfToPrivateCache(materialId: String): Result<File> =
@@ -477,7 +815,7 @@ class BackendNetworkClient(
 
     suspend fun createStaffViaBackend(request: CreateStaffRequest): Result<CreateStaffResponse> =
         withContext(Dispatchers.IO) {
-            if (!isBackendConfigured()) {
+            if (!isCustomBackendConfigured()) {
                 return@withContext Result.failure(unconfiguredBackendError())
             }
             try {
@@ -501,8 +839,8 @@ class BackendNetworkClient(
 
     suspend fun dispatchNotificationViaBackend(request: NotificationDispatchRequest): Result<ApiStatusResponse> =
         withContext(Dispatchers.IO) {
-            if (!isBackendConfigured()) {
-                return@withContext Result.failure(unconfiguredBackendError())
+            if (!isCustomBackendConfigured()) {
+                return@withContext Result.success(ApiStatusResponse(ok = true, message = "Saved in-app notification."))
             }
             try {
                 val (bearer, appCheck) = getAuthHeaders()

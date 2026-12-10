@@ -858,3 +858,120 @@ test("Students can update own reading & active telemetry fields without role esc
   await assertSucceeds(adminDb.collection("users").get());
 });
 
+test("Built-in cloud vault binary chunks enforce parent material RBAC and clean rollback", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_UID).set(
+      validUserPayload(STAFF_UID, "staff@gmail.com", "STAFF", true)
+    );
+    await db.collection("staffAssignments").doc(STAFF_UID).set({
+      staffUid: STAFF_UID,
+      staffName: "Prof. Sharma",
+      staffEmail: "staff@gmail.com",
+      stateIds: [],
+      boardIds: [],
+      collegeIds: [],
+      branchIds: ["cse"],
+      canUploadAnyBranch: false,
+      canEditOwnPending: true,
+      canReplaceOwn: true,
+      active: true,
+      assignedBy: ADMIN_UID,
+      createdAt: pastDate(20000),
+      updatedAt: pastDate(20000),
+    });
+    await db.collection("users").doc(STUDENT_A_UID).set(
+      validUserPayload(STUDENT_A_UID, "studentA@gmail.com", "STUDENT", true)
+    );
+  });
+
+  const staffDb = testEnv
+    .authenticatedContext(STAFF_UID, { email: "staff@gmail.com", email_verified: true })
+    .firestore();
+  const studentDb = testEnv
+    .authenticatedContext(STUDENT_A_UID, { email: "studentA@gmail.com", email_verified: true })
+    .firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  const { createRequire } = require("node:module");
+  const rutRequire = createRequire(require.resolve("@firebase/rules-unit-testing"));
+  const compatFirebase = rutRequire("firebase/compat/app").default;
+  rutRequire("firebase/compat/firestore");
+  const pdfBytes = compatFirebase.firestore.Blob.fromUint8Array(new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52]));
+
+  // Staff creates PENDING material in assigned branch and writes binary chunk 0000
+  await assertSucceeds(
+    staffDb.collection("materials").doc("mat_vault_1").set({
+      ...validMaterialPayload(STAFF_UID, "PENDING", "cse"),
+      driveFileId: "firestore:mat_vault_1",
+    })
+  );
+  await assertSucceeds(
+    staffDb.collection("materials").doc("mat_vault_1").collection("chunks").doc("0000").set({
+      index: 0,
+      totalChunks: 1,
+      data: pdfBytes,
+      uploadedBy: STAFF_UID,
+    })
+  );
+
+  // Student CANNOT read chunks of PENDING material or write/delete chunks
+  await assertFails(
+    studentDb.collection("materials").doc("mat_vault_1").collection("chunks").doc("0000").get()
+  );
+  await assertFails(
+    studentDb.collection("materials").doc("mat_vault_1").collection("chunks").get()
+  );
+  await assertFails(
+    studentDb.collection("materials").doc("mat_vault_1").collection("chunks").doc("0001").set({
+      index: 1,
+      totalChunks: 2,
+      data: pdfBytes,
+      uploadedBy: STUDENT_A_UID,
+    })
+  );
+
+  // Super Admin approves material -> Student CAN now read binary chunks
+  await assertSucceeds(
+    adminDb.collection("materials").doc("mat_vault_1").update({
+      status: "PUBLISHED",
+      approvedBy: ADMIN_UID,
+      approvedAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    studentDb.collection("materials").doc("mat_vault_1").collection("chunks").get()
+  );
+
+  // Staff CANNOT overwrite or delete chunks after material is PUBLISHED
+  await assertFails(
+    staffDb.collection("materials").doc("mat_vault_1").collection("chunks").doc("0000").delete()
+  );
+
+  // Staff CAN roll back (delete) their own PENDING material + chunks if upload fails mid-way
+  await assertSucceeds(
+    staffDb.collection("materials").doc("mat_vault_rollback").set({
+      ...validMaterialPayload(STAFF_UID, "PENDING", "cse"),
+      driveFileId: "firestore:mat_vault_rollback",
+    })
+  );
+  await assertSucceeds(
+    staffDb.collection("materials").doc("mat_vault_rollback").collection("chunks").doc("0000").set({
+      index: 0,
+      totalChunks: 2,
+      data: pdfBytes,
+      uploadedBy: STAFF_UID,
+    })
+  );
+  await assertSucceeds(
+    staffDb.collection("materials").doc("mat_vault_rollback").collection("chunks").doc("0000").delete()
+  );
+  await assertSucceeds(
+    staffDb.collection("materials").doc("mat_vault_rollback").delete()
+  );
+});
+
+

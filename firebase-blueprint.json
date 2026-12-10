@@ -184,6 +184,18 @@
       },
       "required": ["title", "description", "category", "stateId", "boardId", "collegeId", "branchId", "branchName", "semester", "subjectId", "subjectName", "subjectCode", "visibilityScope", "driveFileId", "fileName", "fileSizeBytes", "mimeType", "uploadedBy", "publisherName", "uploadedAt", "status", "rejectionReason", "approvedBy", "viewCount", "updatedAt"]
     },
+    "MaterialChunk": {
+      "title": "MaterialChunk",
+      "description": "Binary document chunk stored in the built-in zero-setup cloud vault under a parent StudyMaterial.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "integer", "description": "Zero-based sequential chunk index" },
+        "totalChunks": { "type": "integer", "description": "Total chunk count for this document" },
+        "data": { "type": "string", "format": "byte", "description": "Raw Firestore Blob bytes (<= 600KB per chunk)" },
+        "uploadedBy": { "type": "string", "description": "Firebase Auth UID of the uploader" }
+      },
+      "required": ["index", "totalChunks", "data", "uploadedBy"]
+    },
     "StaffAssignment": {
       "title": "StaffAssignment",
       "description": "Super Admin-managed scope permissions for a Staff member.",
@@ -334,6 +346,10 @@
     "/materials/{materialId}": {
       "schema": { "$ref": "#/entities/StudyMaterial" },
       "description": "Educational PDF, Word, PowerPoint, and Jupyter Notebook study materials with approval workflow"
+    },
+    "/materials/{materialId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MaterialChunk" },
+      "description": "Binary chunks for zero-setup built-in cloud document storage inheriting parent material RBAC"
     },
     "/staffAssignments/{assignmentId}": {
       "schema": { "$ref": "#/entities/StaffAssignment" },

@@ -11,17 +11,24 @@ import com.diplomastudyhub.security.handleFirestoreError
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.Blob
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.min
 
 class MaterialRepository(
     private val db: FirebaseFirestore,
@@ -119,6 +126,8 @@ class MaterialRepository(
         }
     }
 
+    fun allocateMaterialId(): String = db.collection("materials").document().id
+
     suspend fun submitMaterial(
         title: String,
         description: String,
@@ -141,8 +150,13 @@ class MaterialRepository(
         mimeType: String = "application/pdf",
         publisherName: String,
         publishImmediatelyAsAdmin: Boolean = false,
+        preAllocatedId: String? = null,
     ): Result<String> {
-        val docRef = db.collection("materials").document()
+        val docRef = if (!preAllocatedId.isNullOrBlank()) {
+            db.collection("materials").document(preAllocatedId.trim())
+        } else {
+            db.collection("materials").document()
+        }
         val path = docRef.path
         return try {
             val uid = requireUserId()
@@ -291,10 +305,115 @@ class MaterialRepository(
         }
     }
 
+    /**
+     * Stores document bytes inside the built-in zero-setup Firestore vault (`materials/{id}/chunks`)
+     * in 600 KB binary Blob chunks protected by Firestore Security Rules matching parent material RBAC.
+     */
+    suspend fun uploadDocumentChunksToVault(
+        materialId: String,
+        bytes: ByteArray,
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        val path = "materials/$materialId/chunks"
+        try {
+            val uid = requireUserId()
+            if (bytes.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("Selected document is empty."))
+            }
+            if (bytes.size > MAX_VAULT_FILE_BYTES) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("Document exceeds the 25 MB built-in cloud storage limit.")
+                )
+            }
+            val totalChunks = ((bytes.size + VAULT_CHUNK_SIZE_BYTES - 1) / VAULT_CHUNK_SIZE_BYTES).coerceAtLeast(1)
+            val chunksCol = db.collection("materials").document(materialId).collection("chunks")
+            for (index in 0 until totalChunks) {
+                val start = index * VAULT_CHUNK_SIZE_BYTES
+                val end = min(start + VAULT_CHUNK_SIZE_BYTES, bytes.size)
+                val slice = bytes.copyOfRange(start, end)
+                val chunkId = String.format(java.util.Locale.US, "%04d", index)
+                val payload = mapOf(
+                    "index" to index,
+                    "totalChunks" to totalChunks,
+                    "data" to Blob.fromBytes(slice),
+                    "uploadedBy" to uid,
+                )
+                chunksCol.document(chunkId).set(payload).await()
+            }
+            Result.success(totalChunks)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Reassembles document bytes from the built-in Firestore cloud vault into app-private cache only.
+     */
+    suspend fun downloadDocumentChunksFromVault(
+        materialId: String,
+        targetFile: File,
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val path = "materials/$materialId/chunks"
+        try {
+            requireUserId()
+            val snapshot = db.collection("materials")
+                .document(materialId)
+                .collection("chunks")
+                .orderBy("index", Query.Direction.ASCENDING)
+                .get()
+                .await()
+
+            if (snapshot.isEmpty) {
+                return@withContext Result.failure(
+                    IllegalStateException("Document file data was not found in cloud storage.")
+                )
+            }
+
+            targetFile.parentFile?.mkdirs()
+            var expectedTotal = 0
+            FileOutputStream(targetFile).use { out ->
+                for (doc in snapshot.documents) {
+                    val total = (doc.getLong("totalChunks") ?: 0L).toInt()
+                    if (total > expectedTotal) expectedTotal = total
+                    val blob = doc.getBlob("data")
+                        ?: return@withContext Result.failure(
+                            IllegalStateException("Corrupted document chunk encountered in cloud storage.")
+                        )
+                    out.write(blob.toBytes())
+                }
+            }
+            if (expectedTotal > 0 && snapshot.size() < expectedTotal) {
+                targetFile.delete()
+                return@withContext Result.failure(
+                    IllegalStateException("Incomplete document upload detected. Please re-upload this document.")
+                )
+            }
+            Result.success(targetFile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteMaterial(materialId: String): Result<Unit> {
         val path = "materials/$materialId"
         return try {
             requireUserId()
+            // Clean up any built-in cloud vault chunks before deleting parent metadata
+            runCatching {
+                val chunks = db.collection("materials")
+                    .document(materialId)
+                    .collection("chunks")
+                    .get()
+                    .await()
+                for (doc in chunks.documents) {
+                    doc.reference.delete().await()
+                }
+            }
             db.collection("materials").document(materialId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -303,5 +422,10 @@ class MaterialRepository(
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
+    }
+
+    companion object {
+        const val VAULT_CHUNK_SIZE_BYTES = 600_000 // 600 KB per Firestore Blob chunk (< 1 MiB limit)
+        const val MAX_VAULT_FILE_BYTES = 25 * 1024 * 1024 // 25 MB max built-in cloud vault size
     }
 }

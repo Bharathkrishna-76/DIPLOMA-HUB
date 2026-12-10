@@ -401,4 +401,63 @@ class StaffAdminRepository(
             Result.failure(e)
         }
     }
+
+    /**
+     * Automatically initializes `appConfig/global` for Super Admin if missing, or repairs stale
+     * placeholder URLs (`example.com` / `your-cloud-run`) so Built-in Cloud Storage works out of the box.
+     */
+    suspend fun ensureAutoAppConfig(): Result<Pair<AppConfig, Boolean>> {
+        val path = "appConfig/global"
+        return try {
+            requireUserId()
+            val docRef = db.collection("appConfig").document("global")
+            val snap = docRef.get().await()
+            val current = if (snap.exists()) {
+                snap.toObject(AppConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } else {
+                null
+            }
+            val rawUrl = current?.backendBaseUrl.orEmpty().trim()
+            val lowerUrl = rawUrl.lowercase()
+            val isStalePlaceholder = lowerUrl.contains("example.com") || lowerUrl.contains("your-cloud-run")
+            val cleanUrl = if (isStalePlaceholder) "" else rawUrl
+            val needsWrite = current == null ||
+                isStalePlaceholder ||
+                (!current.driveConnected && cleanUrl.isBlank()) ||
+                current.adminDriveEmail != com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL
+
+            if (needsWrite) {
+                val base = current ?: AppConfig()
+                saveAppConfig(
+                    maintenanceMode = base.maintenanceMode,
+                    minAppVersionCode = base.minAppVersionCode,
+                    maxUploadSizeMb = base.maxUploadSizeMb.coerceIn(1, 100),
+                    backendBaseUrl = cleanUrl,
+                    announcementsEnabled = base.announcementsEnabled,
+                    adminDriveEmail = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
+                    driveConnected = true,
+                    driveRootFolderName = base.driveRootFolderName.ifBlank {
+                        com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER
+                    },
+                    githubRepo = base.githubRepo,
+                ).getOrThrow()
+                val updated = base.copy(
+                    backendBaseUrl = cleanUrl,
+                    adminDriveEmail = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
+                    driveConnected = true,
+                    driveRootFolderName = base.driveRootFolderName.ifBlank {
+                        com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER
+                    },
+                )
+                Result.success(updated to true)
+            } else {
+                Result.success(current to false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
 }

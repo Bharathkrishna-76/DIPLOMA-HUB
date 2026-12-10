@@ -407,6 +407,16 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidMaterialChunk(data) {
+      return data.keys().hasAll(['index', 'totalChunks', 'data', 'uploadedBy']) &&
+             data.keys().hasOnly(['index', 'totalChunks', 'data', 'uploadedBy']) &&
+             data.index is int && data.index >= 0 && data.index <= 200 &&
+             data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 200 &&
+             data.index < data.totalChunks &&
+             data.data is bytes && data.data.size() >= 1 && data.data.size() <= 750000 &&
+             isValidId(data.uploadedBy);
+    }
+
     // ==================== COLLECTIONS ====================
 
     // 1. Users (Strict PII isolation & anti-privilege-escalation)
@@ -596,7 +606,50 @@ service cloud.firestore {
         )
       );
 
-      allow delete: if isSuperAdmin() && isValidId(materialId);
+      allow delete: if isSignedIn() && isValidId(materialId) && (
+        isSuperAdmin() ||
+        (isActiveStaff() && existing().uploadedBy == request.auth.uid && existing().status == 'PENDING')
+      );
+
+      // 9b. Built-in Cloud Vault Binary Chunks (strictly inheriting parent material RBAC)
+      match /chunks/{chunkId} {
+        allow get: if isSignedIn() && isValidId(materialId) && isValidId(chunkId) &&
+                      exists(/databases/$(database)/documents/materials/$(materialId)) && (
+          get(/databases/$(database)/documents/materials/$(materialId)).data.status == 'PUBLISHED' ||
+          get(/databases/$(database)/documents/materials/$(materialId)).data.uploadedBy == request.auth.uid ||
+          isSuperAdmin()
+        );
+
+        allow list: if isSignedIn() && isValidId(materialId) &&
+                       exists(/databases/$(database)/documents/materials/$(materialId)) && (
+          get(/databases/$(database)/documents/materials/$(materialId)).data.status == 'PUBLISHED' ||
+          get(/databases/$(database)/documents/materials/$(materialId)).data.uploadedBy == request.auth.uid ||
+          isSuperAdmin()
+        );
+
+        allow create, update: if isSignedIn() && isValidId(materialId) && isValidId(chunkId) &&
+                                 isValidMaterialChunk(incoming()) &&
+                                 incoming().uploadedBy == request.auth.uid &&
+                                 exists(/databases/$(database)/documents/materials/$(materialId)) && (
+          isSuperAdmin() ||
+          (
+            isActiveStaff() &&
+            get(/databases/$(database)/documents/materials/$(materialId)).data.uploadedBy == request.auth.uid &&
+            get(/databases/$(database)/documents/materials/$(materialId)).data.status == 'PENDING' &&
+            hasStaffBranchScope(get(/databases/$(database)/documents/materials/$(materialId)).data.branchId)
+          )
+        );
+
+        allow delete: if isSignedIn() && isValidId(materialId) && isValidId(chunkId) && (
+          isSuperAdmin() ||
+          (
+            isActiveStaff() &&
+            exists(/databases/$(database)/documents/materials/$(materialId)) &&
+            get(/databases/$(database)/documents/materials/$(materialId)).data.uploadedBy == request.auth.uid &&
+            get(/databases/$(database)/documents/materials/$(materialId)).data.status == 'PENDING'
+          )
+        );
+      }
     }
 
     // 10. Staff Scope Assignments (Admin-managed; newly claiming verified Staff may create own initial scope from invite)

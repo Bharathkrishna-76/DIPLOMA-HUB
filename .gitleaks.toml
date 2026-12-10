@@ -1,0 +1,12 @@
+title = "Diploma Study Hub Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow public Android Firebase client config files and env example template"
+paths = [
+  '''^app/google-services\.json$''',
+  '''^firebase-applet-config\.json$''',
+  '''^\.env\.example$'''
+]

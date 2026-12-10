@@ -224,7 +224,7 @@ fun SecurePdfViewerScreen(
             val streamed = result.getOrElse { err ->
                 loadState = DocumentLoadState.Error(
                     err.message
-                        ?: "Unable to stream document from the secure backend. Verify your Cloud Run URL in Admin Settings."
+                        ?: "Unable to open document right now. Please check your internet connection and tap Retry."
                 )
                 return@LaunchedEffect
             }

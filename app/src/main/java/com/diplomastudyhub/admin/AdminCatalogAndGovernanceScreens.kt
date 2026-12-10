@@ -50,14 +50,20 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.diplomastudyhub.authentication.CatalogDropdownSelector
+import com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate
 import com.diplomastudyhub.core.model.AppConfig
 import com.diplomastudyhub.core.model.AppNotification
 import com.diplomastudyhub.core.model.AuditLogEntry
@@ -1429,6 +1435,8 @@ fun AdminSettingsTab(
     onConnectAdminDrive: (String, String) -> Unit,
     onVerifyAdminDrive: (String) -> Unit,
     onTestBackend: (String) -> Unit = {},
+    onRunAutoSetup: () -> Unit = {},
+    onSwitchToBuiltInCloud: () -> Unit = {},
     onSave: (Boolean, Int, Int, String, Boolean, String, String) -> Unit,
     themePreference: ThemePreference = ThemePreference.SYSTEM,
     accentPalette: AccentPalette = AccentPalette.AURORA,
@@ -1446,14 +1454,22 @@ fun AdminSettingsTab(
         com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER
     }
     var githubRepo by remember(config) { mutableStateOf(config.githubRepo) }
-    var showHttpsGuide by remember { mutableStateOf(false) }
+    var showPersonalDriveGuide by remember { mutableStateOf(false) }
+    var scriptCopied by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
-    val isDriveConnected = driveStatus?.connected ?: config.driveConnected
-    val isBackendConfigured = remember(backendUrl) {
+    val isAppsScriptLinked = remember(backendUrl) {
+        PersonalDriveScriptTemplate.isAppsScriptUrl(backendUrl)
+    }
+    val isBuiltInCloudActive = remember(backendUrl) {
         val clean = backendUrl.trim().lowercase()
-        (clean.startsWith("https://") || clean.startsWith("http://")) &&
-            !clean.contains("example.com") &&
-            !clean.contains("your-cloud-run")
+        clean.isBlank() || clean.contains("example.com") || clean.contains("your-cloud-run")
+    }
+    val storageStatusLabel = when {
+        isAppsScriptLinked -> "PERSONAL DRIVE"
+        isBuiltInCloudActive -> "CLOUD READY"
+        driveStatus?.connected ?: config.driveConnected -> "LINKED"
+        else -> "CUSTOM URL"
     }
 
     ResponsiveScreenContainer(maxContentWidth = 720.dp) { metrics ->
@@ -1469,7 +1485,7 @@ fun AdminSettingsTab(
                 ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Central Google Drive Storage", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Cloud Document Storage", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
             GlassSurfaceCard(contentPadding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1480,37 +1496,34 @@ fun AdminSettingsTab(
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = lockedDriveEmail,
+                                text = if (isBuiltInCloudActive) "Built-in Cloud Storage" else lockedDriveEmail,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "Drive Folder: $rootFolderName",
+                                text = "Folder Structure: $rootFolderName",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        ScopePill(if (isDriveConnected) "LINKED" else "NOT LINKED")
+                        ScopePill(storageStatusLabel)
                     }
-                    Text(
-                        text = "Auto-configured for all uploaders: every Staff & Admin upload (PDF, Word, PPTX, Notebook) saves only inside $lockedDriveEmail → $rootFolderName/.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (!isBackendConfigured) {
-                        Surface(
-                            color = AmberScale.S500.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = "Paste your deployed Cloud Run HTTPS URL once below, tap Save, then tap Link Drive with $lockedDriveEmail. All Staff & Students auto-sync automatically.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(12.dp),
-                            )
-                        }
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (isAppsScriptLinked) {
+                                "Personal Google Drive ($lockedDriveEmail) is active. Every Staff & Admin upload saves structure-wise under $rootFolderName/ — 100% free, no developer console required."
+                            } else {
+                                "Zero Setup Required: Staff uploads (PDF, Word, PPTX, Notebook) and in-app reading work immediately using Built-in Cloud Storage. Optionally link $lockedDriveEmail's personal Google Drive below for free."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(12.dp),
+                        )
                     }
                     if (driveStatus != null && driveStatus.quotaLimitBytes > 0L) {
                         Text(
@@ -1530,8 +1543,8 @@ fun AdminSettingsTab(
                         value = lockedDriveEmail,
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Locked Storage Drive Gmail") },
-                        supportingText = { Text("Fixed to $lockedDriveEmail • Root folder: $rootFolderName") },
+                        label = { Text("Super Admin Storage Account") },
+                        supportingText = { Text("Locked to $lockedDriveEmail • Root folder: $rootFolderName") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -1539,8 +1552,9 @@ fun AdminSettingsTab(
                     OutlinedTextField(
                         value = backendUrl,
                         onValueChange = { backendUrl = it },
-                        label = { Text("Backend HTTPS URL (Cloud Run)") },
-                        placeholder = { Text("https://diploma-study-hub-api-xxxx.run.app") },
+                        label = { Text("Optional Free Personal Drive URL") },
+                        placeholder = { Text("https://script.google.com/macros/s/.../exec") },
+                        supportingText = { Text("Leave blank to use Built-in Cloud Storage immediately (recommended).") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -1548,18 +1562,84 @@ fun AdminSettingsTab(
                             .testTag("admin_backend_url_input"),
                     )
 
+                    if (backendUrl.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                backendUrl = ""
+                                onSwitchToBuiltInCloud()
+                            },
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_switch_builtin_cloud_button"),
+                        ) {
+                            Text("Switch to Built-in Cloud (Zero Setup)", textAlign = TextAlign.Center)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onRunAutoSetup,
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_settings_auto_setup_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Run Full Auto-Setup (Cloud + Catalog)", textAlign = TextAlign.Center)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(
+                                    ClipData.newPlainText(
+                                        "DiplomaStudyHubDriveScript",
+                                        PersonalDriveScriptTemplate.APPS_SCRIPT_CODE,
+                                    )
+                                )
+                                scriptCopied = true
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_copy_drive_script_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (scriptCopied) Icons.Filled.CheckCircle else Icons.Filled.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (scriptCopied) "Script Copied! Paste in script.google.com" else "Copy Free Drive Script (Optional)",
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
                     TextButton(
-                        onClick = { showHttpsGuide = !showHttpsGuide },
+                        onClick = { showPersonalDriveGuide = !showPersonalDriveGuide },
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("admin_https_guide_toggle"),
                     ) {
                         Text(
-                            if (showHttpsGuide) "Hide HTTPS Setup Guide"
-                            else "Where do I get the HTTPS Drive link?",
+                            if (showPersonalDriveGuide) "Hide Free Personal Drive Steps"
+                            else "Optional: Link Personal Drive (Free — 3 Steps)",
                         )
                     }
-                    if (showHttpsGuide) {
+                    if (showPersonalDriveGuide) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             shape = RoundedCornerShape(12.dp),
@@ -1570,22 +1650,22 @@ fun AdminSettingsTab(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    text = "How to get your HTTPS Drive Backend Link:",
+                                    text = "Link Personal Google Drive ($lockedDriveEmail) — 100% Free:",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = "1. Deploy the /backend folder to Google Cloud Run (see docs/DEPLOYMENT.md). Cloud Run outputs your HTTPS URL (https://diploma-study-hub-api-xxxx.run.app).",
+                                    text = "1. Tap 'Copy Free Drive Script' above, then tap 'Open Apps Script' and sign in with $lockedDriveEmail.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = "2. In Google Cloud Console → Credentials → OAuth Client, add Authorized Redirect URI:\n<your-cloud-run-url>/api/v1/admin/drive/oauth-callback",
+                                    text = "2. Create a new project, paste the script, and tap Deploy → New deployment → Web app (Execute as: Me, Who has access: Anyone).",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = "3. Paste that HTTPS URL above, tap Save, then tap Link Drive and sign in with $lockedDriveEmail. All uploads automatically save under '$rootFolderName'.",
+                                    text = "3. Paste the Web app URL (https://script.google.com/macros/s/.../exec) above, tap Save, then tap Verify Storage. All uploads save structure-wise inside '$rootFolderName/'.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1601,7 +1681,7 @@ fun AdminSettingsTab(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 GradientButton(
-                                    text = if (isDriveConnected) "Re-link Drive" else "Link Drive",
+                                    text = if (isAppsScriptLinked) "Open Apps Script" else "Link Personal Drive",
                                     enabled = !isBusy,
                                     onClick = { onConnectAdminDrive(lockedDriveEmail, backendUrl) },
                                     modifier = Modifier
@@ -1617,7 +1697,7 @@ fun AdminSettingsTab(
                                         .heightIn(min = 48.dp)
                                         .testTag("admin_verify_drive_button"),
                                 ) {
-                                    Text("Verify Drive", textAlign = TextAlign.Center)
+                                    Text("Verify Storage", textAlign = TextAlign.Center)
                                 }
                                 OutlinedButton(
                                     onClick = { onTestBackend(backendUrl) },
@@ -1628,7 +1708,7 @@ fun AdminSettingsTab(
                                         .heightIn(min = 48.dp)
                                         .testTag("admin_test_backend_button"),
                                 ) {
-                                    Text("Test Server", textAlign = TextAlign.Center)
+                                    Text("Test Connection", textAlign = TextAlign.Center)
                                 }
                             }
                         } else {
@@ -1638,7 +1718,7 @@ fun AdminSettingsTab(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     GradientButton(
-                                        text = if (isDriveConnected) "Re-link Drive" else "Link Drive",
+                                        text = if (isAppsScriptLinked) "Open Apps Script" else "Link Personal Drive",
                                         enabled = !isBusy,
                                         onClick = { onConnectAdminDrive(lockedDriveEmail, backendUrl) },
                                         modifier = Modifier
@@ -1654,7 +1734,7 @@ fun AdminSettingsTab(
                                             .heightIn(min = 48.dp)
                                             .testTag("admin_verify_drive_button"),
                                     ) {
-                                        Text("Verify Drive", textAlign = TextAlign.Center)
+                                        Text("Verify Storage", textAlign = TextAlign.Center)
                                     }
                                 }
                                 OutlinedButton(
@@ -1666,7 +1746,7 @@ fun AdminSettingsTab(
                                         .heightIn(min = 48.dp)
                                         .testTag("admin_test_backend_button"),
                                 ) {
-                                    Text("Test Backend Server", textAlign = TextAlign.Center)
+                                    Text("Test Storage Connection", textAlign = TextAlign.Center)
                                 }
                             }
                         }

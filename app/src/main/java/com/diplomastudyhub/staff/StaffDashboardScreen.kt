@@ -531,7 +531,7 @@ fun StaffDashboardScreen(
                                             fontWeight = FontWeight.Bold,
                                         )
                                         Text(
-                                            text = "1. Upload to Central Drive → 2. Super Admin Reviews & Approves → 3. Published to All Students",
+                                            text = "1. Upload to Cloud Storage → 2. Super Admin Reviews & Approves → 3. Published to All Students",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )

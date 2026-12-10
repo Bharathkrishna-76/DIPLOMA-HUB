@@ -199,6 +199,7 @@ fun AdminDashboardScreen(
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
     val appConfig by viewModel.appConfig.collectAsStateWithLifecycle()
     val driveStatus by viewModel.driveStatus.collectAsStateWithLifecycle()
+    val autoSetupState by viewModel.autoSetupState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val isMessageError by viewModel.isMessageError.collectAsStateWithLifecycle()
@@ -539,8 +540,19 @@ fun AdminDashboardScreen(
 
                             item {
                                 val targetAdminEmail = appConfig.adminDriveEmail.ifBlank { adminUser.email }
-                                val connected = driveStatus?.connected ?: appConfig.driveConnected
-                                GlassSurfaceCard(contentPadding = 16.dp) {
+                                val isAppsScriptLinked = com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.isAppsScriptUrl(
+                                    appConfig.backendBaseUrl
+                                )
+                                val statusPill = when {
+                                    autoSetupState.isRunning -> "AUTO-SETUP..."
+                                    autoSetupState.errorMessage != null -> "RETRY SETUP"
+                                    isAppsScriptLinked -> "PERSONAL DRIVE"
+                                    else -> "AUTO-SETUP READY"
+                                }
+                                GlassSurfaceCard(
+                                    contentPadding = 16.dp,
+                                    modifier = Modifier.testTag("admin_auto_setup_card"),
+                                ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -548,31 +560,52 @@ fun AdminDashboardScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Text(
-                                                text = "Google Drive",
+                                                text = "Auto-Setup & Cloud Storage",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 modifier = Modifier.weight(1f),
                                             )
                                             Spacer(Modifier.width(8.dp))
-                                            ScopePill(if (connected) "LINKED" else "NOT LINKED")
+                                            ScopePill(statusPill)
                                         }
                                         Text(
-                                            text = targetAdminEmail,
+                                            text = if (autoSetupState.isRunning) {
+                                                autoSetupState.summary
+                                            } else if (isAppsScriptLinked) {
+                                                "Personal Google Drive ($targetAdminEmail) active • ${branches.size} Branches • ${semesters.size} Semesters • ${subjects.size} Subjects • ${categories.size} Categories"
+                                            } else {
+                                                "Built-in Cloud Storage active (zero console setup) • ${branches.size} Branches • ${semesters.size} Semesters • ${subjects.size} Subjects • ${categories.size} Categories"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
-                                        OutlinedButton(
-                                            onClick = { activeSection = AdminSection.SETTINGS },
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            Text(if (connected) "Manage Drive" else "Connect Drive")
+                                            OutlinedButton(
+                                                onClick = viewModel::runAutoSetupNow,
+                                                enabled = !isBusy && !autoSetupState.isRunning,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_auto_setup_button"),
+                                            ) {
+                                                Text(if (autoSetupState.isRunning) "Setting up..." else "Run Auto-Setup")
+                                            }
+                                            OutlinedButton(
+                                                onClick = { activeSection = AdminSection.SETTINGS },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.heightIn(min = 48.dp),
+                                            ) {
+                                                Text("Storage Settings")
+                                            }
                                         }
                                     }
                                 }
                             }
 
-                            if (branches.isEmpty()) {
+                            if (branches.isEmpty() && !autoSetupState.isRunning) {
                                 item {
                                     GradientHeroCard(shape = RoundedCornerShape(20.dp)) {
                                         Column(
@@ -580,23 +613,23 @@ fun AdminDashboardScreen(
                                             verticalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
                                             Text(
-                                                text = "Setup Starter Catalog",
+                                                text = "Finish Starter Catalog Setup",
                                                 style = MaterialTheme.typography.titleMedium,
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color.White,
                                             )
                                             Text(
-                                                text = "Seed branches, semesters, and core subjects.",
+                                                text = "Automatically populate branches, semesters, subjects, and categories.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = Color.White.copy(alpha = 0.88f),
                                             )
                                             GradientButton(
-                                                text = "Setup Catalog",
+                                                text = "Run Auto-Setup",
                                                 icon = Icons.Filled.AutoFixHigh,
                                                 isLoading = isBusy,
                                                 loadingText = "Setting up...",
                                                 enabled = !isBusy,
-                                                onClick = viewModel::bootstrapIndiaCatalog,
+                                                onClick = viewModel::runAutoSetupNow,
                                                 brush = Brush.horizontalGradient(listOf(Color(0xFF1E1B4B), Color(0xFF312E81))),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -822,6 +855,8 @@ fun AdminDashboardScreen(
                     onTestBackend = { currentBackendUrl ->
                         viewModel.testBackendConnection(currentBackendUrl)
                     },
+                    onRunAutoSetup = viewModel::runAutoSetupNow,
+                    onSwitchToBuiltInCloud = viewModel::switchToBuiltInCloudAuto,
                     onSave = viewModel::saveAppSettings,
                     themePreference = themePreference,
                     accentPalette = accentPalette,

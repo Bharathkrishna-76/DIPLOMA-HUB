@@ -90,13 +90,16 @@ jobs:
           fi
 
   backend-authz-tests:
-    name: Backend Authorization & PDF Validation Tests
+    name: Backend Build, Authorization & PDF Validation Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
+      - name: Typecheck & Build Backend TypeScript
+        working-directory: backend
+        run: npm install --no-audit --no-fund && npm run build
       - run: node --test backend/tests/authz.test.js
 
   firestore-rules-tests:

@@ -401,4 +401,57 @@ class SecurityAndCatalogUnitTest {
         assertTrue(GmailVerifier.validateGmail(".leadingdot@gmail.com") is GmailValidationResult.Invalid)
         assertTrue(GmailVerifier.validateGmail("trailingdot.@gmail.com") is GmailValidationResult.Invalid)
     }
+
+    @Test
+    fun personalDriveScriptTemplateBuildsStructuredPathAndLocksAdminEmail() {
+        val folderPath = com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.buildStructuredFolderPath(
+            collegeName = "Govt Polytechnic",
+            branchName = "Computer Science",
+            semester = 3,
+            subjectName = "DBMS",
+            category = "NOTES",
+        )
+        assertEquals(
+            "Diploma Study Hub / Govt Polytechnic / Computer Science / Semester 3 / DBMS / NOTES",
+            folderPath,
+        )
+        assertTrue(
+            com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.isAppsScriptUrl(
+                "https://script.google.com/macros/s/AKfycbxSampleId123/exec"
+            )
+        )
+        assertFalse(
+            com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.isAppsScriptUrl(
+                "https://evil.example.com/macros/s/123/exec"
+            )
+        )
+        assertFalse(com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.isAppsScriptUrl(""))
+        assertTrue(
+            com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.APPS_SCRIPT_CODE.contains(
+                "echo.cloud76@gmail.com"
+            )
+        )
+        assertTrue(
+            com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.APPS_SCRIPT_CODE.contains(
+                "Diploma Study Hub"
+            )
+        )
+    }
+
+    @Test
+    fun autoSetupDefaultsAndResultCountersAreReadyOutOfTheBox() {
+        val defaultConfig = com.diplomastudyhub.core.model.AppConfig()
+        assertTrue(defaultConfig.driveConnected)
+        assertEquals("echo.cloud76@gmail.com", defaultConfig.adminDriveEmail)
+        assertEquals("Diploma Study Hub", defaultConfig.driveRootFolderName)
+        assertEquals("", defaultConfig.backendBaseUrl)
+
+        val result = com.diplomastudyhub.data.repository.AcademicCatalogRepository.AutoSetupCatalogResult(
+            branchesAdded = 10,
+            semestersAdded = 6,
+            subjectsAdded = 20,
+            categoriesAdded = 6,
+        )
+        assertEquals(42, result.totalAdded)
+    }
 }

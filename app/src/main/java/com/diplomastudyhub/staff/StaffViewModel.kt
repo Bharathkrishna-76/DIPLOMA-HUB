@@ -264,6 +264,81 @@ class StaffViewModel(
 
         viewModelScope.launch {
             _isUploading.value = true
+
+            if (backendClient.isBuiltInVaultActive()) {
+                val bytesResult = backendClient.readSelectedDocumentBytes(selectedPdf.uri)
+                val bytes = bytesResult.getOrElse { err ->
+                    _isUploading.value = false
+                    _statusMessage.value = err.message ?: "Unable to read the selected document."
+                    return@launch
+                }
+                val allocatedId = materialRepository.allocateMaterialId()
+                val folderPath = com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.buildStructuredFolderPath(
+                    stateName = stateName,
+                    boardName = boardName,
+                    collegeName = collegeName,
+                    branchName = branchName,
+                    semester = semester,
+                    subjectName = cleanSubjectName,
+                    category = cleanCategory,
+                )
+                val metaResult = materialRepository.submitMaterial(
+                    title = title,
+                    description = description,
+                    category = cleanCategory,
+                    stateId = stateId,
+                    boardId = boardId,
+                    collegeId = collegeId,
+                    branchId = branchId,
+                    branchName = branchName,
+                    semester = semester,
+                    subjectId = resolvedSubjectId,
+                    subjectName = cleanSubjectName,
+                    subjectCode = resolvedSubjectCode,
+                    visibilityScope = visibilityScope,
+                    driveFileId = "${com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.FIRESTORE_VAULT_PREFIX}$allocatedId",
+                    driveOwnerEmail = expectedAdminDrive,
+                    driveFolderPath = folderPath,
+                    fileName = selectedPdf.fileName,
+                    fileSizeBytes = bytes.size.toLong(),
+                    mimeType = resolvedFormat.primaryMimeType,
+                    publisherName = user.displayName.ifBlank { user.email },
+                    publishImmediatelyAsAdmin = isSuperAdmin,
+                    preAllocatedId = allocatedId,
+                )
+                metaResult.onFailure { err ->
+                    _isUploading.value = false
+                    _statusMessage.value = err.message ?: "Unable to create document record."
+                    return@launch
+                }
+
+                val chunkResult = materialRepository.uploadDocumentChunksToVault(allocatedId, bytes)
+                if (chunkResult.isFailure) {
+                    // Roll back metadata doc so no unreadable entry stays behind
+                    materialRepository.deleteMaterial(allocatedId)
+                    _isUploading.value = false
+                    _statusMessage.value = chunkResult.exceptionOrNull()?.message
+                        ?: "Upload failed while saving to Built-in Cloud Storage. Please retry."
+                    return@launch
+                }
+
+                _isUploading.value = false
+                staffAdminRepository.appendAuditLog(
+                    actorRole = user.parsedRole,
+                    action = if (isSuperAdmin) "ADMIN_PUBLISH_MATERIAL" else "STAFF_SUBMIT_MATERIAL",
+                    targetType = "material",
+                    targetId = allocatedId,
+                    summary = "Uploaded ${resolvedFormat.badge} '${title.trim()}' [$cleanCategory] to Built-in Cloud Storage ($folderPath)",
+                )
+                _statusMessage.value = if (isSuperAdmin) {
+                    "Saved ${resolvedFormat.badge} to Built-in Cloud Storage and published."
+                } else {
+                    "Saved ${resolvedFormat.badge} to Built-in Cloud Storage for Super Admin approval."
+                }
+                onComplete()
+                return@launch
+            }
+
             val uploadResult = backendClient.uploadPdfToBackend(
                 fileUri = selectedPdf.uri,
                 fileName = selectedPdf.fileName,
@@ -286,13 +361,13 @@ class StaffViewModel(
             uploadResult.onFailure { err ->
                 _isUploading.value = false
                 _statusMessage.value = err.message
-                    ?: "Upload failed. Ensure central Google Drive ($expectedAdminDrive) is linked in Admin Settings."
+                    ?: "Upload failed. Check your internet connection or Personal Drive URL in Admin Settings."
                 return@launch
             }
 
             val driveResp = uploadResult.getOrThrow()
             val resolvedOwnerEmail = driveResp.driveOwnerEmail.trim().lowercase().ifBlank { expectedAdminDrive }
-            // Defense-in-depth: confirm backend stored the document in echo.cloud76@gmail.com Drive only
+            // Defense-in-depth: confirm destination Drive matches echo.cloud76@gmail.com only
             if (driveResp.driveOwnerEmail.isNotBlank() && resolvedOwnerEmail != expectedAdminDrive) {
                 _isUploading.value = false
                 _statusMessage.value =

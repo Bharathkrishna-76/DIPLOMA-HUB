@@ -217,9 +217,7 @@ private fun AuthenticatedWorkspace(
     val appConfig by appConfigFlow.collectAsStateWithLifecycle(initialValue = com.diplomastudyhub.core.model.AppConfig())
 
     LaunchedEffect(appConfig.backendBaseUrl) {
-        if (appConfig.backendBaseUrl.isNotBlank()) {
-            container.dynamicBackendBaseUrl = appConfig.backendBaseUrl
-        }
+        container.dynamicBackendBaseUrl = appConfig.backendBaseUrl.trim()
     }
 
     val handleSignOut: () -> Unit = {

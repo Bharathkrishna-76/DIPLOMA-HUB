@@ -182,7 +182,7 @@ data class AppConfig(
     val backendBaseUrl: String = "",
     val announcementsEnabled: Boolean = true,
     val adminDriveEmail: String = DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
-    val driveConnected: Boolean = false,
+    val driveConnected: Boolean = true,
     val driveRootFolderName: String = DocumentFormat.APP_DRIVE_ROOT_FOLDER,
     val githubRepo: String = "",
     val updatedBy: String = "",

@@ -31,19 +31,20 @@ class AppContainer(context: Context) {
     val preferencesDataStore: PreferencesDataStore = PreferencesDataStore(appContext)
     val studyCompanionStore: StudyCompanionStore = StudyCompanionStore(appContext)
 
-    val backendClient: BackendNetworkClient = BackendNetworkClient(
-        context = appContext,
-        baseUrlProvider = { dynamicBackendBaseUrl },
-    )
-
-    val releaseUpdater: GitHubReleaseUpdater = GitHubReleaseUpdater(appContext)
-
     val userRepository: UserRepository = UserRepository(firestore)
     val catalogRepository: AcademicCatalogRepository = AcademicCatalogRepository(firestore)
     val materialRepository: MaterialRepository = MaterialRepository(
         db = firestore,
         cachedMaterialDao = roomDatabase.cachedMaterialDao(),
     )
+
+    val backendClient: BackendNetworkClient = BackendNetworkClient(
+        context = appContext,
+        baseUrlProvider = { dynamicBackendBaseUrl },
+        materialRepository = materialRepository,
+    )
+
+    val releaseUpdater: GitHubReleaseUpdater = GitHubReleaseUpdater(appContext)
     val bookmarkRepository: BookmarkRepository = BookmarkRepository(
         db = firestore,
         cachedBookmarkDao = roomDatabase.cachedBookmarkDao(),
