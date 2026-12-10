@@ -192,6 +192,28 @@ class StaffAdminRepository(
         }
     }
 
+    suspend fun updateStaffInviteBranches(
+        normalizedGmail: String,
+        branchIds: List<String>,
+    ): Result<Unit> {
+        val path = "staffInvites/$normalizedGmail"
+        return try {
+            requireUserId()
+            db.collection("staffInvites").document(normalizedGmail).update(
+                mapOf(
+                    "branchIds" to branchIds.take(30),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     fun observeActiveNotifications(): Flow<List<AppNotification>> =
         db.collection("notifications")
             .whereEqualTo("active", true)
@@ -244,6 +266,20 @@ class StaffAdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteNotification(notificationId: String): Result<Unit> {
+        val path = "notifications/$notificationId"
+        return try {
+            requireUserId()
+            db.collection("notifications").document(notificationId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -326,9 +362,9 @@ class StaffAdminRepository(
         maxUploadSizeMb: Int,
         backendBaseUrl: String,
         announcementsEnabled: Boolean,
-        adminDriveEmail: String = "echo.cloud76@gmail.com",
+        adminDriveEmail: String = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
         driveConnected: Boolean = false,
-        driveRootFolderName: String = "DiplomaStudyHub",
+        driveRootFolderName: String = com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER,
         githubRepo: String = "",
     ): Result<Unit> {
         val path = "appConfig/global"
@@ -341,9 +377,11 @@ class StaffAdminRepository(
                     "maxUploadSizeMb" to maxUploadSizeMb.coerceIn(1, 100),
                     "backendBaseUrl" to backendBaseUrl.trim().take(300),
                     "announcementsEnabled" to announcementsEnabled,
-                    "adminDriveEmail" to adminDriveEmail.trim().lowercase().ifBlank { "echo.cloud76@gmail.com" }.take(200),
+                    "adminDriveEmail" to com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
                     "driveConnected" to driveConnected,
-                    "driveRootFolderName" to driveRootFolderName.trim().ifBlank { "DiplomaStudyHub" }.take(120),
+                    "driveRootFolderName" to driveRootFolderName.trim().ifBlank {
+                        com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER
+                    }.take(120),
                     "githubRepo" to githubRepo.trim().take(160),
                     "updatedBy" to adminUid,
                     "updatedAt" to FieldValue.serverTimestamp(),

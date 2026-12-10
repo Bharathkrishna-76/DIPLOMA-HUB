@@ -40,6 +40,7 @@ data class DriveUploadResponse(
     val folderPath: String = "",
     val driveOwnerEmail: String = "",
     val fileName: String = "",
+    val mimeType: String = "application/pdf",
     val fileSizeBytes: Long = 0L,
     val message: String = "",
 )
@@ -47,14 +48,21 @@ data class DriveUploadResponse(
 @JsonClass(generateAdapter = true)
 data class AdminDriveStatusResponse(
     val connected: Boolean = false,
-    val expectedAdminEmail: String = "echo.cloud76@gmail.com",
+    val expectedAdminEmail: String = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
     val linkedEmail: String = "",
     val linkedDisplayName: String = "",
     val matchesExpectedAdmin: Boolean = false,
-    val rootFolderName: String = "DiplomaStudyHub",
+    val rootFolderName: String = com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER,
     val quotaUsedBytes: Long = 0L,
     val quotaLimitBytes: Long = 0L,
     val message: String = "",
+)
+
+data class StreamedDocument(
+    val file: File,
+    val format: com.diplomastudyhub.core.model.DocumentFormat,
+    val fileName: String,
+    val mimeType: String,
 )
 
 @JsonClass(generateAdapter = true)
@@ -329,6 +337,7 @@ class BackendNetworkClient(
     suspend fun uploadPdfToBackend(
         fileUri: Uri,
         fileName: String,
+        mimeType: String? = null,
         stateId: String = "",
         stateName: String,
         boardId: String = "",
@@ -349,8 +358,9 @@ class BackendNetworkClient(
         try {
             val (bearer, appCheck) = getAuthHeaders()
             val bytes = context.contentResolver.openInputStream(fileUri)?.use { it.readBytes() }
-                ?: return@withContext Result.failure(IllegalArgumentException("Unable to read selected PDF file."))
-            val fileBody = bytes.toRequestBody("application/pdf".toMediaType())
+                ?: return@withContext Result.failure(IllegalArgumentException("Unable to read selected document."))
+            val resolvedFormat = com.diplomastudyhub.core.model.DocumentFormat.detectOrDefault(fileName, mimeType)
+            val fileBody = bytes.toRequestBody(resolvedFormat.primaryMimeType.toMediaType())
             val filePart = MultipartBody.Part.createFormData("file", fileName, fileBody)
             val textType = "text/plain".toMediaType()
             val response = createApi().uploadMaterialPdf(
@@ -376,14 +386,14 @@ class BackendNetworkClient(
             } else {
                 val detail = extractErrorMessage(
                     response,
-                    "Backend upload returned HTTP ${response.code()}. Ensure Super Admin Google Drive is linked in Admin Settings.",
+                    "Backend upload returned HTTP ${response.code()}. Ensure central Drive (${com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL}) is linked in Admin Settings.",
                 )
                 Result.failure(IllegalStateException(detail))
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Backend PDF upload failed: ${e.message}")
+            Log.w(TAG, "Backend document upload failed: ${e.message}")
             Result.failure(
                 IllegalStateException("Upload failed: ${e.message ?: "Unable to connect to Google Drive backend."}")
             )
@@ -391,10 +401,15 @@ class BackendNetworkClient(
     }
 
     /**
-     * Streams PDF content from the trusted backend into app-private cacheDir only
-     * (never shared external storage) for in-app PdfRenderer viewing.
+     * Streams PDF, Word (.docx), PowerPoint (.pptx), or Jupyter Notebook (.ipynb) content
+     * from the trusted backend into app-private cacheDir only (never shared external storage)
+     * for strictly in-app reading.
      */
-    suspend fun streamPdfToPrivateCache(materialId: String): Result<File> = withContext(Dispatchers.IO) {
+    suspend fun streamDocumentToPrivateCache(
+        materialId: String,
+        fileNameHint: String = "",
+        mimeTypeHint: String = "",
+    ): Result<StreamedDocument> = withContext(Dispatchers.IO) {
         if (!isBackendConfigured()) {
             return@withContext Result.failure(unconfiguredBackendError())
         }
@@ -414,30 +429,51 @@ class BackendNetworkClient(
                 if (!response.isSuccessful) {
                     val reason = when (response.code) {
                         401, 403 -> "Access denied by server authorization (${response.code})."
-                        404 -> "Document PDF not found on private Drive storage (404)."
+                        404 -> "Document not found on private Drive storage (404)."
                         else -> "Unable to stream document (HTTP ${response.code})."
                     }
                     return@withContext Result.failure(IllegalStateException(reason))
                 }
                 val body = response.body
-                    ?: return@withContext Result.failure(IllegalStateException("Empty PDF response stream."))
+                    ?: return@withContext Result.failure(IllegalStateException("Empty document response stream."))
 
-                val secureDir = File(context.cacheDir, "secure_pdf_sessions").apply { mkdirs() }
-                val targetFile = File(secureDir, "session_${materialId.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.pdf")
+                val responseMime = response.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
+                val dispositionFileName = response.header("Content-Disposition")
+                    ?.let { Regex("filename=\"?([^\";]+)\"?").find(it)?.groupValues?.getOrNull(1) }
+                    .orEmpty()
+                val resolvedFileName = dispositionFileName.ifBlank { fileNameHint }
+                val resolvedFormat = com.diplomastudyhub.core.model.DocumentFormat.detect(
+                    fileName = resolvedFileName,
+                    mimeType = responseMime.ifBlank { mimeTypeHint },
+                ) ?: com.diplomastudyhub.core.model.DocumentFormat.detectOrDefault(fileNameHint, mimeTypeHint)
+
+                val secureDir = File(context.cacheDir, "secure_doc_sessions").apply { mkdirs() }
+                val safeId = materialId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                val targetFile = File(secureDir, "session_${safeId}${resolvedFormat.extension}")
                 body.byteStream().use { input ->
                     FileOutputStream(targetFile).use { output ->
                         input.copyTo(output)
                     }
                 }
-                Result.success(targetFile)
+                Result.success(
+                    StreamedDocument(
+                        file = targetFile,
+                        format = resolvedFormat,
+                        fileName = resolvedFileName.ifBlank { "document${resolvedFormat.extension}" },
+                        mimeType = resolvedFormat.primaryMimeType,
+                    )
+                )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "PDF stream failed for $materialId: ${e.message}")
+            Log.w(TAG, "Document stream failed for $materialId: ${e.message}")
             Result.failure(e)
         }
     }
+
+    suspend fun streamPdfToPrivateCache(materialId: String): Result<File> =
+        streamDocumentToPrivateCache(materialId).map { it.file }
 
     suspend fun createStaffViaBackend(request: CreateStaffRequest): Result<CreateStaffResponse> =
         withContext(Dispatchers.IO) {

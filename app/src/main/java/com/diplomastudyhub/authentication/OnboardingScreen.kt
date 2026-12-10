@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import com.diplomastudyhub.core.model.BoardEntity
 import com.diplomastudyhub.core.model.BranchEntity
 import com.diplomastudyhub.core.model.CollegeEntity
+import com.diplomastudyhub.core.model.SemesterEntity
 import com.diplomastudyhub.core.model.StateEntity
 import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.theme.EmeraldScale
@@ -108,6 +109,7 @@ fun OnboardingScreen(
             semester: Int,
         ) -> Unit
     )? = null,
+    semesters: List<SemesterEntity> = emptyList(),
 ) {
     val gradients = LocalDesignGradients.current
     val context = LocalContext.current
@@ -141,7 +143,12 @@ fun OnboardingScreen(
     var collegeName by remember(userProfile.collegeName) { mutableStateOf(userProfile.collegeName) }
     var selectedBranchId by remember(userProfile.branchId) { mutableStateOf(userProfile.branchId) }
     var courseName by remember(userProfile.courseName) { mutableStateOf(userProfile.courseName) }
-    var selectedSemester by remember(userProfile.semester) { mutableIntStateOf(userProfile.semester.coerceIn(1, 6)) }
+    val semesterNumbers = remember(semesters) {
+        semesters.map { it.number }.filter { it in 1..8 }.distinct().sorted().ifEmpty { (1..6).toList() }
+    }
+    var selectedSemester by remember(userProfile.semester, semesterNumbers) {
+        mutableIntStateOf(userProfile.semester.takeIf { it in semesterNumbers } ?: semesterNumbers.first())
+    }
     var localValidationError by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
@@ -334,7 +341,7 @@ fun OnboardingScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                (1..6).forEach { sem ->
+                                semesterNumbers.forEach { sem ->
                                     FilterChip(
                                         selected = selectedSemester == sem,
                                         onClick = { selectedSemester = sem },

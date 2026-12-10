@@ -168,3 +168,41 @@ test('Central Google Drive storage enforces exact Super Admin Gmail ownership', 
   assert.equal(isAdminDriveOwnerMatch('staff.member@gmail.com', 'echo.cloud76@gmail.com'), false);
   assert.equal(isAdminDriveOwnerMatch('', 'echo.cloud76@gmail.com'), false);
 });
+
+function validateDocumentPayload(buffer, fileName, mimeType, maxBytes) {
+  const lower = (fileName ?? '').toLowerCase();
+  const ext = lower.endsWith('.pdf')
+    ? '.pdf'
+    : lower.endsWith('.docx')
+      ? '.docx'
+      : lower.endsWith('.pptx')
+        ? '.pptx'
+        : lower.endsWith('.ipynb')
+          ? '.ipynb'
+          : null;
+  if (!ext || !buffer || buffer.length < 4 || buffer.length > maxBytes) return { valid: false };
+  if (ext === '.pdf') return { valid: buffer.subarray(0, 5).equals(PDF_MAGIC) };
+  if (ext === '.docx' || ext === '.pptx') {
+    return { valid: buffer.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) };
+  }
+  try {
+    const parsed = JSON.parse(buffer.toString('utf8'));
+    return { valid: Array.isArray(parsed.cells) };
+  } catch {
+    return { valid: false };
+  }
+}
+
+test('Multi-format document validator accepts PDF, DOCX, PPTX, IPYNB and rejects invalid payloads', () => {
+  const zipHeader = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+  const validNotebook = Buffer.from(JSON.stringify({ nbformat: 4, cells: [] }), 'utf8');
+  const badNotebook = Buffer.from('{"notCells": true}', 'utf8');
+  const fakeExe = Buffer.from('MZ\x90\x00exe', 'ascii');
+
+  assert.equal(validateDocumentPayload(zipHeader, 'lecture.docx', '', 1024 * 1024).valid, true);
+  assert.equal(validateDocumentPayload(zipHeader, 'slides.pptx', '', 1024 * 1024).valid, true);
+  assert.equal(validateDocumentPayload(validNotebook, 'lab1.ipynb', 'application/json', 1024 * 1024).valid, true);
+  assert.equal(validateDocumentPayload(badNotebook, 'lab1.ipynb', 'application/json', 1024 * 1024).valid, false);
+  assert.equal(validateDocumentPayload(fakeExe, 'lecture.docx', '', 1024 * 1024).valid, false);
+  assert.equal(validateDocumentPayload(fakeExe, 'malware.exe', '', 1024 * 1024).valid, false);
+});

@@ -66,15 +66,16 @@ adminRouter.get(
     try {
       const secrets = await loadBackendSecrets();
       const db = getAppFirestore(secrets.firestoreDatabaseId);
-      const configSnap = await db.collection('appConfig').doc('global').get();
-      const configuredAdminEmail =
-        String(configSnap.data()?.adminDriveEmail ?? '').trim() || secrets.adminDriveEmail;
+      const lockedAdminEmail = secrets.adminDriveEmail;
 
-      const status = await inspectAdminDriveStatus(configuredAdminEmail);
+      const status = await inspectAdminDriveStatus(lockedAdminEmail);
+      const redirectUri = resolveDriveRedirectUri(req, secrets.driveRedirectUri);
+      const derivedOrigin = redirectUri.replace(/\/api\/v1\/admin\/drive\/oauth-callback$/, '');
 
       await db.collection('appConfig').doc('global').set(
         {
-          adminDriveEmail: status.expectedAdminEmail,
+          ...(derivedOrigin.startsWith('https://') ? { backendBaseUrl: derivedOrigin } : {}),
+          adminDriveEmail: lockedAdminEmail,
           driveConnected: status.connected,
           driveRootFolderName: status.rootFolderName,
           updatedBy: req.authUser!.uid,
@@ -92,7 +93,7 @@ adminRouter.get(
 
 /**
  * POST /api/v1/admin/drive/connect-url
- * Generates an HMAC-signed Google OAuth 2.0 consent URL targeting the Admin Gmail.
+ * Generates an HMAC-signed Google OAuth 2.0 consent URL strictly locked to echo.cloud76@gmail.com.
  */
 adminRouter.post(
   '/drive/connect-url',
@@ -101,14 +102,7 @@ adminRouter.post(
   async (req: Request, res: Response): Promise<void> => {
     try {
       const secrets = await loadBackendSecrets();
-      const db = getAppFirestore(secrets.firestoreDatabaseId);
-      const configSnap = await db.collection('appConfig').doc('global').get();
-      const requestedEmail =
-        typeof req.body?.adminDriveEmail === 'string' ? req.body.adminDriveEmail.trim() : '';
-      const targetEmail =
-        requestedEmail ||
-        String(configSnap.data()?.adminDriveEmail ?? '').trim() ||
-        secrets.adminDriveEmail;
+      const targetEmail = secrets.adminDriveEmail;
 
       const redirectUri = resolveDriveRedirectUri(req, secrets.driveRedirectUri);
       const result = await generateAdminDriveConnectUrl(req.authUser!.uid, targetEmail, redirectUri);
@@ -122,7 +116,7 @@ adminRouter.post(
 /**
  * GET /api/v1/admin/drive/oauth-callback
  * Completes Super Admin Gmail Drive OAuth linking, verifies the Gmail owner matches,
- * persists refresh token to Secret Manager (never Firestore), and updates appConfig/global.
+ * persists refresh token to Secret Manager (never Firestore), and auto-configures appConfig/global.
  */
 adminRouter.get('/drive/oauth-callback', async (req: Request, res: Response): Promise<void> => {
   const code = String(req.query.code ?? '');
@@ -142,6 +136,7 @@ adminRouter.get('/drive/oauth-callback', async (req: Request, res: Response): Pr
   try {
     const secrets = await loadBackendSecrets();
     const redirectUri = resolveDriveRedirectUri(req, secrets.driveRedirectUri);
+    const derivedOrigin = redirectUri.replace(/\/api\/v1\/admin\/drive\/oauth-callback$/, '');
     const { status, adminUid, savedToSecretManager } = await completeAdminDriveOAuthCallback(
       code,
       state,
@@ -151,6 +146,7 @@ adminRouter.get('/drive/oauth-callback', async (req: Request, res: Response): Pr
 
     await db.collection('appConfig').doc('global').set(
       {
+        ...(derivedOrigin.startsWith('https://') ? { backendBaseUrl: derivedOrigin } : {}),
         adminDriveEmail: status.linkedEmail,
         driveConnected: true,
         driveRootFolderName: status.rootFolderName,
@@ -167,16 +163,16 @@ adminRouter.get('/drive/oauth-callback', async (req: Request, res: Response): Pr
       action: 'ADMIN_DRIVE_LINKED',
       targetType: 'appConfig',
       targetId: 'global',
-      summary: `Linked central Google Drive storage to Admin Gmail ${status.linkedEmail} (SecretManager=${savedToSecretManager})`,
+      summary: `Linked central Google Drive storage to ${status.linkedEmail} → '${status.rootFolderName}' (SecretManager=${savedToSecretManager})`,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
     res.status(200).send(
-      `<!doctype html><html><body style="font-family:sans-serif;padding:32px;max-width:560px"><h2>Admin Google Drive Linked</h2><p>Central storage is now verified and linked to <strong>${escapeHtml(status.linkedEmail)}</strong>.</p><p>All Staff and Admin PDF uploads will be stored privately inside <code>${escapeHtml(status.rootFolderName)}</code> under this Admin Gmail account.</p><p>You can close this tab and return to Diploma Study Hub.</p></body></html>`,
+      `<!doctype html><html><body style="font-family:sans-serif;padding:32px;max-width:560px"><h2>Google Drive Auto-Configured</h2><p>Central storage is now verified and locked to <strong>${escapeHtml(status.linkedEmail)}</strong>.</p><p>All uploaded study documents (PDF, Word, PowerPoint, Notebook) automatically store privately inside <code>${escapeHtml(status.rootFolderName)}</code>.</p><p>You can close this tab and return to Diploma Study Hub.</p></body></html>`,
     );
   } catch (err) {
     res.status(403).send(
-      `<!doctype html><html><body style="font-family:sans-serif;padding:32px;max-width:560px"><h2>Google Drive Linking Failed</h2><p>${escapeHtml((err as Error).message)}</p><p>Return to Diploma Study Hub and link using the configured Super Admin Gmail account.</p></body></html>`,
+      `<!doctype html><html><body style="font-family:sans-serif;padding:32px;max-width:560px"><h2>Google Drive Linking Failed</h2><p>${escapeHtml((err as Error).message)}</p><p>Return to Diploma Study Hub and link using echo.cloud76@gmail.com.</p></body></html>`,
     );
   }
 });

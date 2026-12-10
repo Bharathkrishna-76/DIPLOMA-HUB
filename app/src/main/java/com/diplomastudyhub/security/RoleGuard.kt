@@ -59,6 +59,29 @@ data class UploadValidationResult(
 
 object FileUploadValidator {
     private val PDF_MAGIC = byteArrayOf(0x25, 0x50, 0x44, 0x46, 0x2D) // %PDF-
+    private val ZIP_LOCAL_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04) // PK.. (DOCX/PPTX)
+    private val ZIP_EMPTY_MAGIC = byteArrayOf(0x50, 0x4B, 0x05, 0x06)
+
+    fun hasValidHeaderForFormat(
+        format: com.diplomastudyhub.core.model.DocumentFormat,
+        headerBytes: ByteArray,
+    ): Boolean = when (format) {
+        com.diplomastudyhub.core.model.DocumentFormat.PDF ->
+            headerBytes.size >= PDF_MAGIC.size &&
+                PDF_MAGIC.indices.all { i -> headerBytes[i] == PDF_MAGIC[i] }
+
+        com.diplomastudyhub.core.model.DocumentFormat.WORD,
+        com.diplomastudyhub.core.model.DocumentFormat.POWERPOINT ->
+            headerBytes.size >= ZIP_LOCAL_MAGIC.size && (
+                ZIP_LOCAL_MAGIC.indices.all { i -> headerBytes[i] == ZIP_LOCAL_MAGIC[i] } ||
+                    ZIP_EMPTY_MAGIC.indices.all { i -> headerBytes[i] == ZIP_EMPTY_MAGIC[i] }
+                )
+
+        com.diplomastudyhub.core.model.DocumentFormat.NOTEBOOK -> {
+            val text = headerBytes.toString(Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+            text.startsWith("{")
+        }
+    }
 
     fun validateMetadataAndFile(
         title: String,
@@ -98,25 +121,31 @@ object FileUploadValidator {
             VisibilityScope.COLLEGE -> if (stateId.isBlank() || boardId.isBlank() || collegeId.isBlank()) return UploadValidationResult(false, "Select State, Board, and College.")
             VisibilityScope.NATIONAL -> Unit
         }
-        if (fileName.isBlank() || !fileName.lowercase().endsWith(".pdf")) {
-            return UploadValidationResult(false, "Only PDF (.pdf) documents are allowed.")
-        }
-        if (mimeType != null && mimeType != "application/pdf") {
-            return UploadValidationResult(false, "Invalid file MIME type. Expected application/pdf.")
+        val detectedFormat = com.diplomastudyhub.core.model.DocumentFormat.fromFileName(fileName)
+            ?: return UploadValidationResult(
+                false,
+                "Supported formats: PDF (.pdf), Word (.docx), PowerPoint (.pptx), and Notebook (.ipynb).",
+            )
+
+        val cleanMime = mimeType?.substringBefore(';')?.trim()?.lowercase()
+        if (!cleanMime.isNullOrBlank() && cleanMime !in detectedFormat.acceptedMimeTypes) {
+            return UploadValidationResult(
+                false,
+                "Invalid MIME type '$cleanMime' for ${detectedFormat.displayLabel}.",
+            )
         }
         val maxBytes = maxSizeMb.toLong() * 1024L * 1024L
         if (fileSizeBytes <= 0L) {
-            return UploadValidationResult(false, "Selected PDF file appears to be empty.")
+            return UploadValidationResult(false, "Selected document appears to be empty.")
         }
         if (fileSizeBytes > maxBytes) {
-            return UploadValidationResult(false, "PDF exceeds maximum allowed size of ${maxSizeMb} MB.")
+            return UploadValidationResult(false, "Document exceeds maximum allowed size of ${maxSizeMb} MB.")
         }
-        if (headerBytes != null) {
-            val isPdfHeader = headerBytes.size >= PDF_MAGIC.size &&
-                PDF_MAGIC.indices.all { i -> headerBytes[i] == PDF_MAGIC[i] }
-            if (!isPdfHeader) {
-                return UploadValidationResult(false, "File content is not a valid PDF document.")
-            }
+        if (headerBytes != null && !hasValidHeaderForFormat(detectedFormat, headerBytes)) {
+            return UploadValidationResult(
+                false,
+                "File content does not match a valid ${detectedFormat.displayLabel}.",
+            )
         }
         return UploadValidationResult(true)
     }

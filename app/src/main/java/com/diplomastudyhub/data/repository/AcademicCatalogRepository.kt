@@ -15,15 +15,18 @@ import com.diplomastudyhub.security.handleFirestoreError
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.tasks.await
 
 class AcademicCatalogRepository(
@@ -32,6 +35,19 @@ class AcademicCatalogRepository(
 ) {
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
+
+    /**
+     * Preserves the existing `createdAt` timestamp when overwriting a deterministic document ID,
+     * so Firestore security rules (`incoming().createdAt == existing().createdAt`) always succeed.
+     */
+    private suspend fun resolveCreatedAt(docRef: DocumentReference): Any {
+        val existing = runCatching { docRef.get().await() }.getOrNull()
+        return if (existing != null && existing.exists()) {
+            existing.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()
+        } else {
+            FieldValue.serverTimestamp()
+        }
+    }
 
     private fun <T> observeActiveCollection(
         collectionName: String,
@@ -43,6 +59,19 @@ class AcademicCatalogRepository(
             .snapshots()
             .map { snapshot ->
                 sorter(snapshot.toObjects(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE))
+            }
+            .retryWhen { cause, attempt ->
+                val firestoreError = generateSequence(cause) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && cause is CancellationException) {
+                    false
+                } else if (auth.currentUser != null && attempt < 4) {
+                    delay(1_200L * (attempt + 1))
+                    true
+                } else {
+                    false
+                }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -61,8 +90,15 @@ class AcademicCatalogRepository(
     fun observeActiveBoards(): Flow<List<BoardEntity>> =
         observeActiveCollection("boards", BoardEntity::class.java) { list -> list.sortedBy { it.name } }
 
+    /**
+     * Returns only custom institutions explicitly added by Super Admin (`stateId == ""` and `boardId == ""`),
+     * filtering out any legacy default Indian polytechnic colleges seeded by earlier builds.
+     */
     fun observeActiveColleges(): Flow<List<CollegeEntity>> =
-        observeActiveCollection("colleges", CollegeEntity::class.java) { list -> list.sortedBy { it.name } }
+        observeActiveCollection("colleges", CollegeEntity::class.java) { list ->
+            list.filter { it.stateId.isBlank() && it.boardId.isBlank() }
+                .sortedBy { it.name }
+        }
 
     fun observeActiveBranches(): Flow<List<BranchEntity>> =
         observeActiveCollection("branches", BranchEntity::class.java) { list -> list.sortedBy { it.name } }
@@ -83,13 +119,15 @@ class AcademicCatalogRepository(
             requireUserId()
             require(name.trim().length in 2..100) { "State name must be 2–100 characters." }
             require(code.trim().length in 2..10) { "State code must be 2–10 characters." }
-            db.collection("states").document(id).set(
+            val docRef = db.collection("states").document(id)
+            val createdAt = resolveCreatedAt(docRef)
+            docRef.set(
                 mapOf(
                     "name" to name.trim(),
                     "code" to code.trim().uppercase(),
                     "type" to type.name,
                     "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
+                    "createdAt" to createdAt,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -110,16 +148,18 @@ class AcademicCatalogRepository(
             require(name.trim().length in 2..150) { "Board name must be 2–150 characters." }
             require(shortCode.trim().length in 2..24) { "Board short code must be 2–24 characters." }
             require(stateId.isNotBlank()) { "Select a State/UT." }
+            val docRef = db.collection("boards").document(id)
+            val createdAt = resolveCreatedAt(docRef)
             val payload = mapOf(
                 "name" to name.trim(),
                 "shortCode" to shortCode.trim().uppercase(),
                 "stateId" to stateId,
                 "websiteUrl" to websiteUrl?.trim()?.takeIf { it.isNotBlank() }?.take(300),
                 "active" to true,
-                "createdAt" to FieldValue.serverTimestamp(),
+                "createdAt" to createdAt,
                 "updatedAt" to FieldValue.serverTimestamp(),
             ).filterValues { it != null }
-            db.collection("boards").document(id).set(payload).await()
+            docRef.set(payload).await()
             Result.success(id)
         } catch (e: CancellationException) {
             throw e
@@ -140,15 +180,17 @@ class AcademicCatalogRepository(
             requireUserId()
             require(cleanName.length in 2..180) { "Institution name must be 2–180 characters." }
             require(cleanCode.length in 1..32) { "Institution code must be 1–32 characters." }
-            db.collection("colleges").document(id).set(
+            val docRef = db.collection("colleges").document(id)
+            val createdAt = resolveCreatedAt(docRef)
+            docRef.set(
                 mapOf(
                     "name" to cleanName,
                     "code" to cleanCode,
-                    "stateId" to stateId.trim(),
-                    "boardId" to boardId.trim(),
+                    "stateId" to "",
+                    "boardId" to "",
                     "city" to city.trim().take(100),
                     "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
+                    "createdAt" to createdAt,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -157,6 +199,53 @@ class AcademicCatalogRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Removes any previously seeded default Indian college documents (`stateId != ""` or `boardId != ""`)
+     * from Firestore so students and admins never see default institute names again.
+     */
+    suspend fun purgeLegacySeededColleges(): Result<Int> {
+        return try {
+            requireUserId()
+            val snapshot = db.collection("colleges").get().await()
+            val legacyDocs = snapshot.documents.filter { doc ->
+                val stateId = doc.getString("stateId").orEmpty()
+                val boardId = doc.getString("boardId").orEmpty()
+                stateId.isNotBlank() || boardId.isNotBlank()
+            }
+            if (legacyDocs.isEmpty()) return Result.success(0)
+            legacyDocs.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            Result.success(legacyDocs.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "colleges_legacy_purge")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAllColleges(): Result<Int> {
+        return try {
+            requireUserId()
+            val snapshot = db.collection("colleges").get().await()
+            if (snapshot.isEmpty) return Result.success(0)
+            snapshot.documents.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            Result.success(snapshot.size())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "colleges")
             Result.failure(e)
         }
     }
@@ -170,14 +259,16 @@ class AcademicCatalogRepository(
             val uid = requireUserId()
             require(cleanName.length in 2..60) { "Category name must be 2–60 characters." }
             require(code.length >= 2) { "Category name must contain letters or numbers." }
-            db.collection("categories").document(id).set(
+            val docRef = db.collection("categories").document(id)
+            val createdAt = resolveCreatedAt(docRef)
+            docRef.set(
                 mapOf(
                     "name" to cleanName,
                     "code" to code,
                     "description" to description.trim().take(240),
                     "createdBy" to uid,
                     "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
+                    "createdAt" to createdAt,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -197,14 +288,16 @@ class AcademicCatalogRepository(
             requireUserId()
             require(name.trim().length in 2..120) { "Branch name must be 2–120 characters." }
             require(shortCode.trim().length in 2..16) { "Branch code must be 2–16 characters." }
-            db.collection("branches").document(id).set(
+            val docRef = db.collection("branches").document(id)
+            val createdAt = resolveCreatedAt(docRef)
+            docRef.set(
                 mapOf(
                     "name" to name.trim(),
                     "shortCode" to shortCode.trim().uppercase(),
                     "description" to description.trim().take(500),
                     "totalSemesters" to totalSemesters.coerceIn(1, 8),
                     "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
+                    "createdAt" to createdAt,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -223,12 +316,14 @@ class AcademicCatalogRepository(
         val path = "semesters/$id"
         return try {
             requireUserId()
-            db.collection("semesters").document(id).set(
+            val docRef = db.collection("semesters").document(id)
+            val createdAt = resolveCreatedAt(docRef)
+            docRef.set(
                 mapOf(
                     "number" to safeNumber,
                     "label" to label.trim().ifBlank { "Semester $safeNumber" }.take(40),
                     "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
+                    "createdAt" to createdAt,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -249,7 +344,9 @@ class AcademicCatalogRepository(
             require(name.trim().length in 2..140) { "Subject name must be 2–140 characters." }
             require(code.trim().length in 2..32) { "Subject code must be 2–32 characters." }
             require(branchId.isNotBlank()) { "Select a branch." }
-            db.collection("subjects").document(id).set(
+            val docRef = db.collection("subjects").document(id)
+            val createdAt = resolveCreatedAt(docRef)
+            docRef.set(
                 mapOf(
                     "name" to name.trim(),
                     "code" to code.trim().uppercase(),
@@ -257,7 +354,7 @@ class AcademicCatalogRepository(
                     "semester" to semester.coerceIn(1, 8),
                     "boardId" to boardId,
                     "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
+                    "createdAt" to createdAt,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -285,48 +382,16 @@ class AcademicCatalogRepository(
     }
 
     /**
-     * Super Admin one-tap bootstrapper for all 36 Indian States/UTs, major Diploma Boards,
-     * Polytechnic Colleges, 10 Branches, 6 Semesters, and foundational Subjects.
+     * Super Admin one-tap starter catalog setup for Branches, Semesters, and foundational Subjects.
+     * Deliberately does NOT seed default colleges/institutes.
      */
     suspend fun bootstrapIndiaAcademicCatalog(): Result<Int> {
         return try {
             requireUserId()
             var count = 0
-            val batch1 = db.batch()
-            IndiaAcademicCatalogSeed.allStatesAndUTs.forEach { state ->
-                batch1.set(
-                    db.collection("states").document(state.id),
-                    mapOf(
-                        "name" to state.name,
-                        "code" to state.code,
-                        "type" to state.type.name,
-                        "active" to true,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                )
-                count++
-            }
-            IndiaAcademicCatalogSeed.initialBoards.forEach { board ->
-                batch1.set(
-                    db.collection("boards").document(board.id),
-                    mapOf(
-                        "name" to board.name,
-                        "shortCode" to board.shortCode,
-                        "stateId" to board.stateId,
-                        "websiteUrl" to board.websiteUrl,
-                        "active" to true,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                )
-                count++
-            }
-            batch1.commit().await()
-
-            val batch2 = db.batch()
+            val batch = db.batch()
             IndiaAcademicCatalogSeed.initialBranches.forEach { branch ->
-                batch2.set(
+                batch.set(
                     db.collection("branches").document(branch.id),
                     mapOf(
                         "name" to branch.name,
@@ -341,7 +406,7 @@ class AcademicCatalogRepository(
                 count++
             }
             for (sem in 1..6) {
-                batch2.set(
+                batch.set(
                     db.collection("semesters").document("sem_$sem"),
                     mapOf(
                         "number" to sem,
@@ -354,7 +419,7 @@ class AcademicCatalogRepository(
                 count++
             }
             IndiaAcademicCatalogSeed.initialSubjects.forEach { sub ->
-                batch2.set(
+                batch.set(
                     db.collection("subjects").document(sub.id),
                     mapOf(
                         "name" to sub.name,
@@ -369,7 +434,7 @@ class AcademicCatalogRepository(
                 )
                 count++
             }
-            batch2.commit().await()
+            batch.commit().await()
             Result.success(count)
         } catch (e: CancellationException) {
             throw e

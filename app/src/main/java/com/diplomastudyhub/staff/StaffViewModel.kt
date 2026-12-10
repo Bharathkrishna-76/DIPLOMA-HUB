@@ -10,6 +10,7 @@ import com.diplomastudyhub.core.model.BoardEntity
 import com.diplomastudyhub.core.model.BranchEntity
 import com.diplomastudyhub.core.model.CategoryEntity
 import com.diplomastudyhub.core.model.CollegeEntity
+import com.diplomastudyhub.core.model.SemesterEntity
 import com.diplomastudyhub.core.model.StaffAssignment
 import com.diplomastudyhub.core.model.StateEntity
 import com.diplomastudyhub.core.model.StudyMaterial
@@ -93,6 +94,10 @@ class StaffViewModel(
         .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    val semesters: StateFlow<List<SemesterEntity>> = catalogRepository.observeActiveSemesters()
+        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
     val subjects: StateFlow<List<SubjectEntity>> = catalogRepository.observeActiveSubjects()
         .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -148,7 +153,7 @@ class StaffViewModel(
             }
             val mimeType = resolver.getType(uri)
             val header = resolver.openInputStream(uri)?.use { stream ->
-                val buf = ByteArray(8)
+                val buf = ByteArray(64)
                 val read = stream.read(buf)
                 if (read > 0) buf.copyOf(read) else null
             }
@@ -180,7 +185,7 @@ class StaffViewModel(
         onComplete: () -> Unit = {},
     ) {
         if (selectedPdf == null) {
-            _statusMessage.value = "Please select a PDF file before uploading."
+            _statusMessage.value = "Please select a PDF, Word (.docx), PPTX, or Notebook (.ipynb) file."
             return
         }
         val cleanCategory = category.trim()
@@ -227,13 +232,18 @@ class StaffViewModel(
             return
         }
 
-        val expectedAdminDrive = adminDriveEmail.trim().lowercase().ifBlank { RoleGuard.BOOTSTRAPPED_ADMIN_EMAIL }
+        val resolvedFormat = com.diplomastudyhub.core.model.DocumentFormat.detectOrDefault(
+            selectedPdf.fileName,
+            selectedPdf.mimeType,
+        )
+        val expectedAdminDrive = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL
 
         viewModelScope.launch {
             _isUploading.value = true
             val uploadResult = backendClient.uploadPdfToBackend(
                 fileUri = selectedPdf.uri,
                 fileName = selectedPdf.fileName,
+                mimeType = resolvedFormat.primaryMimeType,
                 stateId = stateId,
                 stateName = stateName,
                 boardId = boardId,
@@ -252,19 +262,22 @@ class StaffViewModel(
             uploadResult.onFailure { err ->
                 _isUploading.value = false
                 _statusMessage.value = err.message
-                    ?: "Backend PDF upload failed. Ensure Super Admin Google Drive ($expectedAdminDrive) is linked in Admin Settings."
+                    ?: "Upload failed. Ensure central Google Drive ($expectedAdminDrive) is linked in Admin Settings."
                 return@launch
             }
 
             val driveResp = uploadResult.getOrThrow()
             val resolvedOwnerEmail = driveResp.driveOwnerEmail.trim().lowercase().ifBlank { expectedAdminDrive }
-            // Defense-in-depth: confirm backend stored the PDF in Super Admin's central Drive only
+            // Defense-in-depth: confirm backend stored the document in echo.cloud76@gmail.com Drive only
             if (driveResp.driveOwnerEmail.isNotBlank() && resolvedOwnerEmail != expectedAdminDrive) {
                 _isUploading.value = false
                 _statusMessage.value =
-                    "Upload blocked: destination Drive ($resolvedOwnerEmail) does not match Super Admin Drive ($expectedAdminDrive)."
+                    "Upload blocked: destination Drive ($resolvedOwnerEmail) does not match locked Drive ($expectedAdminDrive)."
                 return@launch
             }
+
+            val finalFileName = driveResp.fileName.ifBlank { selectedPdf.fileName }
+            val finalMimeType = driveResp.mimeType.ifBlank { resolvedFormat.primaryMimeType }
 
             val firestoreResult = materialRepository.submitMaterial(
                 title = title,
@@ -283,8 +296,9 @@ class StaffViewModel(
                 driveFileId = driveResp.driveFileId,
                 driveOwnerEmail = expectedAdminDrive,
                 driveFolderPath = driveResp.folderPath,
-                fileName = driveResp.fileName.ifBlank { selectedPdf.fileName },
+                fileName = finalFileName,
                 fileSizeBytes = driveResp.fileSizeBytes.takeIf { it > 0L } ?: selectedPdf.sizeBytes,
+                mimeType = finalMimeType,
                 publisherName = user.displayName.ifBlank { user.email },
                 publishImmediatelyAsAdmin = isSuperAdmin,
             )
@@ -296,12 +310,12 @@ class StaffViewModel(
                     action = if (isSuperAdmin) "ADMIN_PUBLISH_MATERIAL" else "STAFF_SUBMIT_MATERIAL",
                     targetType = "material",
                     targetId = materialId,
-                    summary = "Uploaded '${title.trim()}' [$cleanCategory] to Super Admin Drive ($expectedAdminDrive) for $branchName Sem $semester",
+                    summary = "Uploaded ${resolvedFormat.badge} '${title.trim()}' [$cleanCategory] to $expectedAdminDrive (${com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER}) for $branchName Sem $semester",
                 )
                 _statusMessage.value = if (isSuperAdmin) {
-                    "Saved to Super Admin Drive ($expectedAdminDrive) and published immediately."
+                    "Saved ${resolvedFormat.badge} to $expectedAdminDrive (${com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER}) and published."
                 } else {
-                    "Saved to Super Admin Drive ($expectedAdminDrive) and submitted for approval."
+                    "Saved ${resolvedFormat.badge} to $expectedAdminDrive (${com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER}) for approval."
                 }
                 onComplete()
             }.onFailure { err ->

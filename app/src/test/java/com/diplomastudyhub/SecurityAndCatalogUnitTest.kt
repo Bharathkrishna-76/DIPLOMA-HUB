@@ -190,6 +190,98 @@ class SecurityAndCatalogUnitTest {
     }
 
     @Test
+    fun fileUploadValidatorSupportsDocxPptxAndIpynbAndRejectsBadFormats() {
+        val zipHeader = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00)
+        val jsonHeader = """{"nbformat":4,"cells":[]}""".toByteArray(Charsets.UTF_8)
+        val badHeader = "MZ\u0090\u0000".toByteArray(Charsets.US_ASCII)
+
+        val validDocx = FileUploadValidator.validateMetadataAndFile(
+            title = "DBMS Unit 2 Notes",
+            description = "",
+            branchId = "cse",
+            subjectId = "dbms302",
+            semester = 3,
+            visibilityScope = VisibilityScope.NATIONAL,
+            stateId = "",
+            boardId = "",
+            collegeId = "",
+            fileName = "dbms_unit2.docx",
+            mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            fileSizeBytes = 120_000L,
+            headerBytes = zipHeader,
+        )
+        assertTrue(validDocx.valid)
+
+        val validPptx = FileUploadValidator.validateMetadataAndFile(
+            title = "Computer Networks Slides",
+            description = "",
+            branchId = "cse",
+            subjectId = "cn401",
+            semester = 4,
+            visibilityScope = VisibilityScope.NATIONAL,
+            stateId = "",
+            boardId = "",
+            collegeId = "",
+            fileName = "cn_unit1.pptx",
+            mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            fileSizeBytes = 420_000L,
+            headerBytes = zipHeader,
+        )
+        assertTrue(validPptx.valid)
+
+        val validIpynb = FileUploadValidator.validateMetadataAndFile(
+            title = "Python Lab Notebook",
+            description = "",
+            branchId = "cse",
+            subjectId = "py301",
+            semester = 3,
+            visibilityScope = VisibilityScope.NATIONAL,
+            stateId = "",
+            boardId = "",
+            collegeId = "",
+            fileName = "lab01.ipynb",
+            mimeType = "application/x-ipynb+json",
+            fileSizeBytes = 16_000L,
+            headerBytes = jsonHeader,
+        )
+        assertTrue(validIpynb.valid)
+
+        val fakeDocx = FileUploadValidator.validateMetadataAndFile(
+            title = "Disguised Executable",
+            description = "",
+            branchId = "cse",
+            subjectId = "py301",
+            semester = 3,
+            visibilityScope = VisibilityScope.NATIONAL,
+            stateId = "",
+            boardId = "",
+            collegeId = "",
+            fileName = "notes.docx",
+            mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            fileSizeBytes = 10_000L,
+            headerBytes = badHeader,
+        )
+        assertFalse(fakeDocx.valid)
+
+        val disallowedExe = FileUploadValidator.validateMetadataAndFile(
+            title = "Installer",
+            description = "",
+            branchId = "cse",
+            subjectId = "py301",
+            semester = 3,
+            visibilityScope = VisibilityScope.NATIONAL,
+            stateId = "",
+            boardId = "",
+            collegeId = "",
+            fileName = "installer.apk",
+            mimeType = "application/vnd.android.package-archive",
+            fileSizeBytes = 50_000L,
+            headerBytes = zipHeader,
+        )
+        assertFalse(disallowedExe.valid)
+    }
+
+    @Test
     fun semVerComparatorDetectsNewerGitHubReleaseTags() {
         assertTrue(SemVerComparator.isNewer("v1.1.0", "1.0"))
         assertTrue(SemVerComparator.isNewer("v1.10.0", "1.2.0"))

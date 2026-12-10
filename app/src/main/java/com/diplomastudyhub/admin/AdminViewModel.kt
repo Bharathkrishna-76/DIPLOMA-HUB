@@ -48,6 +48,7 @@ data class AdminOverviewStats(
     val activeStudents: Int = 0,
     val totalStaff: Int = 0,
     val activeStaff: Int = 0,
+    val pendingStaffInvites: Int = 0,
     val totalColleges: Int = 0,
     val totalBranches: Int = 0,
     val totalMaterials: Int = 0,
@@ -90,8 +91,18 @@ class AdminViewModel(
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
+    private val _isMessageError = MutableStateFlow(false)
+    val isMessageError: StateFlow<Boolean> = _isMessageError.asStateFlow()
+
     private val _driveStatus = MutableStateFlow<AdminDriveStatusResponse?>(null)
     val driveStatus: StateFlow<AdminDriveStatusResponse?> = _driveStatus.asStateFlow()
+
+    init {
+        // Silently remove any legacy default Indian colleges written by earlier app builds
+        viewModelScope.launch {
+            runCatching { catalogRepository.purgeLegacySeededColleges() }
+        }
+    }
 
     private val _gmailVerificationState =
         MutableStateFlow<StaffGmailVerificationState>(StaffGmailVerificationState.Idle)
@@ -154,15 +165,17 @@ class AdminViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AppConfig())
 
     val overviewStats: StateFlow<AdminOverviewStats> = combine(
-        users, colleges, branches, materials
-    ) { allUsers, allColleges, allBranches, allMaterials ->
+        users, colleges, branches, materials, staffInvites
+    ) { allUsers, allColleges, allBranches, allMaterials, allInvites ->
         val students = allUsers.filter { it.parsedRole == UserRole.STUDENT }
         val staff = allUsers.filter { it.parsedRole == UserRole.STAFF }
+        val approvedInvites = allInvites.count { it.parsedStatus == StaffInviteStatus.APPROVED }
         AdminOverviewStats(
             totalStudents = students.size,
             activeStudents = students.count { it.active },
-            totalStaff = staff.size,
+            totalStaff = staff.size + approvedInvites,
             activeStaff = staff.count { it.active },
+            pendingStaffInvites = approvedInvites,
             totalColleges = allColleges.size,
             totalBranches = allBranches.size,
             totalMaterials = allMaterials.size,
@@ -361,6 +374,21 @@ class AdminViewModel(
         }
     }
 
+    fun updateStaffInviteBranches(normalizedGmail: String, branchIds: List<String>) {
+        val clean = GmailVerifier.normalize(normalizedGmail)
+        runAction("Updated invited staff branches.") {
+            staffAdminRepository.updateStaffInviteBranches(clean, branchIds).getOrThrow()
+            staffAdminRepository.appendAuditLog(
+                actorRole = UserRole.SUPER_ADMIN,
+                action = "UPDATE_STAFF_INVITE_SCOPE",
+                targetType = "staffInvite",
+                targetId = clean.replace(Regex("[^a-zA-Z0-9_\\-]"), "_"),
+                summary = "Updated branches=${branchIds.joinToString()} for invited staff $clean",
+            )
+            null
+        }
+    }
+
     fun demoteStaffToStudent(user: UserProfile) {
         runAction("Revoked Staff access for ${user.displayName}.") {
             userRepository.updateUserRole(user.uid, UserRole.STUDENT).getOrThrow()
@@ -515,6 +543,13 @@ class AdminViewModel(
             null
         }
 
+    fun deleteAllColleges() =
+        runAction("All institutions removed.") {
+            val count = catalogRepository.deleteAllColleges().getOrThrow()
+            staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "DELETE_ALL_COLLEGES", "college", "all", "Removed $count institution records")
+            "Removed $count institution(s)."
+        }
+
     fun addCategory(name: String, description: String = "") =
         runAction("Category added.") {
             val id = catalogRepository.addCategory(name, description).getOrThrow()
@@ -536,6 +571,13 @@ class AdminViewModel(
             null
         }
 
+    fun deleteBranch(branch: BranchEntity) =
+        runAction("Branch removed.") {
+            catalogRepository.deleteCatalogItem("branches", branch.id).getOrThrow()
+            staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "DELETE_BRANCH", "branch", branch.id, "Removed branch ${branch.name}")
+            null
+        }
+
     fun addSemester(number: Int, label: String) =
         runAction("Semester configured.") {
             val id = catalogRepository.addSemester(number, label).getOrThrow()
@@ -543,10 +585,31 @@ class AdminViewModel(
             null
         }
 
+    fun deleteSemester(semester: SemesterEntity) =
+        runAction("Semester removed.") {
+            catalogRepository.deleteCatalogItem("semesters", semester.id).getOrThrow()
+            staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "DELETE_SEMESTER", "semester", semester.id, "Removed ${semester.label}")
+            null
+        }
+
     fun addSubject(name: String, code: String, branchId: String, semester: Int, boardId: String) =
         runAction("Subject added.") {
             val id = catalogRepository.addSubject(name, code, branchId, semester, boardId).getOrThrow()
             staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "ADD_SUBJECT", "subject", id, "Added subject $code $name")
+            null
+        }
+
+    fun deleteSubject(subject: SubjectEntity) =
+        runAction("Subject removed.") {
+            catalogRepository.deleteCatalogItem("subjects", subject.id).getOrThrow()
+            staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "DELETE_SUBJECT", "subject", subject.id, "Removed subject ${subject.code} ${subject.name}")
+            null
+        }
+
+    fun deleteNotification(notification: AppNotification) =
+        runAction("Announcement deleted.") {
+            staffAdminRepository.deleteNotification(notification.id).getOrThrow()
+            staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "DELETE_NOTIFICATION", "notification", notification.id, "Deleted announcement '${notification.title}'")
             null
         }
 
@@ -674,22 +737,25 @@ class AdminViewModel(
             _driveStatus.value = status
             val current = appConfig.value
             val resolvedBackendUrl = cleanUrl.ifBlank { current.backendBaseUrl }
+            val resolvedRoot = status.rootFolderName.trim().ifBlank {
+                com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER
+            }
             staffAdminRepository.saveAppConfig(
                 maintenanceMode = current.maintenanceMode,
                 minAppVersionCode = current.minAppVersionCode,
                 maxUploadSizeMb = current.maxUploadSizeMb,
                 backendBaseUrl = resolvedBackendUrl,
                 announcementsEnabled = current.announcementsEnabled,
-                adminDriveEmail = status.expectedAdminEmail,
+                adminDriveEmail = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
                 driveConnected = status.connected,
-                driveRootFolderName = status.rootFolderName,
+                driveRootFolderName = resolvedRoot,
                 githubRepo = current.githubRepo,
             )
             status.message.ifBlank {
                 if (status.connected) {
-                    "Connected to Super Admin Gmail Drive (${status.linkedEmail})."
+                    "Connected to central Drive (${status.linkedEmail}) → $resolvedRoot."
                 } else {
-                    "Super Admin Gmail Drive is not connected yet."
+                    "Central Drive (${com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL}) is not connected yet."
                 }
             }
         }
@@ -700,11 +766,7 @@ class AdminViewModel(
         pendingBackendUrl: String = "",
         onUrlReady: (String) -> Unit,
     ) {
-        val targetEmail = adminDriveEmail.trim().ifBlank { appConfig.value.adminDriveEmail }
-        if (!targetEmail.contains("@")) {
-            _message.value = "Enter a valid Super Admin Gmail address first."
-            return
-        }
+        val targetEmail = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL
         val cleanUrl = pendingBackendUrl.trim()
         if (cleanUrl.isNotBlank()) {
             onBackendUrlUpdated(cleanUrl)
@@ -712,7 +774,7 @@ class AdminViewModel(
         runAction("Opening Google Drive authorization for $targetEmail...") {
             val resp = backendClient.requestAdminDriveConnectUrl(targetEmail).getOrThrow()
             onUrlReady(resp.authUrl)
-            "Sign in with ${resp.expectedAdminEmail} to link central Google Drive storage."
+            "Sign in with $targetEmail to link central Drive folder '${com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER}'."
         }
     }
 
@@ -725,28 +787,24 @@ class AdminViewModel(
         adminDriveEmail: String,
         githubRepo: String,
     ) {
-        val normalizedAdminEmail = adminDriveEmail.trim().lowercase().ifBlank { "echo.cloud76@gmail.com" }
-        if (!normalizedAdminEmail.contains("@")) {
-            _message.value = "Enter a valid Admin Gmail address for central Google Drive storage."
-            return
-        }
+        val lockedAdminEmail = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL
+        val lockedRootFolder = com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER
         val normalizedGithubRepo = githubRepo.trim()
         if (normalizedGithubRepo.isNotBlank() && !GitHubReleaseUpdater.isValidRepoSlug(normalizedGithubRepo)) {
             _message.value = "GitHub repository must be formatted as owner/repo (e.g., my-org/diploma-study-hub)."
             return
         }
-        runAction("Application configuration saved.") {
+        runAction("Configuration saved and auto-synced to all users.") {
             val current = appConfig.value
-            val emailChanged = !normalizedAdminEmail.equals(current.adminDriveEmail, ignoreCase = true)
             staffAdminRepository.saveAppConfig(
                 maintenanceMode = maintenanceMode,
                 minAppVersionCode = minAppVersionCode,
                 maxUploadSizeMb = maxUploadSizeMb,
                 backendBaseUrl = backendBaseUrl,
                 announcementsEnabled = announcementsEnabled,
-                adminDriveEmail = normalizedAdminEmail,
-                driveConnected = if (emailChanged) false else current.driveConnected,
-                driveRootFolderName = current.driveRootFolderName,
+                adminDriveEmail = lockedAdminEmail,
+                driveConnected = current.driveConnected,
+                driveRootFolderName = lockedRootFolder,
                 githubRepo = normalizedGithubRepo,
             ).getOrThrow()
             if (backendBaseUrl.isNotBlank()) {
@@ -757,7 +815,7 @@ class AdminViewModel(
                 action = "UPDATE_APP_CONFIG",
                 targetType = "appConfig",
                 targetId = "global",
-                summary = "Updated config: adminDriveEmail=$normalizedAdminEmail, githubRepo=$normalizedGithubRepo, maintenance=$maintenanceMode, maxUpload=${maxUploadSizeMb}MB",
+                summary = "Updated config: drive=$lockedAdminEmail/$lockedRootFolder, githubRepo=$normalizedGithubRepo, maintenance=$maintenanceMode, maxUpload=${maxUploadSizeMb}MB",
             )
             null
         }
@@ -765,6 +823,7 @@ class AdminViewModel(
 
     fun consumeMessage() {
         _message.value = null
+        _isMessageError.value = false
     }
 
     private fun runAction(defaultSuccess: String, block: suspend () -> String?) {
@@ -772,8 +831,10 @@ class AdminViewModel(
             _isBusy.value = true
             try {
                 val customMsg = block()
+                _isMessageError.value = false
                 _message.value = customMsg ?: defaultSuccess
             } catch (e: Exception) {
+                _isMessageError.value = true
                 _message.value = e.message ?: "Operation failed."
             } finally {
                 _isBusy.value = false

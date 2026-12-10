@@ -619,4 +619,81 @@ test("Custom categories, optional institutions, and student detailed profile fie
   );
 });
 
+test("Multi-format study materials: PDF, Word, PowerPoint, and Jupyter Notebook allowed; executable/disallowed MIME rejected", async () => {
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_UID).set(
+      validUserPayload(STAFF_UID, "staff@gmail.com", "STAFF", true)
+    );
+    await db.collection("staffAssignments").doc(STAFF_UID).set({
+      staffUid: STAFF_UID,
+      staffName: "Prof. Sharma",
+      staffEmail: "staff@gmail.com",
+      stateIds: [],
+      boardIds: [],
+      collegeIds: [],
+      branchIds: ["cse"],
+      canEditOwnPending: true,
+      canReplaceOwn: true,
+      active: true,
+      assignedBy: ADMIN_UID,
+      createdAt: pastDate(20000),
+      updatedAt: pastDate(20000),
+    });
+  });
+
+  const staffDb = testEnv
+    .authenticatedContext(STAFF_UID, { email: "staff@gmail.com", email_verified: true })
+    .firestore();
+
+  const allowedFormats = [
+    { id: "mat_docx", fileName: "unit1_notes.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+    { id: "mat_pptx", fileName: "unit2_slides.pptx", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation" },
+    { id: "mat_ipynb", fileName: "lab1_python.ipynb", mimeType: "application/x-ipynb+json" },
+    { id: "mat_ipynb_json", fileName: "lab2_python.ipynb", mimeType: "application/json" },
+  ];
+
+  for (const fmt of allowedFormats) {
+    await assertSucceeds(
+      staffDb.collection("materials").doc(fmt.id).set({
+        ...validMaterialPayload(STAFF_UID, "PENDING", "cse"),
+        driveOwnerEmail: ADMIN_EMAIL,
+        driveFolderPath: "Diploma Study Hub/CSE/Semester 3/NOTES",
+        fileName: fmt.fileName,
+        mimeType: fmt.mimeType,
+      })
+    );
+  }
+
+  // Staff replacing own PENDING document with another allowed format succeeds
+  await assertSucceeds(
+    staffDb.collection("materials").doc("mat_docx").update({
+      fileName: "unit1_revised.pptx",
+      mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Disallowed executable or HTML MIME types are rejected even for Super Admin
+  await assertFails(
+    adminDb.collection("materials").doc("mat_bad_exe").set({
+      ...validMaterialPayload(ADMIN_UID, "PUBLISHED", "cse"),
+      fileName: "payload.exe",
+      mimeType: "application/x-msdownload",
+    })
+  );
+  await assertFails(
+    staffDb.collection("materials").doc("mat_bad_html").set({
+      ...validMaterialPayload(STAFF_UID, "PENDING", "cse"),
+      fileName: "index.html",
+      mimeType: "text/html",
+    })
+  );
+});
+
+
 

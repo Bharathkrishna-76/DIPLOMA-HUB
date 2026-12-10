@@ -29,8 +29,10 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Engineering
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
@@ -39,6 +41,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -64,8 +67,10 @@ import androidx.compose.ui.unit.dp
 import com.diplomastudyhub.core.model.AppNotification
 import com.diplomastudyhub.core.model.BoardEntity
 import com.diplomastudyhub.core.model.BranchEntity
+import com.diplomastudyhub.core.model.CategoryEntity
 import com.diplomastudyhub.core.model.CollegeEntity
 import com.diplomastudyhub.core.model.MaterialCategory
+import com.diplomastudyhub.core.model.SemesterEntity
 import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.SubjectEntity
 import com.diplomastudyhub.core.model.UserProfile
@@ -76,6 +81,7 @@ import com.diplomastudyhub.core.ui.ColorfulPillTabs
 import com.diplomastudyhub.core.ui.EmptyStateCard
 import com.diplomastudyhub.core.ui.ErrorRetryCard
 import com.diplomastudyhub.core.ui.GlassSurfaceCard
+import com.diplomastudyhub.core.ui.GradientButton
 import com.diplomastudyhub.core.ui.GradientHeroCard
 import com.diplomastudyhub.core.ui.ResponsiveCardGrid
 import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
@@ -84,6 +90,8 @@ import com.diplomastudyhub.core.ui.SkeletonMaterialList
 import com.diplomastudyhub.core.ui.StudyMaterialCard
 import com.diplomastudyhub.core.util.IndiaAcademicCatalogSeed
 import com.diplomastudyhub.core.util.UiState
+import com.diplomastudyhub.data.local.ReadingProgressEntry
+import com.diplomastudyhub.data.local.StudyInsights
 import com.diplomastudyhub.updater.GitHubReleaseInfo
 import com.diplomastudyhub.updater.HomeUpdateAvailableCard
 import com.example.R
@@ -111,6 +119,14 @@ fun StudentHomeScreen(
     onToggleBookmark: (StudyMaterial) -> Unit,
     onOpenNotifications: () -> Unit,
     onRetry: () -> Unit,
+    semesters: List<SemesterEntity> = emptyList(),
+    customCategories: List<CategoryEntity> = emptyList(),
+    recentReading: ReadingProgressEntry? = null,
+    studyInsights: StudyInsights = StudyInsights(),
+    offlineLockerCount: Int = 0,
+    onResumeReading: (ReadingProgressEntry) -> Unit = {},
+    onFocusSessionCompleted: (Int) -> Unit = {},
+    onSelectCategoryCode: (String) -> Unit = {},
 ) {
     val gradients = LocalDesignGradients.current
 
@@ -125,8 +141,8 @@ fun StudentHomeScreen(
             ?: colleges.firstOrNull { it.id == user.collegeId }?.name
     }
     val subtitleBadge = remember(activeInstitution, activeBranchLabel, user.semester) {
-        if (!activeInstitution.isNullOrBlank()) "$activeInstitution • $activeBranchLabel • Sem ${user.semester.coerceIn(1, 6)}"
-        else "$activeBranchLabel • Sem ${user.semester.coerceIn(1, 6)}"
+        if (!activeInstitution.isNullOrBlank()) "$activeInstitution • $activeBranchLabel • Sem ${user.semester.coerceIn(1, 8)}"
+        else "$activeBranchLabel • Sem ${user.semester.coerceIn(1, 8)}"
     }
 
     val displayBranches = remember(branches) {
@@ -154,19 +170,28 @@ fun StudentHomeScreen(
     val labsCount = remember(allMaterials) { allMaterials.count { it.parsedCategory == MaterialCategory.LAB_MANUAL } }
     val modelCount = remember(allMaterials) { allMaterials.count { it.parsedCategory == MaterialCategory.MODEL_PAPER } }
 
-    val semTabs = remember {
-        listOf("All" to "home_sem_all") + (1..6).map { "Sem $it" to "home_sem_$it" }
+    val semesterNumbers = remember(semesters) {
+        semesters.map { it.number }.filter { it in 1..8 }.distinct().sorted().ifEmpty { (1..6).toList() }
     }
-    val selectedSemIndex = remember(selectedSemester) {
-        if (selectedSemester == null) 0 else selectedSemester.coerceIn(1, 6)
+    val semTabs = remember(semesterNumbers) {
+        listOf("All" to "home_sem_all") + semesterNumbers.map { "Sem $it" to "home_sem_$it" }
+    }
+    val selectedSemIndex = remember(selectedSemester, semesterNumbers) {
+        if (selectedSemester == null) 0
+        else (semesterNumbers.indexOf(selectedSemester) + 1).coerceAtLeast(0)
+    }
+
+    val extraCustomCategories = remember(customCategories) {
+        val builtInCodes = MaterialCategory.entries.map { it.name.uppercase() }.toSet()
+        customCategories.filter { it.code.uppercase() !in builtInCodes && it.name.isNotBlank() }
     }
 
     val bentoItems = remember(notesCount, papersCount, labsCount, modelCount, gradients) {
         listOf(
-            Quad("Notes", "$notesCount PDFs", Icons.Filled.Description, gradients.bentoNotes to MaterialCategory.NOTES),
-            Quad("Exam Papers", "$papersCount PDFs", Icons.Filled.Quiz, gradients.bentoPapers to MaterialCategory.PREVIOUS_PAPER),
-            Quad("Lab Manuals", "$labsCount PDFs", Icons.Filled.Science, gradients.bentoLabs to MaterialCategory.LAB_MANUAL),
-            Quad("Model Papers", "$modelCount PDFs", Icons.Filled.MenuBook, gradients.bentoSyllabus to MaterialCategory.MODEL_PAPER),
+            Quad("Notes", "$notesCount Docs", Icons.Filled.Description, gradients.bentoNotes to MaterialCategory.NOTES),
+            Quad("Exam Papers", "$papersCount Docs", Icons.Filled.Quiz, gradients.bentoPapers to MaterialCategory.PREVIOUS_PAPER),
+            Quad("Lab Manuals", "$labsCount Docs", Icons.Filled.Science, gradients.bentoLabs to MaterialCategory.LAB_MANUAL),
+            Quad("Model Papers", "$modelCount Docs", Icons.Filled.MenuBook, gradients.bentoSyllabus to MaterialCategory.MODEL_PAPER),
         )
     }
 
@@ -242,24 +267,29 @@ fun StudentHomeScreen(
                             }
                         }
 
-                        // Compact live stats strip inside hero
+                        // Compact live stats + study streak strip inside hero
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             HeroStatChip(
                                 value = "${allMaterials.size}",
-                                label = "PDFs",
+                                label = "Docs",
                                 modifier = Modifier.weight(1f),
                             )
                             HeroStatChip(
-                                value = "${bookmarkedIds.size}",
-                                label = "Saved",
+                                value = "${studyInsights.currentStreakDays}d",
+                                label = "Streak",
                                 modifier = Modifier.weight(1f),
                             )
                             HeroStatChip(
-                                value = "S${user.semester.coerceIn(1, 6)}",
-                                label = "Active",
+                                value = "$offlineLockerCount",
+                                label = "Offline",
+                                modifier = Modifier.weight(1f),
+                            )
+                            HeroStatChip(
+                                value = "S${user.semester.coerceIn(1, 8)}",
+                                label = "Sem",
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -319,6 +349,77 @@ fun StudentHomeScreen(
                 )
             }
 
+            // Continue Reading auto-resume card (appears once student opens any document)
+            if (recentReading != null) {
+                item(key = "home_continue_reading") {
+                    GlassSurfaceCard(
+                        shape = RoundedCornerShape(18.dp),
+                        contentPadding = 14.dp,
+                        modifier = Modifier.testTag("home_continue_reading_card"),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Continue Reading",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = recentReading.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                GradientButton(
+                                    text = "Resume",
+                                    onClick = { onResumeReading(recentReading) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("home_resume_reading_button"),
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { recentReading.progressFraction },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = "Page ${recentReading.currentPage + 1} of ${recentReading.totalPages} • ${(recentReading.progressFraction * 100).toInt()}% completed",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Built-in Pomodoro Study Focus Timer
+            item(key = "home_focus_timer") {
+                StudyFocusTimerCard(
+                    focusSessionsCompleted = studyInsights.focusSessionsCompleted,
+                    totalFocusMinutes = studyInsights.totalFocusMinutes,
+                    onFocusSessionCompleted = onFocusSessionCompleted,
+                )
+            }
+
             // 3. Colorful Bento Grid Category Shortcuts
             item {
                 val bentoCols = if (metrics.kpiColumns >= 4) 4 else 2
@@ -337,13 +438,29 @@ fun StudentHomeScreen(
                 }
             }
 
-            // 4. Colorful Animated Pill Tabs for Semester Filter
+            // Admin / Staff Custom Categories quick row
+            if (extraCustomCategories.isNotEmpty()) {
+                item(key = "home_custom_categories") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(extraCustomCategories, key = { it.id }) { cat ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { onSelectCategoryCode(cat.code.ifBlank { cat.name }) },
+                                label = { Text(cat.name) },
+                                modifier = Modifier.testTag("home_custom_cat_${cat.id}"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Colorful Animated Pill Tabs for Semester Filter (dynamic from Admin catalog)
             item {
                 ColorfulPillTabs(
                     items = semTabs,
                     selectedIndex = selectedSemIndex,
                     onSelect = { idx ->
-                        val nextSem = if (idx == 0) null else idx
+                        val nextSem = if (idx == 0) null else semesterNumbers.getOrNull(idx - 1)
                         onSelectSemester(if (selectedSemester == nextSem) null else nextSem)
                     },
                     contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
@@ -548,6 +665,7 @@ fun StudentBranchesScreen(
     subjects: List<SubjectEntity>,
     onSelectSubjectMaterials: (branchId: String, semester: Int, subjectId: String) -> Unit,
     onSelectBranchMaterials: (branchId: String, semester: Int) -> Unit,
+    semesters: List<SemesterEntity> = emptyList(),
 ) {
     val gradients = LocalDesignGradients.current
     val displayBranches = remember(branches) {
@@ -562,6 +680,9 @@ fun StudentBranchesScreen(
             SubjectEntity(id = it.id, name = it.name, code = it.code, branchId = it.branchId, semester = it.semester)
         }
     }
+    val adminSemNumbers = remember(semesters) {
+        semesters.map { it.number }.filter { it in 1..8 }.distinct().sorted()
+    }
 
     var selectedBranchId by remember(displayBranches) {
         mutableStateOf(displayBranches.firstOrNull()?.id.orEmpty())
@@ -569,6 +690,10 @@ fun StudentBranchesScreen(
     var selectedSemester by remember { mutableIntStateOf(3) }
 
     val selectedBranch = displayBranches.firstOrNull { it.id == selectedBranchId }
+    val branchSemesters = remember(selectedBranch, adminSemNumbers) {
+        val branchMax = selectedBranch?.totalSemesters?.coerceIn(1, 8) ?: 6
+        (adminSemNumbers + (1..branchMax).toList()).distinct().sorted()
+    }
     val matchingSubjects = remember(displaySubjects, selectedBranchId, selectedSemester) {
         displaySubjects.filter { it.branchId == selectedBranchId && it.semester == selectedSemester }
     }
@@ -630,7 +755,7 @@ fun StudentBranchesScreen(
                                 color = Color.White,
                             )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items((1..selectedBranch.totalSemesters.coerceIn(1, 8)).toList()) { sem ->
+                                items(branchSemesters) { sem ->
                                     val selected = selectedSemester == sem
                                     Surface(
                                         onClick = { selectedSemester = sem },

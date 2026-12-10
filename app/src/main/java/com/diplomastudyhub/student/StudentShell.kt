@@ -82,6 +82,8 @@ import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.theme.AccentPalette
 import com.diplomastudyhub.core.theme.LocalDesignGradients
 import com.diplomastudyhub.core.theme.ThemePreference
+import com.diplomastudyhub.data.local.StudyCompanionStore
+import com.diplomastudyhub.data.local.StudyInsights
 import com.diplomastudyhub.updater.GitHubReleaseInfo
 
 enum class StudentTab(
@@ -113,6 +115,8 @@ fun StudentShell(
     onOpenStaffPortal: () -> Unit,
     onOpenAdminPortal: () -> Unit,
     onSignOut: () -> Unit,
+    studyCompanionStore: StudyCompanionStore? = null,
+    onOpenDocumentWithMeta: ((materialId: String, title: String, fileName: String, mimeType: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -153,6 +157,7 @@ fun StudentShell(
     val boards by viewModel.boards.collectAsStateWithLifecycle()
     val colleges by viewModel.colleges.collectAsStateWithLifecycle()
     val branches by viewModel.branches.collectAsStateWithLifecycle()
+    val semesters by viewModel.semesters.collectAsStateWithLifecycle()
     val subjects by viewModel.subjects.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
@@ -161,6 +166,19 @@ fun StudentShell(
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
+
+    val offlineEntries by (studyCompanionStore?.offlineEntriesFlow
+        ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val readingProgressList by (studyCompanionStore?.readingProgressListFlow
+        ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val documentNotes by (studyCompanionStore?.documentNotesFlow
+        ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val studyInsights by (studyCompanionStore?.studyInsightsFlow
+        ?: kotlinx.coroutines.flow.flowOf(StudyInsights()))
+        .collectAsStateWithLifecycle(initialValue = StudyInsights())
 
     val filteredMaterialsFlow = remember(user.uid, user.stateId, user.boardId, user.collegeId, user.role) {
         viewModel.filteredMaterials(user)
@@ -259,12 +277,34 @@ fun StudentShell(
                             branches = branches,
                             boards = boards,
                             colleges = colleges,
+                            semesters = semesters,
+                            customCategories = categories,
                             materialsState = filteredMaterialsState,
                             bookmarkedIds = bookmarkedIds,
                             notifications = notifications,
                             selectedSemester = filterState.semester,
                             searchQuery = filterState.query,
                             availableUpdateRelease = availableUpdateRelease,
+                            recentReading = readingProgressList.firstOrNull(),
+                            studyInsights = studyInsights,
+                            offlineLockerCount = offlineEntries.size,
+                            onResumeReading = { entry ->
+                                if (onOpenDocumentWithMeta != null) {
+                                    onOpenDocumentWithMeta(entry.materialId, entry.title, entry.fileName, entry.mimeType)
+                                } else {
+                                    onOpenMaterialById(entry.materialId, entry.title)
+                                }
+                            },
+                            onFocusSessionCompleted = { minutes ->
+                                scope.launch {
+                                    studyCompanionStore?.recordFocusSession(minutes)
+                                    snackbarHostState.showSnackbar("Focus session complete (+${minutes}m)!")
+                                }
+                            },
+                            onSelectCategoryCode = { code ->
+                                viewModel.selectCategoryCode(code)
+                                navigateToTab(StudentTab.MATERIALS)
+                            },
                             onOpenUpdatePopup = onOpenUpdatePopup,
                             onSearchQueryChange = viewModel::updateQuery,
                             onSearchSubmit = { navigateToTab(StudentTab.MATERIALS) },
@@ -287,6 +327,7 @@ fun StudentShell(
                         StudentTab.BRANCHES -> StudentBranchesScreen(
                             branches = branches,
                             subjects = subjects,
+                            semesters = semesters,
                             onSelectSubjectMaterials = { branchId, sem, subId ->
                                 viewModel.selectBranchFilter(branchId)
                                 viewModel.selectSemesterFilter(sem)
@@ -307,6 +348,7 @@ fun StudentShell(
                             subjects = subjects,
                             boards = boards,
                             colleges = colleges,
+                            semesters = semesters,
                             customCategories = categories,
                             bookmarkedIds = bookmarkedIds,
                             onQueryChange = viewModel::updateQuery,
@@ -325,7 +367,28 @@ fun StudentShell(
 
                         StudentTab.BOOKMARKS -> StudentBookmarksScreen(
                             bookmarks = bookmarks,
+                            offlineEntries = offlineEntries,
+                            documentNotes = documentNotes,
                             onOpenMaterialById = onOpenMaterialById,
+                            onOpenOfflineEntry = { entry ->
+                                if (onOpenDocumentWithMeta != null) {
+                                    onOpenDocumentWithMeta(entry.materialId, entry.title, entry.fileName, entry.mimeType)
+                                } else {
+                                    onOpenMaterialById(entry.materialId, entry.title)
+                                }
+                            },
+                            onRemoveOfflineEntry = { materialId ->
+                                scope.launch {
+                                    studyCompanionStore?.removeFromOfflineLocker(materialId)
+                                    snackbarHostState.showSnackbar("Removed from Offline Locker")
+                                }
+                            },
+                            onDeleteDocumentNote = { materialId ->
+                                scope.launch {
+                                    studyCompanionStore?.deleteDocumentNote(materialId)
+                                    snackbarHostState.showSnackbar("Study note deleted")
+                                }
+                            },
                             onRemoveBookmark = viewModel::removeBookmark,
                             onBrowseMaterials = { navigateToTab(StudentTab.MATERIALS) },
                         )
@@ -336,6 +399,7 @@ fun StudentShell(
                             boards = boards,
                             colleges = colleges,
                             branches = branches,
+                            semesters = semesters,
                             themePreference = themePreference,
                             accentPalette = accentPalette,
                             isSaving = isSavingProfile,

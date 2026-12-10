@@ -166,6 +166,144 @@ export function resolveInitialStatus(role: UserRole, publishImmediately: boolean
   return 'PENDING';
 }
 
+export const APP_DRIVE_ROOT_FOLDER = 'Diploma Study Hub';
+export const LOCKED_ADMIN_DRIVE_EMAIL = 'echo.cloud76@gmail.com';
+
+const ZIP_LOCAL_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+const ZIP_EMPTY_MAGIC = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+
+export interface DocumentValidationResult {
+  valid: boolean;
+  error?: string;
+  resolvedMimeType?: string;
+  resolvedExtension?: '.pdf' | '.docx' | '.pptx' | '.ipynb';
+  sanitizedFileName?: string;
+}
+
+const FORMAT_SPECS: Record<
+  '.pdf' | '.docx' | '.pptx' | '.ipynb',
+  { primaryMime: string; acceptedMimes: string[] }
+> = {
+  '.pdf': {
+    primaryMime: 'application/pdf',
+    acceptedMimes: ['application/pdf'],
+  },
+  '.docx': {
+    primaryMime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    acceptedMimes: [
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/octet-stream',
+      'application/zip',
+    ],
+  },
+  '.pptx': {
+    primaryMime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    acceptedMimes: [
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'application/octet-stream',
+      'application/zip',
+    ],
+  },
+  '.ipynb': {
+    primaryMime: 'application/x-ipynb+json',
+    acceptedMimes: [
+      'application/x-ipynb+json',
+      'application/json',
+      'text/plain',
+      'application/octet-stream',
+    ],
+  },
+};
+
+export function detectDocumentExtension(
+  fileName: string,
+  mimeType?: string,
+): '.pdf' | '.docx' | '.pptx' | '.ipynb' | null {
+  const lower = (fileName ?? '').trim().toLowerCase();
+  if (lower.endsWith('.pdf')) return '.pdf';
+  if (lower.endsWith('.docx')) return '.docx';
+  if (lower.endsWith('.pptx')) return '.pptx';
+  if (lower.endsWith('.ipynb')) return '.ipynb';
+
+  const cleanMime = (mimeType ?? '').split(';')[0].trim().toLowerCase();
+  if (cleanMime === 'application/pdf') return '.pdf';
+  if (cleanMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return '.docx';
+  if (cleanMime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') return '.pptx';
+  if (cleanMime === 'application/x-ipynb+json' || cleanMime === 'application/json') return '.ipynb';
+  return null;
+}
+
+export function resolveMimeTypeForFile(fileName: string, mimeType?: string): string {
+  const ext = detectDocumentExtension(fileName, mimeType) ?? '.pdf';
+  return FORMAT_SPECS[ext].primaryMime;
+}
+
+export function sanitizeDocumentFileName(
+  fileName: string,
+  extension: '.pdf' | '.docx' | '.pptx' | '.ipynb',
+): string {
+  const stripped = (fileName ?? '').replace(/\.(pdf|docx|pptx|ipynb)$/i, '');
+  return sanitizeFolderSegment(stripped, 'document') + extension;
+}
+
+export function validateDocumentPayload(
+  buffer: Buffer,
+  fileName: string,
+  mimeType: string,
+  maxBytes: number,
+): DocumentValidationResult {
+  const ext = detectDocumentExtension(fileName);
+  if (!ext) {
+    return {
+      valid: false,
+      error: 'Only .pdf, .docx, .pptx, and .ipynb study documents are permitted',
+    };
+  }
+
+  const spec = FORMAT_SPECS[ext];
+  const cleanMime = (mimeType ?? '').split(';')[0].trim().toLowerCase();
+  if (cleanMime && !spec.acceptedMimes.includes(cleanMime)) {
+    return {
+      valid: false,
+      error: `Invalid MIME type '${cleanMime}' for ${ext} file`,
+    };
+  }
+
+  if (!buffer || buffer.length < 4) {
+    return { valid: false, error: 'Document file is empty or corrupted' };
+  }
+  if (buffer.length > maxBytes) {
+    return { valid: false, error: `Document exceeds maximum allowed size of ${maxBytes} bytes` };
+  }
+
+  if (ext === '.pdf') {
+    if (buffer.length < 5 || !buffer.subarray(0, 5).equals(PDF_MAGIC_HEADER)) {
+      return { valid: false, error: 'Invalid PDF header signature (%PDF- required)' };
+    }
+  } else if (ext === '.docx' || ext === '.pptx') {
+    const header = buffer.subarray(0, 4);
+    if (!header.equals(ZIP_LOCAL_MAGIC) && !header.equals(ZIP_EMPTY_MAGIC)) {
+      return { valid: false, error: `Invalid ${ext} container signature (OOXML ZIP required)` };
+    }
+  } else if (ext === '.ipynb') {
+    try {
+      const parsed = JSON.parse(buffer.toString('utf8').replace(/^\uFEFF/, '')) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cells)) {
+        return { valid: false, error: 'Invalid Jupyter Notebook (.ipynb): missing cells array' };
+      }
+    } catch {
+      return { valid: false, error: 'Invalid Jupyter Notebook (.ipynb): malformed JSON content' };
+    }
+  }
+
+  return {
+    valid: true,
+    resolvedMimeType: spec.primaryMime,
+    resolvedExtension: ext,
+    sanitizedFileName: sanitizeDocumentFileName(fileName, ext),
+  };
+}
+
 export function validatePdfPayload(
   buffer: Buffer,
   fileName: string,
@@ -175,19 +313,7 @@ export function validatePdfPayload(
   if (!fileName || !fileName.toLowerCase().endsWith('.pdf')) {
     return { valid: false, error: 'Only .pdf files are permitted' };
   }
-  if (mimeType && mimeType !== 'application/pdf') {
-    return { valid: false, error: 'MIME type must be application/pdf' };
-  }
-  if (!buffer || buffer.length < 5) {
-    return { valid: false, error: 'PDF file is empty or corrupted' };
-  }
-  if (buffer.length > maxBytes) {
-    return { valid: false, error: `PDF exceeds maximum allowed size of ${maxBytes} bytes` };
-  }
-  if (!buffer.subarray(0, 5).equals(PDF_MAGIC_HEADER)) {
-    return { valid: false, error: 'Invalid PDF header signature (%PDF- required)' };
-  }
-  return { valid: true };
+  return validateDocumentPayload(buffer, fileName, mimeType, maxBytes);
 }
 
 export function sanitizeFolderSegment(raw: string, fallback = 'General'): string {
@@ -221,7 +347,7 @@ export function buildDriveFolderSegments(params: {
   semesterName: string;
   category: string;
 }): string[] {
-  const segments = ['DiplomaStudyHub'];
+  const segments = [APP_DRIVE_ROOT_FOLDER];
   const cleanCollege = (params.collegeName ?? '').trim();
   if (
     cleanCollege.length > 0 &&

@@ -1,5 +1,6 @@
 package com.diplomastudyhub.admin
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -28,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
@@ -54,8 +56,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,16 +75,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.diplomastudyhub.core.model.DocumentFormat
+import com.diplomastudyhub.core.model.MaterialCategory
 import com.diplomastudyhub.core.model.MaterialStatus
 import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.model.UserRole
+import com.diplomastudyhub.core.theme.AccentPalette
 import com.diplomastudyhub.core.theme.AmberScale
 import com.diplomastudyhub.core.theme.CyanScale
 import com.diplomastudyhub.core.theme.EmeraldScale
 import com.diplomastudyhub.core.theme.IndigoScale
 import com.diplomastudyhub.core.theme.LocalDesignGradients
 import com.diplomastudyhub.core.theme.RoseScale
+import com.diplomastudyhub.core.theme.ThemePreference
 import com.diplomastudyhub.core.theme.VioletScale
 import com.diplomastudyhub.core.ui.CategoryPill
 import com.diplomastudyhub.core.ui.ColorfulPillTabs
@@ -93,11 +101,15 @@ import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ScopePill
 import com.diplomastudyhub.core.ui.StatusBadge
 import com.diplomastudyhub.core.util.FormatUtils
+import com.diplomastudyhub.staff.StaffUploadForm
+import com.diplomastudyhub.staff.StaffViewModel
 import com.example.R
+import kotlinx.coroutines.launch
 
 enum class AdminSection(val label: String) {
     OVERVIEW("Overview"),
     PENDING_APPROVALS("Pending"),
+    DIRECT_PUBLISH("Direct Publish"),
     ALL_MATERIALS("Materials"),
     PUBLISHED_MATERIALS("Published"),
     REJECTED_MATERIALS("Rejected"),
@@ -128,20 +140,37 @@ fun AdminDashboardScreen(
     adminUser: UserProfile,
     viewModel: AdminViewModel,
     onOpenMaterialPdf: (StudyMaterial) -> Unit,
-    onOpenDirectUpload: () -> Unit,
-    onBackToStudentHub: () -> Unit,
+    onOpenDirectUpload: () -> Unit = {},
+    onBackToStudentHub: (() -> Unit)? = null,
     onCheckForUpdates: () -> Unit = {},
+    staffViewModel: StaffViewModel? = null,
+    themePreference: ThemePreference = ThemePreference.SYSTEM,
+    accentPalette: AccentPalette = AccentPalette.AURORA,
+    onThemeChange: (ThemePreference) -> Unit = {},
+    onAccentPaletteChange: (AccentPalette) -> Unit = {},
+    onSignOut: () -> Unit = {},
 ) {
     val gradients = LocalDesignGradients.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var activeSection by rememberSaveable { mutableStateOf(AdminSection.OVERVIEW) }
     var rejectingMaterial by remember { mutableStateOf<StudyMaterial?>(null) }
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val handleBack = {
+    val handleBack: () -> Unit = {
         if (activeSection != AdminSection.OVERVIEW) {
             activeSection = AdminSection.OVERVIEW
-        } else {
+        } else if (onBackToStudentHub != null) {
             onBackToStudentHub()
+        } else {
+            val now = System.currentTimeMillis()
+            if (now - lastBackPressMs <= 2000L) {
+                (context as? Activity)?.finish()
+            } else {
+                lastBackPressMs = now
+                scope.launch { snackbarHostState.showSnackbar("Press back again to exit") }
+            }
         }
     }
     BackHandler(onBack = handleBack)
@@ -161,15 +190,27 @@ fun AdminDashboardScreen(
     val gmailVerificationState by viewModel.gmailVerificationState.collectAsStateWithLifecycle()
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     val appConfig by viewModel.appConfig.collectAsStateWithLifecycle()
     val driveStatus by viewModel.driveStatus.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val isMessageError by viewModel.isMessageError.collectAsStateWithLifecycle()
+    val approvedStaffInvites = remember(staffInvites) {
+        staffInvites.filter { it.parsedStatus == com.diplomastudyhub.core.model.StaffInviteStatus.APPROVED }
+    }
+    val categoryOptions = remember(categories) {
+        val map = linkedMapOf<String, String>()
+        MaterialCategory.entries.forEach { map[it.name] = it.displayLabel }
+        categories.forEach { cat ->
+            val key = cat.code.ifBlank { cat.name }.uppercase()
+            if (key !in map) map[key] = cat.name
+        }
+        map.entries.map { it.key to it.value }
+    }
 
     LaunchedEffect(message) {
-        message?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
+        if (message != null) {
+            kotlinx.coroutines.delay(4_500L)
             viewModel.consumeMessage()
         }
     }
@@ -193,15 +234,32 @@ fun AdminDashboardScreen(
                 ),
                 title = {
                     Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Super Admin",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            androidx.compose.material3.Surface(
+                                color = VioletScale.S500.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(6.dp),
+                            ) {
+                                Text(
+                                    text = "GOVERNANCE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VioletScale.S600,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                         Text(
-                            text = "Admin Console",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = adminUser.email,
+                            text = "${adminUser.email} • Review, Approve & Direct Publish",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -210,8 +268,10 @@ fun AdminDashboardScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = handleBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                    if (activeSection != AdminSection.OVERVIEW || onBackToStudentHub != null) {
+                        IconButton(onClick = handleBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                        }
                     }
                 },
                 actions = {
@@ -222,10 +282,19 @@ fun AdminDashboardScreen(
                         Icon(Icons.Filled.SystemUpdate, contentDescription = "Check updates")
                     }
                     IconButton(
-                        onClick = onOpenDirectUpload,
+                        onClick = {
+                            if (staffViewModel != null) activeSection = AdminSection.DIRECT_PUBLISH
+                            else onOpenDirectUpload()
+                        },
                         modifier = Modifier.testTag("admin_direct_upload_button"),
                     ) {
-                        Icon(Icons.Filled.UploadFile, contentDescription = "Upload PDF")
+                        Icon(Icons.Filled.UploadFile, contentDescription = "Direct Publish Document")
+                    }
+                    IconButton(
+                        onClick = onSignOut,
+                        modifier = Modifier.testTag("admin_topbar_sign_out"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = stringResource(R.string.sign_out))
                     }
                 },
             )
@@ -244,11 +313,59 @@ fun AdminDashboardScreen(
                 onSelect = { idx -> activeSection = AdminSection.entries[idx] },
             )
 
+            message?.let { statusText ->
+                androidx.compose.material3.Surface(
+                    color = if (isMessageError) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        EmeraldScale.S500.copy(alpha = 0.16f)
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("admin_status_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = if (isMessageError) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = viewModel::consumeMessage,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Dismiss message",
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             when (activeSection) {
                 AdminSection.OVERVIEW -> {
+                    val staffSublabel = if (stats.pendingStaffInvites > 0) {
+                        "Active: ${stats.activeStaff} • Invited: ${stats.pendingStaffInvites}"
+                    } else {
+                        "Active: ${stats.activeStaff}"
+                    }
                     val overviewStatCards = listOf(
                         AdminKpiItem("Students", stats.totalStudents.toString(), "Active: ${stats.activeStudents}", listOf(IndigoScale.S600, CyanScale.S500)),
-                        AdminKpiItem("Staff", stats.totalStaff.toString(), "Active: ${stats.activeStaff}", listOf(VioletScale.S600, RoseScale.S500)),
+                        AdminKpiItem("Staff", stats.totalStaff.toString(), staffSublabel, listOf(VioletScale.S600, RoseScale.S500)),
                         AdminKpiItem("Published", stats.publishedMaterials.toString(), "Total: ${stats.totalMaterials}", listOf(EmeraldScale.S600, CyanScale.S500)),
                         AdminKpiItem("Pending", stats.pendingUploads.toString(), "Awaiting review", listOf(AmberScale.S600, RoseScale.S500)),
                     )
@@ -371,7 +488,7 @@ fun AdminDashboardScreen(
                 }
 
                 AdminSection.PENDING_APPROVALS -> AdminMaterialsTab(
-                    title = "Pending Approvals",
+                    title = "Pending Staff Reviews",
                     materials = materials.filter { it.parsedStatus == MaterialStatus.PENDING },
                     onRead = onOpenMaterialPdf,
                     onApprove = { viewModel.approveMaterial(it) },
@@ -379,6 +496,40 @@ fun AdminDashboardScreen(
                     onArchive = null,
                     onDelete = { viewModel.deleteMaterial(it) },
                 )
+
+                AdminSection.DIRECT_PUBLISH -> {
+                    if (staffViewModel != null) {
+                        val isUploading by staffViewModel.isUploading.collectAsStateWithLifecycle()
+                        val uploadStatus by staffViewModel.statusMessage.collectAsStateWithLifecycle()
+                        LaunchedEffect(uploadStatus) {
+                            uploadStatus?.let { msg ->
+                                snackbarHostState.showSnackbar(msg)
+                                staffViewModel.consumeMessage()
+                            }
+                        }
+                        StaffUploadForm(
+                            user = adminUser,
+                            adminDriveEmail = DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
+                            colleges = colleges,
+                            allowedBranches = branches,
+                            semesters = semesters,
+                            subjects = subjects,
+                            categoryOptions = categoryOptions,
+                            isUploading = isUploading,
+                            maxUploadSizeMb = appConfig.maxUploadSizeMb,
+                            viewModel = staffViewModel,
+                            onUploadSubmitted = { activeSection = AdminSection.PUBLISHED_MATERIALS },
+                        )
+                    } else {
+                        Box(modifier = Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                            GradientButton(
+                                text = "Open Upload Form",
+                                icon = Icons.Filled.UploadFile,
+                                onClick = onOpenDirectUpload,
+                            )
+                        }
+                    }
+                }
 
                 AdminSection.ALL_MATERIALS -> AdminMaterialsTab(
                     title = "Materials (${materials.size})",
@@ -425,6 +576,8 @@ fun AdminDashboardScreen(
                     onToggleActive = viewModel::toggleUserActive,
                     onPromoteToStaff = null,
                     onDemoteToStudent = viewModel::demoteStaffToStudent,
+                    pendingStaffInvites = approvedStaffInvites,
+                    onRevokeInvite = viewModel::revokeStaffInvite,
                 )
 
                 AdminSection.CREATE_STAFF -> AdminCreateStaffTab(
@@ -443,6 +596,8 @@ fun AdminDashboardScreen(
                     assignments = staffAssignments,
                     branches = branches,
                     onSavePermissions = viewModel::saveStaffScope,
+                    pendingStaffInvites = approvedStaffInvites,
+                    onUpdateInviteBranches = viewModel::updateStaffInviteBranches,
                 )
 
                 AdminSection.CATEGORIES -> AdminCategoriesTab(
@@ -456,11 +611,32 @@ fun AdminDashboardScreen(
                     colleges = colleges,
                     onAddCollege = viewModel::addCollege,
                     onDeleteCollege = viewModel::deleteCollege,
+                    onDeleteAllColleges = viewModel::deleteAllColleges,
                 )
-                AdminSection.BRANCHES -> AdminBranchesTab(branches = branches, onAddBranch = viewModel::addBranch)
-                AdminSection.SEMESTERS -> AdminSemestersTab(semesters = semesters, onAddSemester = viewModel::addSemester)
-                AdminSection.SUBJECTS -> AdminSubjectsTab(branches = branches, boards = boards, subjects = subjects, onAddSubject = viewModel::addSubject)
-                AdminSection.NOTIFICATIONS -> AdminNotificationsTab(branches = branches, notifications = notifications, onBroadcast = viewModel::broadcastNotification)
+                AdminSection.BRANCHES -> AdminBranchesTab(
+                    branches = branches,
+                    onAddBranch = viewModel::addBranch,
+                    onDeleteBranch = viewModel::deleteBranch,
+                )
+                AdminSection.SEMESTERS -> AdminSemestersTab(
+                    semesters = semesters,
+                    onAddSemester = viewModel::addSemester,
+                    onDeleteSemester = viewModel::deleteSemester,
+                )
+                AdminSection.SUBJECTS -> AdminSubjectsTab(
+                    branches = branches,
+                    boards = boards,
+                    subjects = subjects,
+                    semesters = semesters,
+                    onAddSubject = viewModel::addSubject,
+                    onDeleteSubject = viewModel::deleteSubject,
+                )
+                AdminSection.NOTIFICATIONS -> AdminNotificationsTab(
+                    branches = branches,
+                    notifications = notifications,
+                    onBroadcast = viewModel::broadcastNotification,
+                    onDeleteNotification = viewModel::deleteNotification,
+                )
                 AdminSection.AUDIT_LOGS -> AdminAuditLogsTab(logs = auditLogs)
                 AdminSection.SETTINGS -> AdminSettingsTab(
                     config = appConfig,
@@ -482,6 +658,11 @@ fun AdminDashboardScreen(
                         viewModel.testBackendConnection(currentBackendUrl)
                     },
                     onSave = viewModel::saveAppSettings,
+                    themePreference = themePreference,
+                    accentPalette = accentPalette,
+                    onThemeChange = onThemeChange,
+                    onAccentPaletteChange = onAccentPaletteChange,
+                    onSignOut = onSignOut,
                 )
             }
         }
@@ -626,6 +807,7 @@ private fun AdminMaterialCard(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusBadge(material.parsedStatus)
                 CategoryPill(material.categoryDisplayLabel)
+                ScopePill(material.documentFormat.badge)
                 ScopePill("SEM ${material.semester}")
             }
             Text(

@@ -10,6 +10,7 @@ import com.diplomastudyhub.core.model.BranchEntity
 import com.diplomastudyhub.core.model.CategoryEntity
 import com.diplomastudyhub.core.model.CollegeEntity
 import com.diplomastudyhub.core.model.MaterialCategory
+import com.diplomastudyhub.core.model.SemesterEntity
 import com.diplomastudyhub.core.model.StateEntity
 import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.SubjectEntity
@@ -95,6 +96,14 @@ class StudentViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
+    val semesters: StateFlow<List<SemesterEntity>> = catalogRepository.observeActiveSemesters()
+        .catch { e ->
+            val root = e.unwrapFirestoreErrorOrThrowCancellation()
+            Log.w(TAG, "Semesters error: ${root.message}")
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
     val subjects: StateFlow<List<SubjectEntity>> = catalogRepository.observeActiveSubjects()
         .catch { e ->
             val root = e.unwrapFirestoreErrorOrThrowCancellation()
@@ -165,7 +174,13 @@ class StudentViewModel(
                         .filter { mat -> filter.subjectId.isBlank() || mat.subjectId == filter.subjectId }
                         .filter { mat ->
                             val activeCat = filter.categoryCode?.takeIf { it.isNotBlank() } ?: filter.category?.name
-                            activeCat == null || mat.category.equals(activeCat, ignoreCase = true)
+                            if (activeCat == null) true
+                            else {
+                                val normMat = mat.category.trim().replace('_', ' ')
+                                val normFilter = activeCat.trim().replace('_', ' ')
+                                mat.category.equals(activeCat, ignoreCase = true) ||
+                                    normMat.equals(normFilter, ignoreCase = true)
+                            }
                         }
                         .filter { mat -> filter.boardId.isBlank() || mat.boardId == filter.boardId }
                         .filter { mat -> filter.collegeId.isBlank() || mat.collegeId == filter.collegeId }

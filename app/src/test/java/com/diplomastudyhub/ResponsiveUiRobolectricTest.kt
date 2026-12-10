@@ -332,10 +332,11 @@ class ResponsiveUiRobolectricTest {
     @Test
     @Config(qualifiers = "w432dp-h915dp-port-xxxhdpi")
     fun testStudentProfileAndNotifications_432dpXxxhdpi_largeHeight() {
+        val studentUser = sampleUser.copy(role = UserRole.STUDENT.name)
         composeTestRule.setContent {
             DiplomaStudyHubTheme(themePreference = ThemePreference.LIGHT) {
                 StudentProfileScreen(
-                    user = sampleUser,
+                    user = studentUser,
                     states = sampleStates,
                     boards = sampleBoards,
                     colleges = sampleColleges,
@@ -356,11 +357,6 @@ class ResponsiveUiRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("open_admin_dashboard_button")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .assertWithinViewportWidth(432.dp, minHeight = 48.dp)
-
         composeTestRule.onNodeWithTag("profile_save_button")
             .performScrollTo()
             .assertIsDisplayed()
@@ -370,6 +366,41 @@ class ResponsiveUiRobolectricTest {
             .performScrollTo()
             .assertIsDisplayed()
             .assertWithinViewportWidth(432.dp, minHeight = 48.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w393dp-h851dp-port-xxhdpi")
+    fun testStaffUserDoesNotSeeStudentProfileForm() {
+        val staffUser = sampleUser.copy(role = UserRole.STAFF.name)
+        composeTestRule.setContent {
+            DiplomaStudyHubTheme(themePreference = ThemePreference.LIGHT) {
+                StudentProfileScreen(
+                    user = staffUser,
+                    states = sampleStates,
+                    boards = sampleBoards,
+                    colleges = sampleColleges,
+                    branches = sampleBranches,
+                    themePreference = ThemePreference.SYSTEM,
+                    isSaving = false,
+                    availableUpdateRelease = null,
+                    onOpenUpdatePopup = {},
+                    onCheckForUpdates = {},
+                    onSavePreferences = { _, _, _, _, _, _ -> },
+                    onThemeChange = {},
+                    onOpenNotifications = {},
+                    onOpenStaffPortal = {},
+                    onOpenAdminPortal = {},
+                    onSignOut = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("open_staff_dashboard_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("profile_save_button")
+            .assertDoesNotExist()
     }
 
     @Test
@@ -477,7 +508,7 @@ class ResponsiveUiRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("Read PDF")
+        composeTestRule.onNodeWithText("Read")
             .assertIsDisplayed()
             .assertWithinViewportWidth(320.dp, minHeight = 48.dp)
         composeTestRule.onNodeWithText("Remove")

@@ -112,6 +112,7 @@ fun StudyMaterialCard(
                             label = material.categoryDisplayLabel,
                             gradientColors = categoryColors,
                         )
+                        ScopePill(label = material.documentFormat.badge)
                         ScopePill(label = "SEM ${material.semester}")
                         if (material.subjectCode.isNotBlank()) {
                             ScopePill(label = material.subjectCode)

@@ -26,6 +26,11 @@ android {
         ?: System.getenv("GITHUB_RELEASES_REPO")
         ?: System.getenv("GITHUB_REPOSITORY")
       )?.trim()?.replace("\"", "").orEmpty()
+    val resolvedBackendBaseUrl = (
+      findProperty("BACKEND_BASE_URL")?.toString()
+        ?: System.getenv("BACKEND_BASE_URL")
+      )?.trim()?.replace("\"", "")?.takeIf { it.isNotEmpty() }
+      ?: "https://api.diplomastudyhub.example.com"
 
     applicationId = "com.aistudio.diplomastudyhub.krmzvp"
     minSdk = 24
@@ -34,7 +39,7 @@ android {
     versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    buildConfigField("String", "BACKEND_BASE_URL", "\"https://api.diplomastudyhub.example.com\"")
+    buildConfigField("String", "BACKEND_BASE_URL", "\"$resolvedBackendBaseUrl\"")
     buildConfigField("String", "GITHUB_RELEASES_REPO", "\"$resolvedGithubRepo\"")
   }
 

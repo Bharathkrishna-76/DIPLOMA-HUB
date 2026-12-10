@@ -137,6 +137,7 @@ data class StudyMaterial(
             ?: category.replace('_', ' ').trim().ifBlank { MaterialCategory.NOTES.shortLabel }
     val parsedStatus: MaterialStatus get() = MaterialStatus.fromRaw(status)
     val parsedVisibility: VisibilityScope get() = VisibilityScope.fromRaw(visibilityScope)
+    val documentFormat: DocumentFormat get() = DocumentFormat.detectOrDefault(fileName, mimeType)
 }
 
 @Keep

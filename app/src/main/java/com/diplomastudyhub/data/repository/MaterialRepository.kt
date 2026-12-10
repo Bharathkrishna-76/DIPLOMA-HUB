@@ -138,6 +138,7 @@ class MaterialRepository(
         driveFolderPath: String = "",
         fileName: String,
         fileSizeBytes: Long,
+        mimeType: String = "application/pdf",
         publisherName: String,
         publishImmediatelyAsAdmin: Boolean = false,
     ): Result<String> {
@@ -147,6 +148,9 @@ class MaterialRepository(
             val uid = requireUserId()
             val status = if (publishImmediatelyAsAdmin) MaterialStatus.PUBLISHED.name else MaterialStatus.PENDING.name
             val safeCategory = category.trim().take(60).ifBlank { MaterialCategory.NOTES.name }
+            val resolvedMime = com.diplomastudyhub.core.model.DocumentFormat
+                .detectOrDefault(fileName, mimeType)
+                .primaryMimeType
             val payload = mapOf(
                 "title" to title.trim().take(200),
                 "description" to description.trim().take(2000),
@@ -162,11 +166,13 @@ class MaterialRepository(
                 "subjectCode" to subjectCode.trim().take(32),
                 "visibilityScope" to visibilityScope.name,
                 "driveFileId" to driveFileId.take(256),
-                "driveOwnerEmail" to driveOwnerEmail.trim().lowercase().take(200),
+                "driveOwnerEmail" to driveOwnerEmail.trim().lowercase().ifBlank {
+                    com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL
+                }.take(200),
                 "driveFolderPath" to driveFolderPath.trim().take(400),
                 "fileName" to fileName.trim().take(255).ifBlank { "document.pdf" },
                 "fileSizeBytes" to fileSizeBytes.coerceIn(0L, 104_857_600L),
-                "mimeType" to "application/pdf",
+                "mimeType" to resolvedMime,
                 "uploadedBy" to uid,
                 "publisherName" to publisherName.trim().take(100).ifBlank { "Faculty" },
                 "uploadedAt" to FieldValue.serverTimestamp(),

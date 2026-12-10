@@ -245,7 +245,13 @@ service cloud.firestore {
              (!('driveFolderPath' in data) || (data.driveFolderPath is string && data.driveFolderPath.size() <= 400)) &&
              data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255 &&
              data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 104857600 &&
-             data.mimeType == 'application/pdf' &&
+             data.mimeType in [
+               'application/pdf',
+               'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+               'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+               'application/x-ipynb+json',
+               'application/json'
+             ] &&
              isValidId(data.uploadedBy) &&
              data.publisherName is string && data.publisherName.size() >= 1 && data.publisherName.size() <= 100 &&
              isValidTimestamp(data.uploadedAt) &&
@@ -563,7 +569,7 @@ service cloud.firestore {
             'title', 'description', 'category', 'stateId', 'boardId', 'collegeId',
             'branchId', 'branchName', 'semester', 'subjectId', 'subjectName', 'subjectCode',
             'visibilityScope', 'driveFileId', 'driveOwnerEmail', 'driveFolderPath',
-            'fileName', 'fileSizeBytes', 'status', 'rejectionReason', 'updatedAt'
+            'fileName', 'fileSizeBytes', 'mimeType', 'status', 'rejectionReason', 'updatedAt'
           ])
         )
       );

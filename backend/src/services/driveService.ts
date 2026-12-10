@@ -3,14 +3,19 @@ import { Readable } from 'node:stream';
 import { google, type drive_v3 } from 'googleapis';
 import { loadBackendSecrets, persistAdminDriveRefreshToken } from '../config/secrets.js';
 import {
+  APP_DRIVE_ROOT_FOLDER,
   buildDriveFolderSegments,
+  detectDocumentExtension,
   isAdminDriveOwnerMatch,
+  resolveMimeTypeForFile,
+  sanitizeDocumentFileName,
   sanitizeFolderSegment,
 } from '../security/accessControl.js';
 
 export interface DriveUploadInput {
   fileBuffer: Buffer;
   fileName: string;
+  mimeType?: string;
   stateName: string;
   boardName: string;
   collegeName: string;
@@ -169,8 +174,8 @@ export async function completeAdminDriveOAuthCallback(
     savedToSecretManager = await persistAdminDriveRefreshToken(tokens.refresh_token);
   }
 
-  // Ensure root DiplomaStudyHub folder exists inside the Admin's Drive
-  await ensureFolder(drive, 'DiplomaStudyHub', secrets.driveRootFolderId || undefined);
+  // Ensure root "Diploma Study Hub" app folder exists inside echo.cloud76@gmail.com's Drive
+  await ensureFolder(drive, APP_DRIVE_ROOT_FOLDER, secrets.driveRootFolderId || undefined);
 
   return {
     adminUid: uid,
@@ -181,10 +186,10 @@ export async function completeAdminDriveOAuthCallback(
       linkedEmail,
       linkedDisplayName,
       matchesExpectedAdmin: true,
-      rootFolderName: 'DiplomaStudyHub',
+      rootFolderName: APP_DRIVE_ROOT_FOLDER,
       quotaUsedBytes: Number(about.data.storageQuota?.usage ?? 0),
       quotaLimitBytes: Number(about.data.storageQuota?.limit ?? 0),
-      message: `Connected centrally to Admin Gmail (${linkedEmail}). All Staff and Admin uploads now store here.`,
+      message: `Connected centrally to ${linkedEmail} → '${APP_DRIVE_ROOT_FOLDER}'. All uploads now store here automatically.`,
     },
   };
 }
@@ -241,10 +246,10 @@ export async function inspectAdminDriveStatus(expectedAdminEmail?: string): Prom
       linkedEmail: '',
       linkedDisplayName: '',
       matchesExpectedAdmin: false,
-      rootFolderName: 'DiplomaStudyHub',
+      rootFolderName: APP_DRIVE_ROOT_FOLDER,
       quotaUsedBytes: 0,
       quotaLimitBytes: 0,
-      message: `Google Drive is not yet linked to Admin Gmail (${targetEmail}). Tap "Link Admin Gmail Drive" to authorize.`,
+      message: `Google Drive is not yet linked to ${targetEmail}. Tap "Link Drive" to authorize folder '${APP_DRIVE_ROOT_FOLDER}'.`,
     };
   }
 
@@ -268,12 +273,12 @@ export async function inspectAdminDriveStatus(expectedAdminEmail?: string): Prom
     linkedEmail,
     linkedDisplayName: (about.data.user?.displayName ?? '').trim(),
     matchesExpectedAdmin: matches,
-    rootFolderName: 'DiplomaStudyHub',
+    rootFolderName: APP_DRIVE_ROOT_FOLDER,
     quotaUsedBytes: Number(about.data.storageQuota?.usage ?? 0),
     quotaLimitBytes: Number(about.data.storageQuota?.limit ?? 0),
     message: matches
-      ? `Verified central storage in Admin Gmail (${linkedEmail}).`
-      : `Linked Drive (${linkedEmail}) does not match expected Admin Gmail (${targetEmail}). Re-link with ${targetEmail}.`,
+      ? `Verified central storage in ${linkedEmail} → '${APP_DRIVE_ROOT_FOLDER}'.`
+      : `Linked Drive (${linkedEmail}) does not match expected Drive (${targetEmail}). Re-link with ${targetEmail}.`,
   };
 }
 
@@ -313,8 +318,8 @@ async function ensureFolder(
 }
 
 /**
- * Uploads a PDF privately into the Super Admin's Google Drive under:
- * DiplomaStudyHub/States/<State>/<Board>/<College>/<Branch>/<Semester>/<Category>/
+ * Uploads a study document (PDF, DOCX, PPTX, IPYNB) privately into echo.cloud76@gmail.com's
+ * Google Drive under: Diploma Study Hub/<Optional Institution>/<Branch>/<Semester>/<Category>/
  * Never uploads to personal staff drives and never creates public sharing links.
  */
 export async function uploadPrivatePdfToDrive(input: DriveUploadInput): Promise<DriveUploadResult> {
@@ -326,16 +331,18 @@ export async function uploadPrivatePdfToDrive(input: DriveUploadInput): Promise<
     currentParentId = await ensureFolder(drive, segment, currentParentId);
   }
 
-  const safeFileName = sanitizeFolderSegment(input.fileName.replace(/\.pdf$/i, ''), 'document') + '.pdf';
+  const ext = detectDocumentExtension(input.fileName, input.mimeType) ?? '.pdf';
+  const resolvedMime = input.mimeType?.trim() || resolveMimeTypeForFile(input.fileName, input.mimeType);
+  const safeFileName = sanitizeDocumentFileName(input.fileName, ext);
 
   const uploaded = await drive.files.create({
     requestBody: {
       name: safeFileName,
-      mimeType: 'application/pdf',
+      mimeType: resolvedMime,
       parents: currentParentId ? [currentParentId] : undefined,
     },
     media: {
-      mimeType: 'application/pdf',
+      mimeType: resolvedMime,
       body: Readable.from(input.fileBuffer),
     },
     fields: 'id',
@@ -358,15 +365,18 @@ export async function replacePrivatePdfInDrive(
   fileBuffer: Buffer,
   fileName: string,
   expectedAdminEmail?: string,
+  mimeType?: string,
 ): Promise<string> {
   const { drive, adminOwnerEmail } = await createDriveClient(expectedAdminEmail);
-  const safeFileName = sanitizeFolderSegment(fileName.replace(/\.pdf$/i, ''), 'document') + '.pdf';
+  const ext = detectDocumentExtension(fileName, mimeType) ?? '.pdf';
+  const resolvedMime = mimeType?.trim() || resolveMimeTypeForFile(fileName, mimeType);
+  const safeFileName = sanitizeDocumentFileName(fileName, ext);
 
   await drive.files.update({
     fileId: driveFileId,
-    requestBody: { name: safeFileName },
+    requestBody: { name: safeFileName, mimeType: resolvedMime },
     media: {
-      mimeType: 'application/pdf',
+      mimeType: resolvedMime,
       body: Readable.from(fileBuffer),
     },
   });

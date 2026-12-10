@@ -100,12 +100,6 @@ fun AuthScreen(
         )
     }
 
-    val roleHint = when (selectedRole) {
-        UserRole.STUDENT -> "Open access — any student can sign in with Google."
-        UserRole.STAFF -> "Verified Gmail approval from Super Admin is required."
-        UserRole.SUPER_ADMIN -> "Restricted to authorized Super Admin accounts."
-    }
-
     Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
         Box(
             modifier = Modifier
@@ -157,13 +151,13 @@ fun AuthScreen(
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         BrandLogoMark(size = 96.dp, cornerRadius = 24.dp)
 
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
                                 text = stringResource(R.string.app_name),
@@ -173,67 +167,10 @@ fun AuthScreen(
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = "Choose your login role",
+                                text = "One-tap Google sign-in — opens Student, Staff, or Super Admin portal automatically.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
-                            )
-                        }
-
-                        // Role-based login selector
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            RoleLoginOptionCard(
-                                label = "Student",
-                                icon = Icons.Filled.School,
-                                selected = selectedRole == UserRole.STUDENT,
-                                onClick = {
-                                    errorMessage = null
-                                    onSelectRole(UserRole.STUDENT)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("auth_role_student"),
-                            )
-                            RoleLoginOptionCard(
-                                label = "Staff",
-                                icon = Icons.Filled.Badge,
-                                selected = selectedRole == UserRole.STAFF,
-                                onClick = {
-                                    errorMessage = null
-                                    onSelectRole(UserRole.STAFF)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("auth_role_staff"),
-                            )
-                            RoleLoginOptionCard(
-                                label = "Admin",
-                                icon = Icons.Filled.AdminPanelSettings,
-                                selected = selectedRole == UserRole.SUPER_ADMIN,
-                                onClick = {
-                                    errorMessage = null
-                                    onSelectRole(UserRole.SUPER_ADMIN)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("auth_role_super_admin"),
-                            )
-                        }
-
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = roleHint,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             )
                         }
 
@@ -268,7 +205,7 @@ fun AuthScreen(
                                     credentialManager = credentialManager,
                                     onAuthSuccess = {
                                         isLoading = false
-                                        onAuthSuccess(selectedRole)
+                                        onAuthSuccess(null)
                                     },
                                     onAuthError = { msg ->
                                         isLoading = false

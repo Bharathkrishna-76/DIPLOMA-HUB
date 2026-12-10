@@ -63,16 +63,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.diplomastudyhub.authentication.CatalogDropdownSelector
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Lock
 import com.diplomastudyhub.core.model.BoardEntity
 import com.diplomastudyhub.core.model.BookmarkEntity
 import com.diplomastudyhub.core.model.BranchEntity
 import com.diplomastudyhub.core.model.CategoryEntity
 import com.diplomastudyhub.core.model.CollegeEntity
 import com.diplomastudyhub.core.model.MaterialCategory
+import com.diplomastudyhub.core.model.SemesterEntity
 import com.diplomastudyhub.core.model.StateEntity
 import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.SubjectEntity
 import com.diplomastudyhub.core.model.UserProfile
+import com.diplomastudyhub.core.model.UserRole
 import com.diplomastudyhub.core.theme.AccentPalette
 import com.diplomastudyhub.core.theme.ThemePreference
 import com.diplomastudyhub.core.ui.BrandLogoMark
@@ -88,8 +93,11 @@ import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ScopePill
 import com.diplomastudyhub.core.ui.SkeletonMaterialList
 import com.diplomastudyhub.core.ui.StudyMaterialCard
+import com.diplomastudyhub.core.util.FormatUtils
 import com.diplomastudyhub.core.util.IndiaAcademicCatalogSeed
 import com.diplomastudyhub.core.util.UiState
+import com.diplomastudyhub.data.local.DocumentNoteEntry
+import com.diplomastudyhub.data.local.OfflineVaultEntry
 import com.diplomastudyhub.security.RoleGuard
 import com.diplomastudyhub.updater.GitHubReleaseInfo
 import com.example.BuildConfig
@@ -124,9 +132,13 @@ fun StudentMaterialsScreen(
     onRetry: () -> Unit,
     customCategories: List<CategoryEntity> = emptyList(),
     onCategoryCodeSelect: ((String?) -> Unit)? = null,
+    semesters: List<SemesterEntity> = emptyList(),
 ) {
     var showAdvancedFilters by remember { mutableStateOf(false) }
     var sortOption by remember { mutableStateOf(MaterialSortOption.NEWEST) }
+    val semesterNumbers = remember(semesters) {
+        semesters.map { it.number }.filter { it in 1..8 }.distinct().sorted().ifEmpty { (1..6).toList() }
+    }
 
     val branchOptions = remember(branches) {
         listOf("" to "All Branches") + if (branches.isNotEmpty()) {
@@ -151,7 +163,7 @@ fun StudentMaterialsScreen(
         val builtInCodes = MaterialCategory.entries.map { it.name.uppercase() }.toSet()
         val customs = customCategories
             .filter { it.code.uppercase() !in builtInCodes && it.name.isNotBlank() }
-            .map { Triple<String?, String, String>(it.name, it.name, "materials_cat_${it.id}") }
+            .map { Triple<String?, String, String>(it.code.ifBlank { it.name }, it.name, "materials_cat_${it.id}") }
         listOf(Triple<String?, String, String>(null, "All", "materials_cat_all")) + builtIns + customs
     }
     val categoryTabs = remember(allCategoryEntries) {
@@ -289,7 +301,7 @@ fun StudentMaterialsScreen(
                             label = { Text("Any Sem") },
                         )
                     }
-                    items((1..6).toList()) { sem ->
+                    items(semesterNumbers) { sem ->
                         FilterChip(
                             selected = filterState.semester == sem,
                             onClick = { onSemesterSelect(if (filterState.semester == sem) null else sem) },
@@ -375,7 +387,21 @@ fun StudentBookmarksScreen(
     onOpenMaterialById: (materialId: String, title: String) -> Unit,
     onRemoveBookmark: (bookmarkId: String) -> Unit,
     onBrowseMaterials: () -> Unit,
+    offlineEntries: List<OfflineVaultEntry> = emptyList(),
+    documentNotes: List<DocumentNoteEntry> = emptyList(),
+    onOpenOfflineEntry: (OfflineVaultEntry) -> Unit = { onOpenMaterialById(it.materialId, it.title) },
+    onRemoveOfflineEntry: (String) -> Unit = {},
+    onDeleteDocumentNote: (String) -> Unit = {},
 ) {
+    var selectedSection by remember { mutableIntStateOf(0) }
+    val savedTabs = remember(bookmarks.size, offlineEntries.size, documentNotes.size) {
+        listOf(
+            "Bookmarks (${bookmarks.size})" to "saved_tab_bookmarks",
+            "Offline Locker (${offlineEntries.size})" to "saved_tab_offline",
+            "My Notes (${documentNotes.size})" to "saved_tab_notes",
+        )
+    }
+
     ResponsiveScreenContainer(maxContentWidth = 880.dp) { metrics ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -389,68 +415,237 @@ fun StudentBookmarksScreen(
         ) {
             item {
                 Text(
-                    text = "Saved Bookmarks",
+                    text = "Saved & Study Locker",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
             }
 
-            if (bookmarks.isEmpty()) {
-                item {
-                    EmptyStateCard(
-                        title = "No Bookmarks",
-                        subtitle = "Save materials for quick access.",
-                        actionLabel = "Browse",
-                        onAction = onBrowseMaterials,
-                    )
-                }
-            } else {
-                items(bookmarks, key = { it.id }) { bm ->
-                    GlassSurfaceCard(
-                        shape = RoundedCornerShape(18.dp),
-                        contentPadding = 14.dp,
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                CategoryPill(bm.categoryDisplayLabel)
-                                ScopePill("SEM ${bm.semester}")
-                            }
-                            Text(
-                                text = bm.materialTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
+            item {
+                ColorfulPillTabs(
+                    items = savedTabs,
+                    selectedIndex = selectedSection,
+                    onSelect = { selectedSection = it },
+                    contentPadding = PaddingValues(0.dp),
+                )
+            }
+
+            when (selectedSection) {
+                0 -> {
+                    if (bookmarks.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                title = "No Bookmarks",
+                                subtitle = "Save materials for quick access.",
+                                actionLabel = "Browse",
+                                onAction = onBrowseMaterials,
                             )
-                            Text(
-                                text = "${bm.subjectName} • ${bm.branchName}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                        }
+                    } else {
+                        items(bookmarks, key = { it.id }) { bm ->
+                            GlassSurfaceCard(
+                                shape = RoundedCornerShape(18.dp),
+                                contentPadding = 14.dp,
                             ) {
-                                OutlinedButton(
-                                    onClick = { onRemoveBookmark(bm.id) },
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Remove")
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        CategoryPill(bm.categoryDisplayLabel)
+                                        ScopePill("SEM ${bm.semester}")
+                                    }
+                                    Text(
+                                        text = bm.materialTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${bm.subjectName} • ${bm.branchName}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { onRemoveBookmark(bm.id) },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        ) {
+                                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Remove")
+                                        }
+                                        GradientButton(
+                                            text = "Read",
+                                            icon = Icons.AutoMirrored.Filled.MenuBook,
+                                            onClick = { onOpenMaterialById(bm.materialId, bm.materialTitle) },
+                                            shape = RoundedCornerShape(12.dp),
+                                        )
+                                    }
                                 }
-                                GradientButton(
-                                    text = "Read PDF",
-                                    icon = Icons.AutoMirrored.Filled.MenuBook,
-                                    onClick = { onOpenMaterialById(bm.materialId, bm.materialTitle) },
-                                    shape = RoundedCornerShape(12.dp),
+                            }
+                        }
+                    }
+                }
+
+                1 -> {
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "App-Private Offline Locker: Documents saved here open offline strictly inside this app — never exported or shareable.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
+                            }
+                        }
+                    }
+                    if (offlineEntries.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                title = "Offline Locker Empty",
+                                subtitle = "Open any document and tap the cloud-save icon to read it offline inside the app.",
+                                actionLabel = "Browse Library",
+                                onAction = onBrowseMaterials,
+                            )
+                        }
+                    } else {
+                        items(offlineEntries, key = { "offline_${it.materialId}" }) { entry ->
+                            GlassSurfaceCard(
+                                shape = RoundedCornerShape(18.dp),
+                                contentPadding = 14.dp,
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        CategoryPill(entry.format.badge)
+                                        ScopePill("OFFLINE VIEW ONLY")
+                                        if (entry.fileSizeBytes > 0L) {
+                                            ScopePill(FormatUtils.formatFileSize(entry.fileSizeBytes))
+                                        }
+                                    }
+                                    Text(
+                                        text = entry.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (entry.subjectName.isNotBlank() || entry.branchName.isNotBlank()) {
+                                        Text(
+                                            text = listOf(entry.subjectName, entry.branchName).filter { it.isNotBlank() }.joinToString(" • "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { onRemoveOfflineEntry(entry.materialId) },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        ) {
+                                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Remove")
+                                        }
+                                        GradientButton(
+                                            text = "Read Offline",
+                                            icon = Icons.Filled.CloudDone,
+                                            onClick = { onOpenOfflineEntry(entry) },
+                                            shape = RoundedCornerShape(12.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    if (documentNotes.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                title = "No Study Notes Yet",
+                                subtitle = "Tap the Notes icon inside the document reader to save personal revision notes.",
+                                actionLabel = "Browse Library",
+                                onAction = onBrowseMaterials,
+                            )
+                        }
+                    } else {
+                        items(documentNotes, key = { "note_${it.materialId}" }) { note ->
+                            GlassSurfaceCard(
+                                shape = RoundedCornerShape(18.dp),
+                                contentPadding = 14.dp,
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(Icons.Filled.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                        Text(
+                                            text = note.materialTitle,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (note.pageLabel.isNotBlank()) {
+                                            ScopePill(note.pageLabel)
+                                        }
+                                    }
+                                    Text(
+                                        text = note.noteText,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 5,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { onDeleteDocumentNote(note.materialId) },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        ) {
+                                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Delete")
+                                        }
+                                        GradientButton(
+                                            text = "Open Doc",
+                                            icon = Icons.AutoMirrored.Filled.MenuBook,
+                                            onClick = { onOpenMaterialById(note.materialId, note.materialTitle) },
+                                            shape = RoundedCornerShape(12.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -492,6 +687,7 @@ fun StudentProfileScreen(
             semester: Int,
         ) -> Unit
     )? = null,
+    semesters: List<SemesterEntity> = emptyList(),
 ) {
     val branchOptions = remember(branches) {
         if (branches.isNotEmpty()) branches.map { it.id to "${it.shortCode} — ${it.name}" }
@@ -500,6 +696,9 @@ fun StudentProfileScreen(
     val collegeOptions = remember(colleges) {
         listOf("" to "None / Enter manually") + colleges.map { it.id to it.name }
     }
+    val semesterNumbers = remember(semesters) {
+        semesters.map { it.number }.filter { it in 1..8 }.distinct().sorted().ifEmpty { (1..6).toList() }
+    }
 
     var displayName by remember(user.displayName) { mutableStateOf(user.displayName) }
     var mobileNumber by remember(user.mobileNumber) { mutableStateOf(user.mobileNumber) }
@@ -507,7 +706,9 @@ fun StudentProfileScreen(
     var collegeName by remember(user.collegeName) { mutableStateOf(user.collegeName) }
     var branchId by remember(user.branchId) { mutableStateOf(user.branchId) }
     var courseName by remember(user.courseName) { mutableStateOf(user.courseName) }
-    var semester by remember(user.semester) { mutableIntStateOf(user.semester.coerceIn(1, 6)) }
+    var semester by remember(user.semester, semesterNumbers) {
+        mutableIntStateOf(user.semester.takeIf { it in semesterNumbers } ?: semesterNumbers.first())
+    }
 
     ResponsiveScreenContainer(maxContentWidth = 680.dp) { metrics ->
         Column(
@@ -607,118 +808,120 @@ fun StudentProfileScreen(
                 }
             }
 
-            // Student Profile Details
-            GlassSurfaceCard(shape = RoundedCornerShape(18.dp), contentPadding = 16.dp) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "Student Profile",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    OutlinedTextField(
-                        value = displayName,
-                        onValueChange = { displayName = it },
-                        label = { Text("Full Name") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = mobileNumber,
-                        onValueChange = { raw ->
-                            mobileNumber = raw.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }.take(20)
-                        },
-                        label = { Text("Mobile Number") },
-                        placeholder = { Text("e.g., 9876543210") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("profile_mobile_input"),
-                    )
-                    if (colleges.isNotEmpty()) {
-                        CatalogDropdownSelector(
-                            label = "College / Institute (Optional)",
-                            selectedLabel = collegeOptions.firstOrNull { it.first == collegeId }?.second ?: "None / Enter manually",
-                            options = collegeOptions,
-                            onSelect = { pickedId ->
-                                collegeId = pickedId
-                                val pickedName = colleges.firstOrNull { it.id == pickedId }?.name.orEmpty()
-                                if (pickedName.isNotBlank()) collegeName = pickedName
-                            },
-                            testTag = "profile_college_dropdown",
+            // Student Profile Details — strictly shown only for Student accounts
+            if (user.parsedRole == UserRole.STUDENT) {
+                GlassSurfaceCard(shape = RoundedCornerShape(18.dp), contentPadding = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = "Student Profile",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                         )
-                    }
-                    OutlinedTextField(
-                        value = collegeName,
-                        onValueChange = { collegeName = it.take(180) },
-                        label = { Text("College / Institute Name (Optional)") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("profile_college_name_input"),
-                    )
-                    CatalogDropdownSelector(
-                        label = "Course / Branch",
-                        selectedLabel = branchOptions.firstOrNull { it.first == branchId }?.second ?: "Select Branch",
-                        options = branchOptions,
-                        onSelect = { pickedId ->
-                            branchId = pickedId
-                            val matchedName = branches.firstOrNull { it.id == pickedId }?.name
-                                ?: IndiaAcademicCatalogSeed.initialBranches.firstOrNull { it.id == pickedId }?.name
-                                ?: ""
-                            if (matchedName.isNotBlank()) courseName = matchedName
-                        },
-                        testTag = "profile_branch_dropdown",
-                    )
-                    OutlinedTextField(
-                        value = courseName,
-                        onValueChange = { courseName = it.take(120) },
-                        label = { Text("Course / Specialization") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("profile_course_input"),
-                    )
-                    Text("Semester", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        (1..6).forEach { sem ->
-                            FilterChip(
-                                selected = semester == sem,
-                                onClick = { semester = sem },
-                                label = { Text("Sem $sem") },
+                        OutlinedTextField(
+                            value = displayName,
+                            onValueChange = { displayName = it },
+                            label = { Text("Full Name") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = mobileNumber,
+                            onValueChange = { raw ->
+                                mobileNumber = raw.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }.take(20)
+                            },
+                            label = { Text("Mobile Number") },
+                            placeholder = { Text("e.g., 9876543210") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_mobile_input"),
+                        )
+                        if (colleges.isNotEmpty()) {
+                            CatalogDropdownSelector(
+                                label = "College / Institute (Optional)",
+                                selectedLabel = collegeOptions.firstOrNull { it.first == collegeId }?.second ?: "None / Enter manually",
+                                options = collegeOptions,
+                                onSelect = { pickedId ->
+                                    collegeId = pickedId
+                                    val pickedName = colleges.firstOrNull { it.id == pickedId }?.name.orEmpty()
+                                    if (pickedName.isNotBlank()) collegeName = pickedName
+                                },
+                                testTag = "profile_college_dropdown",
                             )
                         }
-                    }
-                    GradientButton(
-                        text = "Save",
-                        enabled = !isSaving,
-                        isLoading = isSaving,
-                        onClick = {
-                            if (onSaveDetailedProfile != null) {
-                                onSaveDetailedProfile(
-                                    displayName,
-                                    mobileNumber,
-                                    collegeId,
-                                    collegeName,
-                                    branchId,
-                                    courseName,
-                                    semester,
+                        OutlinedTextField(
+                            value = collegeName,
+                            onValueChange = { collegeName = it.take(180) },
+                            label = { Text("College / Institute Name (Optional)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_college_name_input"),
+                        )
+                        CatalogDropdownSelector(
+                            label = "Course / Branch",
+                            selectedLabel = branchOptions.firstOrNull { it.first == branchId }?.second ?: "Select Branch",
+                            options = branchOptions,
+                            onSelect = { pickedId ->
+                                branchId = pickedId
+                                val matchedName = branches.firstOrNull { it.id == pickedId }?.name
+                                    ?: IndiaAcademicCatalogSeed.initialBranches.firstOrNull { it.id == pickedId }?.name
+                                    ?: ""
+                                if (matchedName.isNotBlank()) courseName = matchedName
+                            },
+                            testTag = "profile_branch_dropdown",
+                        )
+                        OutlinedTextField(
+                            value = courseName,
+                            onValueChange = { courseName = it.take(120) },
+                            label = { Text("Course / Specialization") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_course_input"),
+                        )
+                        Text("Semester", style = MaterialTheme.typography.labelMedium)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            semesterNumbers.forEach { sem ->
+                                FilterChip(
+                                    selected = semester == sem,
+                                    onClick = { semester = sem },
+                                    label = { Text("Sem $sem") },
                                 )
-                            } else {
-                                onSavePreferences(displayName, "", "", collegeId, branchId, semester)
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("profile_save_button"),
-                    )
+                        }
+                        GradientButton(
+                            text = "Save",
+                            enabled = !isSaving,
+                            isLoading = isSaving,
+                            onClick = {
+                                if (onSaveDetailedProfile != null) {
+                                    onSaveDetailedProfile(
+                                        displayName,
+                                        mobileNumber,
+                                        collegeId,
+                                        collegeName,
+                                        branchId,
+                                        courseName,
+                                        semester,
+                                    )
+                                } else {
+                                    onSavePreferences(displayName, "", "", collegeId, branchId, semester)
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_save_button"),
+                        )
+                    }
                 }
             }
 

@@ -5,10 +5,12 @@ import { z } from 'zod';
 import { loadBackendSecrets } from '../config/secrets.js';
 import { getAppFirestore, requireAuthenticatedUser, requireRole } from '../middleware/auth.js';
 import {
+  detectDocumentExtension,
   evaluatePdfStreamAccess,
   evaluateUploadAuthorization,
-  sanitizeFolderSegment,
-  validatePdfPayload,
+  resolveMimeTypeForFile,
+  sanitizeDocumentFileName,
+  validateDocumentPayload,
   type MaterialRecord,
   type VisibilityScope,
 } from '../security/accessControl.js';
@@ -45,12 +47,8 @@ const uploadMetadataSchema = z.object({
   visibilityScope: z.enum(['NATIONAL', 'STATE', 'BOARD', 'COLLEGE']).default('NATIONAL'),
 });
 
-async function resolveConfiguredAdminDriveEmail(
-  db: FirebaseFirestore.Firestore,
-  fallbackEmail: string,
-): Promise<string> {
-  const snap = await db.collection('appConfig').doc('global').get();
-  return (String(snap.data()?.adminDriveEmail ?? '').trim() || fallbackEmail).toLowerCase();
+async function resolveLockedAdminDriveEmail(fallbackEmail: string): Promise<string> {
+  return (fallbackEmail.trim() || 'echo.cloud76@gmail.com').toLowerCase();
 }
 
 export const materialsRouter = Router();
@@ -72,18 +70,18 @@ materialsRouter.post(
       const file = req.file;
 
       if (!file) {
-        res.status(400).json({ error: 'PDF file multipart field "file" is required' });
+        res.status(400).json({ error: 'Document file multipart field "file" is required' });
         return;
       }
 
-      const fileValidation = validatePdfPayload(
+      const fileValidation = validateDocumentPayload(
         file.buffer,
         file.originalname,
         file.mimetype,
         secrets.maxUploadBytes,
       );
-      if (!fileValidation.valid) {
-        res.status(400).json({ error: fileValidation.error });
+      if (!fileValidation.valid || !fileValidation.resolvedMimeType || !fileValidation.sanitizedFileName) {
+        res.status(400).json({ error: fileValidation.error ?? 'Unsupported document format' });
         return;
       }
 
@@ -107,12 +105,12 @@ materialsRouter.post(
         return;
       }
 
-      const db = getAppFirestore(secrets.firestoreDatabaseId);
-      const adminDriveEmail = await resolveConfiguredAdminDriveEmail(db, secrets.adminDriveEmail);
+      const adminDriveEmail = await resolveLockedAdminDriveEmail(secrets.adminDriveEmail);
 
       const driveResult = await uploadPrivatePdfToDrive({
         fileBuffer: file.buffer,
-        fileName: file.originalname,
+        fileName: fileValidation.sanitizedFileName,
+        mimeType: fileValidation.resolvedMimeType,
         stateName: meta.stateName,
         boardName: meta.boardName,
         collegeName: meta.collegeName,
@@ -122,17 +120,15 @@ materialsRouter.post(
         expectedAdminEmail: adminDriveEmail,
       });
 
-      const safeFileName =
-        sanitizeFolderSegment(file.originalname.replace(/\.pdf$/i, ''), 'material') + '.pdf';
-
       res.status(201).json({
         driveFileId: driveResult.driveFileId,
         folderPath: driveResult.driveFolderPath,
         driveFolderPath: driveResult.driveFolderPath,
         driveOwnerEmail: driveResult.driveOwnerEmail,
-        fileName: safeFileName,
+        fileName: fileValidation.sanitizedFileName,
+        mimeType: fileValidation.resolvedMimeType,
         fileSizeBytes: file.size,
-        message: `Uploaded to Admin Google Drive (${driveResult.driveOwnerEmail})`,
+        message: `Uploaded to ${driveResult.driveOwnerEmail} → ${driveResult.driveFolderPath}`,
       });
     } catch (err) {
       res.status(500).json({ error: 'Upload failed', detail: (err as Error).message });
@@ -142,7 +138,7 @@ materialsRouter.post(
 
 /**
  * PUT /api/v1/materials/:id/replace
- * Replaces an existing PDF inside the Super Admin's central Google Drive.
+ * Replaces an existing study document inside the locked central Google Drive.
  */
 materialsRouter.put(
   '/:id/replace',
@@ -155,18 +151,18 @@ materialsRouter.put(
       const user = req.authUser!;
       const file = req.file;
       if (!file) {
-        res.status(400).json({ error: 'Replacement PDF file is required' });
+        res.status(400).json({ error: 'Replacement document file is required' });
         return;
       }
 
-      const validation = validatePdfPayload(
+      const validation = validateDocumentPayload(
         file.buffer,
         file.originalname,
         file.mimetype,
         secrets.maxUploadBytes,
       );
-      if (!validation.valid) {
-        res.status(400).json({ error: validation.error });
+      if (!validation.valid || !validation.resolvedMimeType || !validation.sanitizedFileName) {
+        res.status(400).json({ error: validation.error ?? 'Unsupported document format' });
         return;
       }
 
@@ -186,16 +182,18 @@ materialsRouter.put(
         return;
       }
 
-      const adminDriveEmail = await resolveConfiguredAdminDriveEmail(db, secrets.adminDriveEmail);
+      const adminDriveEmail = await resolveLockedAdminDriveEmail(secrets.adminDriveEmail);
       const verifiedOwner = await replacePrivatePdfInDrive(
         String(data.driveFileId),
         file.buffer,
-        file.originalname,
+        validation.sanitizedFileName,
         adminDriveEmail,
+        validation.resolvedMimeType,
       );
 
       await docRef.update({
-        fileName: sanitizeFolderSegment(file.originalname.replace(/\.pdf$/i, ''), 'material') + '.pdf',
+        fileName: validation.sanitizedFileName,
+        mimeType: validation.resolvedMimeType,
         fileSizeBytes: file.size,
         driveOwnerEmail: verifiedOwner,
         status: user.role === 'SUPER_ADMIN' ? data.status : 'PENDING',
@@ -230,7 +228,7 @@ materialsRouter.delete(
         return;
       }
 
-      const adminDriveEmail = await resolveConfiguredAdminDriveEmail(db, secrets.adminDriveEmail);
+      const adminDriveEmail = await resolveLockedAdminDriveEmail(secrets.adminDriveEmail);
       const driveFileId = String(snap.data()?.driveFileId ?? '');
       if (driveFileId) {
         await deletePrivatePdfFromDrive(driveFileId, adminDriveEmail);
@@ -294,15 +292,19 @@ materialsRouter.get(
         return;
       }
 
-      const adminDriveEmail = await resolveConfiguredAdminDriveEmail(db, secrets.adminDriveEmail);
+      const adminDriveEmail = await resolveLockedAdminDriveEmail(secrets.adminDriveEmail);
+      const storedMimeType = String(snap.data()?.mimeType ?? '');
 
       // Increment view counter asynchronously
       docRef
         .update({ viewCount: admin.firestore.FieldValue.increment(1) })
         .catch(() => undefined);
 
-      const safeFilename = sanitizeFolderSegment(material.fileName.replace(/\.pdf$/i, ''), 'document') + '.pdf';
-      res.setHeader('Content-Type', 'application/pdf');
+      const resolvedExt = detectDocumentExtension(material.fileName, storedMimeType) ?? '.pdf';
+      const resolvedMime = resolveMimeTypeForFile(material.fileName, storedMimeType);
+      const safeFilename = sanitizeDocumentFileName(material.fileName, resolvedExt);
+
+      res.setHeader('Content-Type', resolvedMime);
       res.setHeader('Content-Disposition', `inline; filename="${safeFilename}"`);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Pragma', 'no-cache');
@@ -311,14 +313,14 @@ materialsRouter.get(
       const stream = await openPrivatePdfReadStream(material.driveFileId, adminDriveEmail);
       stream.on('error', () => {
         if (!res.headersSent) {
-          res.status(502).json({ error: 'Upstream PDF stream error' });
+          res.status(502).json({ error: 'Upstream document stream error' });
         } else {
           res.end();
         }
       });
       stream.pipe(res);
     } catch (err) {
-      res.status(500).json({ error: 'Unable to stream PDF', detail: (err as Error).message });
+      res.status(500).json({ error: 'Unable to stream document', detail: (err as Error).message });
     }
   },
 );

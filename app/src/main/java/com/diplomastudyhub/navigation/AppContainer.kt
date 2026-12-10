@@ -3,6 +3,7 @@ package com.diplomastudyhub.navigation
 import android.content.Context
 import com.diplomastudyhub.data.local.DiplomaCacheDatabase
 import com.diplomastudyhub.data.local.PreferencesDataStore
+import com.diplomastudyhub.data.local.StudyCompanionStore
 import com.diplomastudyhub.data.remote.BackendNetworkClient
 import com.diplomastudyhub.data.repository.AcademicCatalogRepository
 import com.diplomastudyhub.data.repository.BookmarkRepository
@@ -42,6 +43,7 @@ class AppContainer(context: Context) {
     }
     val roomDatabase: DiplomaCacheDatabase = DiplomaCacheDatabase.getInstance(appContext)
     val preferencesDataStore: PreferencesDataStore = PreferencesDataStore(appContext)
+    val studyCompanionStore: StudyCompanionStore = StudyCompanionStore(appContext)
 
     val backendClient: BackendNetworkClient = BackendNetworkClient(
         context = appContext,

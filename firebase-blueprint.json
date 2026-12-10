@@ -144,7 +144,7 @@
     },
     "StudyMaterial": {
       "title": "StudyMaterial",
-      "description": "Educational PDF document metadata referencing private Google Drive file ID.",
+      "description": "Educational PDF, Word (.docx), PowerPoint (.pptx), or Jupyter Notebook (.ipynb) document metadata referencing a private central Google Drive file ID.",
       "type": "object",
       "properties": {
         "title": { "type": "string" },
@@ -161,9 +161,11 @@
         "subjectCode": { "type": "string" },
         "visibilityScope": { "type": "string", "enum": ["NATIONAL", "STATE", "BOARD", "COLLEGE"] },
         "driveFileId": { "type": "string" },
+        "driveOwnerEmail": { "type": "string", "description": "Locked central Google Drive owner email (echo.cloud76@gmail.com)" },
+        "driveFolderPath": { "type": "string", "description": "Central Drive folder path under Diploma Study Hub" },
         "fileName": { "type": "string" },
         "fileSizeBytes": { "type": "integer" },
-        "mimeType": { "type": "string" },
+        "mimeType": { "type": "string", "enum": ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/x-ipynb+json", "application/json"] },
         "uploadedBy": { "type": "string" },
         "publisherName": { "type": "string" },
         "uploadedAt": { "type": "string", "format": "date-time" },
@@ -249,7 +251,7 @@
     },
     "AppConfig": {
       "title": "AppConfig",
-      "description": "Global runtime application configuration controlled by Super Admin.",
+      "description": "Global runtime application configuration controlled by Super Admin including central Drive auto-config.",
       "type": "object",
       "properties": {
         "maintenanceMode": { "type": "boolean" },
@@ -257,6 +259,10 @@
         "maxUploadSizeMb": { "type": "integer" },
         "backendBaseUrl": { "type": "string" },
         "announcementsEnabled": { "type": "boolean" },
+        "adminDriveEmail": { "type": "string" },
+        "driveConnected": { "type": "boolean" },
+        "driveRootFolderName": { "type": "string" },
+        "githubRepo": { "type": "string" },
         "updatedBy": { "type": "string" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -319,7 +325,7 @@
     },
     "/materials/{materialId}": {
       "schema": { "$ref": "#/entities/StudyMaterial" },
-      "description": "Educational PDF study materials with approval workflow"
+      "description": "Educational PDF, Word, PowerPoint, and Jupyter Notebook study materials with approval workflow"
     },
     "/staffAssignments/{assignmentId}": {
       "schema": { "$ref": "#/entities/StaffAssignment" },
