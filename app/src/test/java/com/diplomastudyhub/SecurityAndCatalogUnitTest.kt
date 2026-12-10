@@ -1,5 +1,10 @@
 package com.diplomastudyhub
 
+import com.diplomastudyhub.admin.AdminAnalyticsSnapshot
+import com.diplomastudyhub.admin.AdminReportExporter
+import com.diplomastudyhub.admin.DistributionCount
+import com.diplomastudyhub.core.model.BranchEntity
+import com.diplomastudyhub.core.model.CollegeEntity
 import com.diplomastudyhub.core.model.MaterialStatus
 import com.diplomastudyhub.core.model.StaffAssignment
 import com.diplomastudyhub.core.model.StateType
@@ -114,20 +119,85 @@ class SecurityAndCatalogUnitTest {
 
     @Test
     fun staffBranchAssignmentAndSubmissionEditRulesEnforced() {
-        val assignment = StaffAssignment(
+        val restrictedAssignment = StaffAssignment(
             staffUid = "staff_1",
             branchIds = listOf("cse", "ce"),
+            canUploadAnyBranch = false,
             active = true,
         )
-        assertTrue(RoleGuard.canStaffUploadToBranch(assignment, "cse"))
-        assertFalse(RoleGuard.canStaffUploadToBranch(assignment, "mech"))
-        assertFalse(RoleGuard.canStaffUploadToBranch(assignment.copy(active = false), "cse"))
+        assertTrue(RoleGuard.canStaffUploadToBranch(restrictedAssignment, "cse"))
+        assertFalse(RoleGuard.canStaffUploadToBranch(restrictedAssignment, "mech"))
+        assertFalse(RoleGuard.canStaffUploadToBranch(restrictedAssignment.copy(active = false), "cse"))
+        // Missing assignment or empty branchIds with canUploadAnyBranch = false MUST be denied
+        assertFalse(RoleGuard.canStaffUploadToBranch(null, "cse"))
+        assertFalse(RoleGuard.canStaffUploadToBranch(restrictedAssignment.copy(branchIds = emptyList()), "cse"))
+        assertFalse(RoleGuard.canStaffUploadToBranch(null, ""))
+
+        // Admin-enabled canUploadAnyBranch allows any non-blank branch when active
+        val anyBranchAssignment = restrictedAssignment.copy(canUploadAnyBranch = true)
+        assertTrue(RoleGuard.canStaffUploadToBranch(anyBranchAssignment, "mech"))
+        assertTrue(RoleGuard.canStaffUploadToBranch(anyBranchAssignment.copy(branchIds = emptyList()), "ece"))
+        assertFalse(RoleGuard.canStaffUploadToBranch(anyBranchAssignment.copy(active = false), "mech"))
 
         val pendingOwn = publishedNationalMaterial.copy(status = MaterialStatus.PENDING.name)
         val rejectedOwn = publishedNationalMaterial.copy(status = MaterialStatus.REJECTED.name)
         assertTrue(RoleGuard.canStaffEditSubmission(activeStaff, pendingOwn))
         assertTrue(RoleGuard.canStaffEditSubmission(activeStaff, rejectedOwn))
         assertFalse(RoleGuard.canStaffEditSubmission(activeStaff, publishedNationalMaterial))
+    }
+
+    @Test
+    fun adminReportExporterBuildsValidRfc4180CsvAndFormatsDurations() {
+        assertEquals("0m", AdminReportExporter.formatDurationMinutes(0L))
+        assertEquals("45m", AdminReportExporter.formatDurationMinutes(45L))
+        assertEquals("2h", AdminReportExporter.formatDurationMinutes(120L))
+        assertEquals("2h 15m", AdminReportExporter.formatDurationMinutes(135L))
+
+        assertEquals("\"Hello, \"\"World\"\"\"", AdminReportExporter.escapeCsv("Hello, \"World\""))
+        assertEquals("'=SUM(A1:A2)", AdminReportExporter.escapeCsv("=SUM(A1:A2)"))
+
+        val studentWithTelemetry = activeStudent.copy(
+            displayName = "Aarav, \"Topper\" Sharma",
+            mobileNumber = "9876543210",
+            collegeName = "Gov Polytechnic, Pune",
+            totalActiveMinutes = 130L,
+            totalReadingMinutes = 85L,
+            documentsReadCount = 7L,
+            lastReadTitle = "OS Unit 1 Notes",
+        )
+        val branches = listOf(BranchEntity(id = "cse", name = "Computer Science", shortCode = "CSE"))
+        val colleges = listOf(CollegeEntity(id = "gp_pune", name = "Gov Polytechnic, Pune"))
+
+        val studentsCsv = AdminReportExporter.buildStudentsCsv(
+            students = listOf(studentWithTelemetry),
+            branches = branches,
+            colleges = colleges,
+        )
+        assertTrue(studentsCsv.startsWith("\uFEFFUID,Full Name,Email"))
+        assertTrue(studentsCsv.contains("\"Aarav, \"\"Topper\"\" Sharma\""))
+        assertTrue(studentsCsv.contains(",130,85,7,"))
+        assertTrue(studentsCsv.contains("OS Unit 1 Notes"))
+
+        val summaryCsv = AdminReportExporter.buildAnalyticsSummaryCsv(
+            AdminAnalyticsSnapshot(
+                totalStudents = 12,
+                activeStudents = 11,
+                totalActiveMinutes = 600L,
+                totalReadingMinutes = 320L,
+                totalDocumentsRead = 42L,
+                totalStaff = 3,
+                anyBranchStaffCount = 1,
+                branchRestrictedStaffCount = 2,
+                studentsByBranch = listOf(DistributionCount("cse", "CSE — Computer Science", 12)),
+            )
+        )
+        assertTrue(summaryCsv.contains("Enrollment,Total Enrolled Students,12"))
+        assertTrue(summaryCsv.contains("Staff Governance,Any-Branch Upload Enabled,1"))
+        assertTrue(summaryCsv.contains("Staff Governance,Assigned-Branch Restricted,2"))
+
+        val materialsCsv = AdminReportExporter.buildMaterialsCsv(listOf(publishedNationalMaterial.copy(viewCount = 19L)))
+        assertTrue(materialsCsv.contains("Data Structures Notes Unit 1"))
+        assertTrue(materialsCsv.contains(",19,"))
     }
 
     @Test

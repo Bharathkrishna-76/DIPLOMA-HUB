@@ -695,5 +695,166 @@ test("Multi-format study materials: PDF, Word, PowerPoint, and Jupyter Notebook 
   );
 });
 
+test("Staff upload enforces registered-branch-only default and canUploadAnyBranch Admin toggle", async () => {
+  const UNASSIGNED_STAFF_UID = "staff_no_assignment_1";
+  const RESTRICTED_STAFF_UID = "staff_branch_restricted_1";
+  const ANY_BRANCH_STAFF_UID = "staff_any_branch_1";
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(UNASSIGNED_STAFF_UID).set(
+      validUserPayload(UNASSIGNED_STAFF_UID, "bharath7676krishna@gmail.com", "STAFF", true)
+    );
+    await db.collection("users").doc(RESTRICTED_STAFF_UID).set(
+      validUserPayload(RESTRICTED_STAFF_UID, "faculty.cse@gmail.com", "STAFF", true)
+    );
+    await db.collection("users").doc(ANY_BRANCH_STAFF_UID).set(
+      validUserPayload(ANY_BRANCH_STAFF_UID, "faculty.lead@gmail.com", "STAFF", true)
+    );
+    await db.collection("staffAssignments").doc(RESTRICTED_STAFF_UID).set({
+      staffUid: RESTRICTED_STAFF_UID,
+      staffEmail: "faculty.cse@gmail.com",
+      branchIds: ["cse"],
+      canUploadAnyBranch: false,
+      active: true,
+      assignedBy: ADMIN_UID,
+      updatedAt: pastDate(10000),
+    });
+    await db.collection("staffAssignments").doc(ANY_BRANCH_STAFF_UID).set({
+      staffUid: ANY_BRANCH_STAFF_UID,
+      staffEmail: "faculty.lead@gmail.com",
+      branchIds: ["cse"],
+      canUploadAnyBranch: true,
+      active: true,
+      assignedBy: ADMIN_UID,
+      updatedAt: pastDate(10000),
+    });
+    await db.collection("branches").doc("cse").set({
+      name: "Computer Science Engineering",
+      shortCode: "CSE",
+      description: "CSE Branch",
+      totalSemesters: 6,
+      active: true,
+      createdAt: pastDate(20000),
+      updatedAt: pastDate(20000),
+    });
+  });
+
+  const unassignedDb = testEnv
+    .authenticatedContext(UNASSIGNED_STAFF_UID, {
+      email: "bharath7676krishna@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const restrictedDb = testEnv
+    .authenticatedContext(RESTRICTED_STAFF_UID, {
+      email: "faculty.cse@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const anyBranchDb = testEnv
+    .authenticatedContext(ANY_BRANCH_STAFF_UID, {
+      email: "faculty.lead@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+
+  // Unassigned staff can still list own uploads and active branches
+  await assertSucceeds(
+    unassignedDb.collection("materials").where("uploadedBy", "==", UNASSIGNED_STAFF_UID).get()
+  );
+  await assertSucceeds(
+    unassignedDb.collection("branches").where("active", "==", true).get()
+  );
+  // Without an active staffAssignment, uploading is DENIED
+  await assertFails(
+    unassignedDb.collection("materials").doc("mat_unassigned_1").set(
+      validMaterialPayload(UNASSIGNED_STAFF_UID, "PENDING", "cse")
+    )
+  );
+
+  // Restricted staff (canUploadAnyBranch == false) can upload ONLY to registered branch ("cse")
+  await assertSucceeds(
+    restrictedDb.collection("materials").doc("mat_restricted_cse").set(
+      validMaterialPayload(RESTRICTED_STAFF_UID, "PENDING", "cse")
+    )
+  );
+  await assertFails(
+    restrictedDb.collection("materials").doc("mat_restricted_mech").set(
+      validMaterialPayload(RESTRICTED_STAFF_UID, "PENDING", "mech")
+    )
+  );
+  // Still cannot self-publish directly
+  await assertFails(
+    restrictedDb.collection("materials").doc("mat_restricted_pub").set(
+      validMaterialPayload(RESTRICTED_STAFF_UID, "PUBLISHED", "cse")
+    )
+  );
+
+  // Staff with Admin-enabled canUploadAnyBranch == true can upload PENDING to ANY branch
+  await assertSucceeds(
+    anyBranchDb.collection("materials").doc("mat_any_mech").set(
+      validMaterialPayload(ANY_BRANCH_STAFF_UID, "PENDING", "mech")
+    )
+  );
+  await assertSucceeds(
+    anyBranchDb.collection("materials").doc("mat_any_ece").set(
+      validMaterialPayload(ANY_BRANCH_STAFF_UID, "PENDING", "ece")
+    )
+  );
+  // Still cannot list all materials without uploadedBy/PUBLISHED filter
+  await assertFails(anyBranchDb.collection("materials").get());
+});
+
+test("Students can update own reading & active telemetry fields without role escalation; Super Admin can list all students", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STUDENT_A_UID).set(
+      validUserPayload(STUDENT_A_UID, "student@gmail.com", "STUDENT", true)
+    );
+    await db.collection("users").doc(ADMIN_UID).set(
+      validUserPayload(ADMIN_UID, ADMIN_EMAIL, "SUPER_ADMIN", true)
+    );
+  });
+
+  const studentDb = testEnv
+    .authenticatedContext(STUDENT_A_UID, { email: "student@gmail.com", email_verified: true })
+    .firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  // Student updates own telemetry fields cleanly
+  await assertSucceeds(
+    studentDb.collection("users").doc(STUDENT_A_UID).update({
+      totalActiveMinutes: 45,
+      totalReadingMinutes: 28,
+      documentsReadCount: 4,
+      lastReadTitle: "Operating Systems Unit 1 Notes",
+      lastActiveAt: pastDate(500),
+      lastReadAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Negative telemetry values are rejected
+  await assertFails(
+    studentDb.collection("users").doc(STUDENT_A_UID).update({
+      totalReadingMinutes: -5,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Student cannot sneak role escalation alongside telemetry
+  await assertFails(
+    studentDb.collection("users").doc(STUDENT_A_UID).update({
+      totalActiveMinutes: 50,
+      role: "SUPER_ADMIN",
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Super Admin can read all user profiles with telemetry for Analytics & CSV reports
+  await assertSucceeds(adminDb.collection("users").get());
+});
 

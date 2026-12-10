@@ -21,6 +21,7 @@ export interface DriveUploadInput {
   collegeName: string;
   branchName: string;
   semesterName: string;
+  subjectName?: string;
   category: string;
   expectedAdminEmail?: string;
 }

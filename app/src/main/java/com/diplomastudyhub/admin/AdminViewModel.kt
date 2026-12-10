@@ -185,6 +185,99 @@ class AdminViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AdminOverviewStats())
 
+    val analyticsSnapshot: StateFlow<AdminAnalyticsSnapshot> = combine(
+        users, branches, materials, staffAssignments, staffInvites
+    ) { allUsers, allBranches, allMaterials, allAssignments, allInvites ->
+        val nowMs = System.currentTimeMillis()
+        val oneDayMs = 24L * 60L * 60L * 1000L
+        val sevenDaysMs = 7L * oneDayMs
+
+        val students = allUsers.filter { it.parsedRole == UserRole.STUDENT }
+        val staffUsers = allUsers.filter { it.parsedRole == UserRole.STAFF }
+        val branchNameMap = allBranches.associateBy({ it.id }, { "${it.shortCode} — ${it.name}" })
+
+        val activeToday = students.count { stu ->
+            val ts = stu.lastActiveAt?.toDate()?.time ?: stu.updatedAt?.toDate()?.time ?: 0L
+            ts > 0L && (nowMs - ts) <= oneDayMs
+        }
+        val active7d = students.count { stu ->
+            val ts = stu.lastActiveAt?.toDate()?.time ?: stu.updatedAt?.toDate()?.time ?: 0L
+            ts > 0L && (nowMs - ts) <= sevenDaysMs
+        }
+        val totalActiveMin = students.sumOf { it.totalActiveMinutes.coerceAtLeast(0L) }
+        val totalReadMin = students.sumOf { it.totalReadingMinutes.coerceAtLeast(0L) }
+        val totalDocsRead = students.sumOf { it.documentsReadCount.coerceAtLeast(0L) }
+        val avgRead = if (students.isNotEmpty()) totalReadMin.toDouble() / students.size.toDouble() else 0.0
+
+        val studentsByBranch = students
+            .groupBy { it.branchId.ifBlank { "unassigned" } }
+            .map { (branchId, list) ->
+                val label = if (branchId == "unassigned") {
+                    "Unassigned"
+                } else {
+                    branchNameMap[branchId] ?: branchId.uppercase()
+                }
+                DistributionCount(key = branchId, label = label, count = list.size)
+            }
+            .sortedByDescending { it.count }
+
+        val studentsBySemester = students
+            .groupBy { it.semester.coerceIn(1, 8) }
+            .map { (sem, list) ->
+                DistributionCount(key = "sem_$sem", label = "Semester $sem", count = list.size)
+            }
+            .sortedBy { it.key }
+
+        val materialsByFormat = allMaterials
+            .groupBy { it.documentFormat }
+            .map { (fmt, list) ->
+                DistributionCount(key = fmt.name, label = fmt.displayLabel, count = list.size)
+            }
+            .sortedByDescending { it.count }
+
+        val topMaterials = allMaterials
+            .filter { it.parsedStatus == MaterialStatus.PUBLISHED }
+            .sortedByDescending { it.viewCount }
+            .take(5)
+
+        val assignmentMap = allAssignments.associateBy { it.staffUid }
+        val approvedInvites = allInvites.filter { it.parsedStatus == StaffInviteStatus.APPROVED }
+        val anyBranchCount = staffUsers.count { assignmentMap[it.uid]?.canUploadAnyBranch == true } +
+            approvedInvites.count { it.canUploadAnyBranch }
+        val totalStaffCount = staffUsers.size + approvedInvites.size
+
+        AdminAnalyticsSnapshot(
+            totalStudents = students.size,
+            activeStudents = students.count { it.active },
+            disabledStudents = students.count { !it.active },
+            onboardedStudents = students.count { it.onboardingCompleted },
+            activeTodayStudents = activeToday,
+            activeLast7DaysStudents = active7d,
+            totalActiveMinutes = totalActiveMin,
+            totalReadingMinutes = totalReadMin,
+            totalDocumentsRead = totalDocsRead,
+            avgReadingMinutesPerStudent = avgRead,
+            totalMaterialViews = allMaterials.sumOf { it.viewCount.coerceAtLeast(0L) },
+            totalMaterials = allMaterials.size,
+            publishedMaterials = allMaterials.count { it.parsedStatus == MaterialStatus.PUBLISHED },
+            pendingMaterials = allMaterials.count { it.parsedStatus == MaterialStatus.PENDING },
+            rejectedMaterials = allMaterials.count { it.parsedStatus == MaterialStatus.REJECTED },
+            totalStaff = totalStaffCount,
+            anyBranchStaffCount = anyBranchCount,
+            branchRestrictedStaffCount = (totalStaffCount - anyBranchCount).coerceAtLeast(0),
+            studentsByBranch = studentsByBranch,
+            studentsBySemester = studentsBySemester,
+            materialsByFormat = materialsByFormat,
+            topReadMaterials = topMaterials,
+            students = students,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AdminAnalyticsSnapshot())
+
+    fun notifyReportStatus(statusText: String, isError: Boolean = false) {
+        _isMessageError.value = isError
+        _message.value = statusText
+    }
+
     fun bootstrapIndiaCatalog() {
         runAction("India academic catalog initialized.") {
             val count = catalogRepository.bootstrapIndiaAcademicCatalog().getOrThrow()
@@ -287,20 +380,29 @@ class AdminViewModel(
         displayName: String,
         rawEmail: String,
         branchIds: List<String>,
+        canUploadAnyBranch: Boolean = false,
     ) {
         val currentVerification = _gmailVerificationState.value
         val normalizedInput = when (val validation = GmailVerifier.validateGmail(rawEmail)) {
             is GmailValidationResult.Invalid -> {
                 _gmailVerificationState.value = StaffGmailVerificationState.Invalid(validation.reason)
+                _isMessageError.value = true
                 _message.value = validation.reason
                 return
             }
             is GmailValidationResult.Valid -> validation.normalizedEmail
         }
 
+        if (!canUploadAnyBranch && branchIds.isEmpty()) {
+            _isMessageError.value = true
+            _message.value = "Select at least 1 assigned branch, or enable 'Allow Upload to Any Branch'."
+            return
+        }
+
         when (currentVerification) {
             is StaffGmailVerificationState.VerifiedExistingStudent -> {
                 if (currentVerification.normalizedEmail != normalizedInput) {
+                    _isMessageError.value = true
                     _message.value = "Gmail changed. Verify the Gmail address again before granting Staff access."
                     return
                 }
@@ -316,13 +418,14 @@ class AdminViewModel(
                         boardIds = emptyList(),
                         collegeIds = emptyList(),
                         branchIds = branchIds,
+                        canUploadAnyBranch = canUploadAnyBranch,
                     ).getOrThrow()
                     staffAdminRepository.appendAuditLog(
                         actorRole = UserRole.SUPER_ADMIN,
                         action = "GRANT_VERIFIED_STAFF_ACCESS",
                         targetType = "user",
                         targetId = targetUser.uid,
-                        summary = "Verified Gmail and granted STAFF access to $normalizedInput",
+                        summary = "Verified Gmail and granted STAFF access to $normalizedInput (anyBranch=$canUploadAnyBranch, branches=${branchIds.joinToString()})",
                     )
                     _gmailVerificationState.value = StaffGmailVerificationState.Idle
                     "Staff access granted to verified account $normalizedInput."
@@ -331,6 +434,7 @@ class AdminViewModel(
 
             is StaffGmailVerificationState.VerifiedNewGmail -> {
                 if (currentVerification.normalizedEmail != normalizedInput) {
+                    _isMessageError.value = true
                     _message.value = "Gmail changed. Verify the Gmail address again before granting Staff access."
                     return
                 }
@@ -340,13 +444,14 @@ class AdminViewModel(
                         normalizedGmail = normalizedInput,
                         displayName = resolvedName,
                         branchIds = branchIds,
+                        canUploadAnyBranch = canUploadAnyBranch,
                     ).getOrThrow()
                     staffAdminRepository.appendAuditLog(
                         actorRole = UserRole.SUPER_ADMIN,
                         action = "APPROVE_STAFF_GMAIL_INVITE",
                         targetType = "staffInvite",
                         targetId = normalizedInput.replace(Regex("[^a-zA-Z0-9_\\-]"), "_"),
-                        summary = "Verified and pre-approved Gmail $normalizedInput for STAFF role",
+                        summary = "Verified and pre-approved Gmail $normalizedInput for STAFF role (anyBranch=$canUploadAnyBranch)",
                     )
                     _gmailVerificationState.value = StaffGmailVerificationState.Idle
                     "Approved $normalizedInput. Staff portal unlocks automatically on Google Sign-In."
@@ -354,6 +459,7 @@ class AdminViewModel(
             }
 
             else -> {
+                _isMessageError.value = true
                 _message.value = "Verify the candidate's Gmail address before granting Staff access."
             }
         }
@@ -374,16 +480,25 @@ class AdminViewModel(
         }
     }
 
-    fun updateStaffInviteBranches(normalizedGmail: String, branchIds: List<String>) {
+    fun updateStaffInviteBranches(
+        normalizedGmail: String,
+        branchIds: List<String>,
+        canUploadAnyBranch: Boolean = false,
+    ) {
+        if (!canUploadAnyBranch && branchIds.isEmpty()) {
+            _isMessageError.value = true
+            _message.value = "Select at least 1 assigned branch, or enable 'Allow Upload to Any Branch'."
+            return
+        }
         val clean = GmailVerifier.normalize(normalizedGmail)
-        runAction("Updated invited staff branches.") {
-            staffAdminRepository.updateStaffInviteBranches(clean, branchIds).getOrThrow()
+        runAction("Updated invited staff branch upload permissions.") {
+            staffAdminRepository.updateStaffInviteBranches(clean, branchIds, canUploadAnyBranch).getOrThrow()
             staffAdminRepository.appendAuditLog(
                 actorRole = UserRole.SUPER_ADMIN,
                 action = "UPDATE_STAFF_INVITE_SCOPE",
                 targetType = "staffInvite",
                 targetId = clean.replace(Regex("[^a-zA-Z0-9_\\-]"), "_"),
-                summary = "Updated branches=${branchIds.joinToString()} for invited staff $clean",
+                summary = "Updated branches=${branchIds.joinToString()} anyBranch=$canUploadAnyBranch for invited staff $clean",
             )
             null
         }
@@ -402,6 +517,7 @@ class AdminViewModel(
                     boardIds = existing.boardIds,
                     collegeIds = existing.collegeIds,
                     branchIds = existing.branchIds,
+                    canUploadAnyBranch = false,
                     canEditOwnPending = existing.canEditOwnPending,
                     canReplaceOwn = existing.canReplaceOwn,
                     active = false,
@@ -487,11 +603,17 @@ class AdminViewModel(
         stateIds: List<String>,
         boardIds: List<String>,
         collegeIds: List<String>,
+        canUploadAnyBranch: Boolean,
         canEditOwnPending: Boolean,
         canReplaceOwn: Boolean,
         active: Boolean,
     ) {
-        runAction("Updated staff scope permissions.") {
+        if (active && !canUploadAnyBranch && branchIds.isEmpty()) {
+            _isMessageError.value = true
+            _message.value = "Assign at least 1 branch for ${staffUser.displayName}, or enable 'Allow Upload to Any Branch'."
+            return
+        }
+        runAction("Updated staff branch upload permissions.") {
             staffAdminRepository.saveStaffAssignment(
                 staffUid = staffUser.uid,
                 staffName = staffUser.displayName,
@@ -500,6 +622,7 @@ class AdminViewModel(
                 boardIds = boardIds,
                 collegeIds = collegeIds,
                 branchIds = branchIds,
+                canUploadAnyBranch = canUploadAnyBranch,
                 canEditOwnPending = canEditOwnPending,
                 canReplaceOwn = canReplaceOwn,
                 active = active,
@@ -509,7 +632,7 @@ class AdminViewModel(
                 action = "UPDATE_STAFF_PERMISSIONS",
                 targetType = "staffAssignment",
                 targetId = staffUser.uid,
-                summary = "Updated branches=${branchIds.joinToString()} active=$active for ${staffUser.email}",
+                summary = "Updated branches=${branchIds.joinToString()} anyBranch=$canUploadAnyBranch active=$active for ${staffUser.email}",
             )
             null
         }

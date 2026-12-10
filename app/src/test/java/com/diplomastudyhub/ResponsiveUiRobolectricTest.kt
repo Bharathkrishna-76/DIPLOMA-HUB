@@ -22,9 +22,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import com.diplomastudyhub.admin.AdminAnalyticsScreen
+import com.diplomastudyhub.admin.AdminAnalyticsSnapshot
 import com.diplomastudyhub.admin.AdminSettingsTab
 import com.diplomastudyhub.admin.AdminSubjectsTab
 import com.diplomastudyhub.admin.AdminUsersTab
+import com.diplomastudyhub.admin.DistributionCount
 import com.diplomastudyhub.authentication.AccountSuspendedScreen
 import com.diplomastudyhub.authentication.OnboardingScreen
 import com.diplomastudyhub.core.model.AppConfig
@@ -665,4 +668,69 @@ class ResponsiveUiRobolectricTest {
             .assertIsDisplayed()
             .assertWithinViewportWidth(320.dp, minHeight = 48.dp)
     }
+
+    @Test
+    @Config(qualifiers = "w320dp-h540dp-port-mdpi")
+    fun testAdminAnalyticsScreen_320dpNarrow_enlargedFontScale_reportsAndStudentsFit() {
+        val studentWithStats = sampleUser.copy(
+            role = UserRole.STUDENT.name,
+            totalActiveMinutes = 125L,
+            totalReadingMinutes = 64L,
+            documentsReadCount = 5L,
+            lastReadTitle = "Data Structures Notes",
+        )
+        val snapshot = AdminAnalyticsSnapshot(
+            totalStudents = 1,
+            activeStudents = 1,
+            onboardedStudents = 1,
+            activeTodayStudents = 1,
+            totalActiveMinutes = 125L,
+            totalReadingMinutes = 64L,
+            totalDocumentsRead = 5L,
+            avgReadingMinutesPerStudent = 64.0,
+            totalMaterialViews = 18L,
+            totalMaterials = 1,
+            publishedMaterials = 1,
+            totalStaff = 2,
+            anyBranchStaffCount = 1,
+            branchRestrictedStaffCount = 1,
+            studentsByBranch = listOf(DistributionCount("cse", "CSE — Computer Science & Engineering", 1)),
+            studentsBySemester = listOf(DistributionCount("3", "Semester 3", 1)),
+            materialsByFormat = listOf(DistributionCount("PDF", "PDF Documents", 1)),
+            topReadMaterials = listOf(sampleMaterial.copy(viewCount = 18L)),
+            students = listOf(studentWithStats),
+        )
+        composeTestRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 1.4f)
+            ) {
+                DiplomaStudyHubTheme(themePreference = ThemePreference.LIGHT) {
+                    AdminAnalyticsScreen(
+                        snapshot = snapshot,
+                        branches = sampleBranches,
+                        colleges = sampleColleges,
+                        onDownloadStudentsCsv = {},
+                        onDownloadSummaryCsv = {},
+                        onDownloadMaterialsCsv = {},
+                        onSaveStudentsCsvAs = {},
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNode(verticalLazyListMatcher())
+            .performScrollToNode(hasTestTag("admin_analytics_reports_card"))
+        composeTestRule.onNodeWithTag("admin_download_students_csv")
+            .assertIsDisplayed()
+            .assertWithinViewportWidth(320.dp, minHeight = 48.dp)
+
+        composeTestRule.onNode(verticalLazyListMatcher())
+            .performScrollToNode(hasTestTag("admin_analytics_student_search"))
+        composeTestRule.onNodeWithTag("admin_analytics_student_search")
+            .assertIsDisplayed()
+            .assertWithinViewportWidth(320.dp, minHeight = 48.dp)
+    }
 }
+

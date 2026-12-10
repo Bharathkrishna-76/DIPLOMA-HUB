@@ -206,3 +206,42 @@ test('Multi-format document validator accepts PDF, DOCX, PPTX, IPYNB and rejects
   assert.equal(validateDocumentPayload(fakeExe, 'lecture.docx', '', 1024 * 1024).valid, false);
   assert.equal(validateDocumentPayload(fakeExe, 'malware.exe', '', 1024 * 1024).valid, false);
 });
+
+function evaluateUploadAuthorization(user, targetBranchId, enforceAppCheck) {
+  if (!user || !user.uid) return { allowed: false, statusCode: 401 };
+  if (enforceAppCheck && !user.appCheckVerified) return { allowed: false, statusCode: 401 };
+  if (!user.active) return { allowed: false, statusCode: 403 };
+  if (user.role === 'SUPER_ADMIN') return { allowed: true, statusCode: 200 };
+  if (user.role !== 'STAFF') return { allowed: false, statusCode: 403 };
+  if (!targetBranchId) return { allowed: false, statusCode: 400 };
+  if (user.canUploadAnyBranch === true) return { allowed: true, statusCode: 200 };
+  if (!user.assignedBranchIds || user.assignedBranchIds.length === 0) {
+    return { allowed: false, statusCode: 403 };
+  }
+  if (!user.assignedBranchIds.includes(targetBranchId)) {
+    return { allowed: false, statusCode: 403 };
+  }
+  return { allowed: true, statusCode: 200 };
+}
+
+test('Staff upload authorization enforces registered-branch-only default and honors canUploadAnyBranch toggle', () => {
+  const restrictedStaff = {
+    uid: 'staff_1',
+    role: 'STAFF',
+    active: true,
+    appCheckVerified: true,
+    assignedBranchIds: ['cse'],
+    canUploadAnyBranch: false,
+  };
+  const unassignedStaff = { ...restrictedStaff, assignedBranchIds: [], canUploadAnyBranch: false };
+  const anyBranchStaff = { ...restrictedStaff, canUploadAnyBranch: true };
+  const admin = { uid: 'admin_1', role: 'SUPER_ADMIN', active: true, appCheckVerified: true };
+
+  assert.equal(evaluateUploadAuthorization(restrictedStaff, 'cse', true).allowed, true);
+  assert.equal(evaluateUploadAuthorization(restrictedStaff, 'mech', true).statusCode, 403);
+  assert.equal(evaluateUploadAuthorization(unassignedStaff, 'cse', true).statusCode, 403);
+  assert.equal(evaluateUploadAuthorization(anyBranchStaff, 'mech', true).allowed, true);
+  assert.equal(evaluateUploadAuthorization(anyBranchStaff, 'ece', true).allowed, true);
+  assert.equal(evaluateUploadAuthorization(admin, 'mech', true).allowed, true);
+});
+

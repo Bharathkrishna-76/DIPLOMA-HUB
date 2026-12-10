@@ -115,7 +115,8 @@ materialsRouter.post(
         boardName: meta.boardName,
         collegeName: meta.collegeName,
         branchName: meta.branchName,
-        semesterName: meta.semesterName || meta.semester || meta.semesterId || 'Semester_1',
+        semesterName: meta.semesterName || meta.semester || meta.semesterId || 'Semester 1',
+        subjectName: meta.subjectName,
         category: meta.category,
         expectedAdminEmail: adminDriveEmail,
       });

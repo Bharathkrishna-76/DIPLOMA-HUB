@@ -32,7 +32,6 @@ import com.diplomastudyhub.admin.AdminViewModel
 import com.diplomastudyhub.authentication.AccountSuspendedScreen
 import com.diplomastudyhub.authentication.AuthScreen
 import com.diplomastudyhub.authentication.OnboardingScreen
-import com.diplomastudyhub.authentication.RoleAccessDeniedScreen
 import com.diplomastudyhub.authentication.authStateFlow
 import com.diplomastudyhub.authentication.signOutUser
 import com.diplomastudyhub.core.model.UserProfile
@@ -267,13 +266,32 @@ private fun AuthenticatedWorkspace(
         return
     }
 
-    // Keyed per authenticated user UID so account switching recreates ViewModels cleanly
+    val authoritativeUid = firebaseUser.uid
+
+    // Track real student active presence and session minutes in Firestore for Admin Analytics
+    LaunchedEffect(authoritativeUid, profile.role) {
+        if (profile.parsedRole == UserRole.STUDENT) {
+            runCatching {
+                container.userRepository.recordUserActivity(userId = authoritativeUid)
+            }
+            while (true) {
+                delay(60_000L)
+                runCatching {
+                    container.userRepository.recordUserActivity(
+                        userId = authoritativeUid,
+                        activeMinutesDelta = 1L,
+                    )
+                }
+            }
+        }
+    }
+
     val studentViewModel: StudentViewModel = viewModel(
-        key = "student_${profile.uid}",
+        key = "student_$authoritativeUid",
         factory = viewModelFactory {
             initializer {
                 StudentViewModel(
-                    currentUserId = profile.uid,
+                    currentUserId = authoritativeUid,
                     userRepository = container.userRepository,
                     catalogRepository = container.catalogRepository,
                     materialRepository = container.materialRepository,
@@ -466,6 +484,27 @@ private fun AuthenticatedWorkspace(
                 branchName = activeDocumentBranch,
                 semester = activeDocumentSemester,
                 category = activeDocumentCategory,
+                onDocumentOpened = if (profile.parsedRole == UserRole.STUDENT) {
+                    { openedTitle ->
+                        scope.launch {
+                            container.userRepository.recordUserActivity(
+                                userId = authoritativeUid,
+                                documentsReadDelta = 1L,
+                                lastReadTitle = openedTitle,
+                            )
+                        }
+                    }
+                } else null,
+                onReadingMinuteElapsed = if (profile.parsedRole == UserRole.STUDENT) {
+                    { minutes ->
+                        scope.launch {
+                            container.userRepository.recordUserActivity(
+                                userId = authoritativeUid,
+                                readingMinutesDelta = minutes,
+                            )
+                        }
+                    }
+                } else null,
             )
         }
 
@@ -483,11 +522,11 @@ private fun AuthenticatedWorkspace(
                 portalStack = listOf(homePortal)
             } else {
                 val staffViewModel: StaffViewModel = viewModel(
-                    key = "staff_${profile.uid}",
+                    key = "staff_$authoritativeUid",
                     factory = viewModelFactory {
                         initializer {
                             StaffViewModel(
-                                currentUserId = profile.uid,
+                                currentUserId = authoritativeUid,
                                 catalogRepository = container.catalogRepository,
                                 materialRepository = container.materialRepository,
                                 staffAdminRepository = container.staffAdminRepository,
@@ -518,7 +557,7 @@ private fun AuthenticatedWorkspace(
                 portalStack = listOf(homePortal)
             } else {
                 val adminViewModel: AdminViewModel = viewModel(
-                    key = "admin_${profile.uid}",
+                    key = "admin_$authoritativeUid",
                     factory = viewModelFactory {
                         initializer {
                             AdminViewModel(
@@ -533,11 +572,11 @@ private fun AuthenticatedWorkspace(
                     }
                 )
                 val adminUploadViewModel: StaffViewModel = viewModel(
-                    key = "admin_upload_${profile.uid}",
+                    key = "admin_upload_$authoritativeUid",
                     factory = viewModelFactory {
                         initializer {
                             StaffViewModel(
-                                currentUserId = profile.uid,
+                                currentUserId = authoritativeUid,
                                 catalogRepository = container.catalogRepository,
                                 materialRepository = container.materialRepository,
                                 staffAdminRepository = container.staffAdminRepository,

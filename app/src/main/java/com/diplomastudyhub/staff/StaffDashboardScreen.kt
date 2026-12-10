@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -44,12 +45,14 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -77,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -123,7 +127,7 @@ import com.example.R
 import kotlinx.coroutines.launch
 
 enum class StaffSection(val label: String) {
-    OVERVIEW("Overview"),
+    OVERVIEW("Dashboard"),
     UPLOAD("Upload"),
     MY_UPLOADS("My Uploads"),
     PENDING("Pending"),
@@ -216,12 +220,26 @@ fun StaffDashboardScreen(
     val rejectedUploads = remember(allUploads) { allUploads.filter { it.parsedStatus == MaterialStatus.REJECTED } }
 
     val allowedBranches = remember(branches, assignment, user.role) {
-        if (user.parsedRole == UserRole.SUPER_ADMIN || assignment == null || assignment!!.branchIds.isEmpty()) {
+        if (user.parsedRole == UserRole.SUPER_ADMIN) {
             branches
         } else {
-            branches.filter { it.id in assignment!!.branchIds }
+            val a = assignment
+            when {
+                a == null || !a.active -> emptyList()
+                a.canUploadAnyBranch -> branches
+                else -> branches.filter { it.id in a.branchIds }
+            }
         }
     }
+    val canUploadAnyBranch = user.parsedRole == UserRole.SUPER_ADMIN ||
+        (assignment?.active == true && assignment?.canUploadAnyBranch == true)
+    val totalApprovedViews = remember(approvedUploads) {
+        approvedUploads.sumOf { it.viewCount.coerceAtLeast(0L) }
+    }
+    val reviewedCount = approvedUploads.size + rejectedUploads.size
+    val approvalRatePercent = if (reviewedCount > 0) {
+        ((approvedUploads.size * 100f) / reviewedCount).toInt()
+    } else 0
 
     val staffTabItems = remember(pendingUploads.size) {
         StaffSection.entries.map { section ->
@@ -351,9 +369,16 @@ fun StaffDashboardScreen(
                         StaffKpiItem("Approved", approvedUploads.size.toString(), Icons.Filled.CheckCircle, listOf(EmeraldScale.S600, CyanScale.S500)),
                         StaffKpiItem("Rejected", rejectedUploads.size.toString(), Icons.Filled.ReportProblem, listOf(RoseScale.S600, VioletScale.S600)),
                     )
+                    val scopePillLabel = when {
+                        canUploadAnyBranch -> "ANY BRANCH ENABLED"
+                        allowedBranches.isNotEmpty() -> "REGISTERED BRANCHES (${allowedBranches.size})"
+                        else -> "NO BRANCH ASSIGNED"
+                    }
                     ResponsiveScreenContainer(maxContentWidth = 880.dp) { metrics ->
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("staff_dashboard_list"),
                             contentPadding = PaddingValues(
                                 start = metrics.horizontalPadding,
                                 end = metrics.horizontalPadding,
@@ -363,11 +388,130 @@ fun StaffDashboardScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             item {
+                                GradientHeroCard(shape = RoundedCornerShape(22.dp)) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = "Staff Dashboard",
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                            )
+                                            Surface(
+                                                color = Color.White.copy(alpha = 0.22f),
+                                                shape = RoundedCornerShape(999.dp),
+                                            ) {
+                                                Text(
+                                                    text = scopePillLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = if (canUploadAnyBranch) {
+                                                "Super Admin enabled cross-branch uploads for your account. Submissions still go through Admin review."
+                                            } else if (allowedBranches.isNotEmpty()) {
+                                                "Upload scope: ${allowedBranches.joinToString(", ") { it.shortCode.ifBlank { it.name } }}. Ask Super Admin to update branch access."
+                                            } else {
+                                                "No upload branch is currently assigned to your staff account. Ask Super Admin in Admin → Permissions."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White.copy(alpha = 0.88f),
+                                        )
+                                    }
+                                }
+                            }
+
+                            item {
                                 ResponsiveCardGrid(
                                     items = staffKpis,
                                     columns = metrics.kpiColumns,
                                 ) { item, cardModifier ->
                                     StaffKpiCard(item, cardModifier)
+                                }
+                            }
+
+                            item {
+                                GlassSurfaceCard(
+                                    contentPadding = 16.dp,
+                                    modifier = Modifier.testTag("staff_performance_card"),
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = "Submission Performance & Reach",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Visibility,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Text(
+                                                    text = "$totalApprovedViews views",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = "Approval Rate ($reviewedCount reviewed)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Text(
+                                                text = if (reviewedCount > 0) "$approvalRatePercent%" else "—",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { if (reviewedCount > 0) approvalRatePercent / 100f else 0f },
+                                            strokeCap = StrokeCap.Round,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(8.dp),
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            if (canUploadAnyBranch) {
+                                                ScopePill("ANY BRANCH")
+                                            } else if (allowedBranches.isEmpty()) {
+                                                ScopePill("NO BRANCH ASSIGNED")
+                                            } else {
+                                                allowedBranches.forEach { b ->
+                                                    ScopePill(b.shortCode.ifBlank { b.name })
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -396,14 +540,44 @@ fun StaffDashboardScreen(
                             }
 
                             item {
-                                GradientButton(
-                                    text = "Submit Document for Review",
-                                    icon = Icons.Filled.CloudUpload,
-                                    onClick = { activeSection = StaffSection.UPLOAD },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("staff_start_upload_button"),
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    GradientButton(
+                                        text = "Submit Document for Review",
+                                        icon = Icons.Filled.CloudUpload,
+                                        onClick = { activeSection = StaffSection.UPLOAD },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("staff_start_upload_button"),
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { activeSection = StaffSection.PENDING },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        ) {
+                                            Text("Pending (${pendingUploads.size})")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { activeSection = StaffSection.APPROVED },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        ) {
+                                            Text("Approved (${approvedUploads.size})")
+                                        }
+                                        if (rejectedUploads.isNotEmpty()) {
+                                            OutlinedButton(
+                                                onClick = { activeSection = StaffSection.REJECTED },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.heightIn(min = 48.dp),
+                                            ) {
+                                                Text("Needs Revision (${rejectedUploads.size})")
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             item {
@@ -416,7 +590,12 @@ fun StaffDashboardScreen(
 
                             when (uploadsState) {
                                 is UiState.Loading -> item { SkeletonMaterialList(2) }
-                                is UiState.Error -> item { ErrorRetryCard((uploadsState as UiState.Error).message, onRetry = {}) }
+                                is UiState.Error -> item {
+                                    ErrorRetryCard(
+                                        message = (uploadsState as UiState.Error).message,
+                                        onRetry = viewModel::retryLoadUploads,
+                                    )
+                                }
                                 is UiState.Success -> {
                                     if (allUploads.isEmpty()) {
                                         item {
@@ -456,6 +635,8 @@ fun StaffDashboardScreen(
                         isUploading = isUploading,
                         maxUploadSizeMb = maxUploadSizeMb,
                         viewModel = viewModel,
+                        totalBranchesCount = branches.size,
+                        canUploadAnyBranch = canUploadAnyBranch,
                         onUploadSubmitted = {
                             activeSection = if (user.parsedRole == UserRole.SUPER_ADMIN) {
                                 StaffSection.APPROVED
@@ -568,11 +749,15 @@ fun StaffDashboardScreen(
                 }
 
                 StaffSection.PROFILE -> {
-                    val assignedBranchNames = remember(branches, assignment) {
+                    val assignedBranchNames = remember(branches, assignment, canUploadAnyBranch) {
                         val ids = assignment?.branchIds.orEmpty()
-                        if (ids.isEmpty()) listOf("All Branches")
-                        else ids.map { id ->
+                        val labels = ids.map { id ->
                             branches.firstOrNull { it.id == id }?.let { "${it.shortCode} — ${it.name}" } ?: id
+                        }
+                        when {
+                            canUploadAnyBranch -> listOf("Any Branch Upload Enabled") + labels
+                            labels.isEmpty() -> listOf("No Registered Branch Assigned")
+                            else -> labels
                         }
                     }
                     ResponsiveScreenContainer(maxContentWidth = 680.dp) { metrics ->
@@ -621,7 +806,7 @@ fun StaffDashboardScreen(
 
                             GlassSurfaceCard(contentPadding = 16.dp) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("Assigned Branches & Permissions", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("Assigned Branches & Upload Rule", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -631,7 +816,11 @@ fun StaffDashboardScreen(
                                         }
                                     }
                                     Text(
-                                        text = "Role Rule: Documents uploaded by Staff enter the Pending Review queue and become visible to Students once approved by the Super Admin.",
+                                        text = if (canUploadAnyBranch) {
+                                            "Upload Rule: Super Admin enabled Any-Branch Upload for your account. All uploads still require Super Admin approval before Students can view them."
+                                        } else {
+                                            "Upload Rule: Staff can upload only to their registered/assigned branch(es) unless Super Admin enables Any-Branch Upload. Approved uploads go live to Students."
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -788,6 +977,8 @@ internal fun StaffUploadForm(
     viewModel: StaffViewModel,
     onUploadSubmitted: () -> Unit,
     semesters: List<SemesterEntity> = emptyList(),
+    totalBranchesCount: Int = allowedBranches.size,
+    canUploadAnyBranch: Boolean = user.parsedRole == UserRole.SUPER_ADMIN,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -920,13 +1111,61 @@ internal fun StaffUploadForm(
                         )
                     }
 
-                    CatalogDropdownSelector(
-                        label = "Branch *",
-                        selectedLabel = allowedBranches.firstOrNull { it.id == selectedBranchId }?.name ?: "Select Branch",
-                        options = allowedBranches.map { it.id to "${it.shortCode} — ${it.name}" },
-                        onSelect = { selectedBranchId = it; selectedSubjectId = "" },
-                        testTag = "staff_upload_branch",
-                    )
+                    if (allowedBranches.isEmpty()) {
+                        val isStaffRestricted = !isAdminUploader && totalBranchesCount > 0 && !canUploadAnyBranch
+                        Surface(
+                            color = if (isStaffRestricted) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("staff_branch_restricted_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = if (isStaffRestricted) {
+                                        "Upload Restricted: You can only upload to your registered/assigned branch(es). Ask Super Admin to assign your branch or enable 'Allow Upload to Any Branch' in Admin → Permissions."
+                                    } else {
+                                        "No branches available yet. Ask the Super Admin to add branches in Admin → Branches, or tap Refresh."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isStaffRestricted) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = viewModel::retryLoadUploads,
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text("Refresh")
+                                }
+                            }
+                        }
+                    } else {
+                        if (!isAdminUploader) {
+                            ScopePill(
+                                if (canUploadAnyBranch) "ANY BRANCH UPLOAD ENABLED"
+                                else "REGISTERED BRANCHES ONLY (${allowedBranches.size})",
+                            )
+                        }
+                        CatalogDropdownSelector(
+                            label = "Branch *",
+                            selectedLabel = allowedBranches.firstOrNull { it.id == selectedBranchId }?.name ?: "Select Branch",
+                            options = allowedBranches.map { it.id to "${it.shortCode} — ${it.name}" },
+                            onSelect = { selectedBranchId = it; selectedSubjectId = "" },
+                            testTag = "staff_upload_branch",
+                        )
+                    }
 
                     Text("Semester *", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
                     FlowRow(

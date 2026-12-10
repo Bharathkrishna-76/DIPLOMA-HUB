@@ -28,11 +28,13 @@ import com.diplomastudyhub.security.FileUploadValidator
 import com.diplomastudyhub.security.RoleGuard
 import com.diplomastudyhub.security.unwrapFirestoreErrorOrThrowCancellation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -46,6 +48,7 @@ data class SelectedPdfMeta(
     val headerBytes: ByteArray?,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class StaffViewModel(
     private val currentUserId: String,
     private val catalogRepository: AcademicCatalogRepository,
@@ -60,23 +63,33 @@ class StaffViewModel(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
-    val assignment: StateFlow<StaffAssignment?> =
-        staffAdminRepository.observeStaffAssignment(currentUserId)
-            .catch { error ->
-                val root = error.unwrapFirestoreErrorOrThrowCancellation()
-                Log.w(TAG, "Staff assignment error: ${root.message}")
-                emit(null)
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+    private val retryTrigger = MutableStateFlow(0)
 
-    val myUploadsState: StateFlow<UiState<List<StudyMaterial>>> =
-        materialRepository.observeStaffUploads(currentUserId)
-            .map<List<StudyMaterial>, UiState<List<StudyMaterial>>> { UiState.Success(it) }
-            .catch { error ->
-                val root = error.unwrapFirestoreErrorOrThrowCancellation()
-                emit(UiState.Error(root.message ?: "Failed to load your uploads."))
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+    fun retryLoadUploads() {
+        retryTrigger.value = retryTrigger.value + 1
+    }
+
+    val assignment: StateFlow<StaffAssignment?> = retryTrigger
+        .flatMapLatest {
+            staffAdminRepository.observeStaffAssignment(currentUserId)
+                .catch { error ->
+                    val root = error.unwrapFirestoreErrorOrThrowCancellation()
+                    Log.w(TAG, "Staff assignment error: ${root.message}")
+                    emit(null)
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    val myUploadsState: StateFlow<UiState<List<StudyMaterial>>> = retryTrigger
+        .flatMapLatest {
+            materialRepository.observeStaffUploads(currentUserId)
+                .map<List<StudyMaterial>, UiState<List<StudyMaterial>>> { UiState.Success(it) }
+                .catch { error ->
+                    val root = error.unwrapFirestoreErrorOrThrowCancellation()
+                    emit(UiState.Error(root.message ?: "Failed to load your uploads."))
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
     val states: StateFlow<List<StateEntity>> = catalogRepository.observeActiveStates()
         .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
@@ -90,8 +103,11 @@ class StaffViewModel(
         .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val branches: StateFlow<List<BranchEntity>> = catalogRepository.observeActiveBranches()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    val branches: StateFlow<List<BranchEntity>> = retryTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveBranches()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val semesters: StateFlow<List<SemesterEntity>> = catalogRepository.observeActiveSemesters()
@@ -193,9 +209,17 @@ class StaffViewModel(
             _statusMessage.value = "Please select or create a category."
             return
         }
+        if (branchId.isBlank()) {
+            _statusMessage.value = if (branches.value.isEmpty()) {
+                "No branches exist yet. Ask the Super Admin to add a branch in Admin → Branches."
+            } else {
+                "Please select a branch before submitting."
+            }
+            return
+        }
         val isSuperAdmin = user.parsedRole == UserRole.SUPER_ADMIN
         if (!isSuperAdmin && !RoleGuard.canStaffUploadToBranch(assignment.value, branchId)) {
-            _statusMessage.value = "You are not assigned upload permission for this branch."
+            _statusMessage.value = "Upload restricted to your registered branch(es). Ask Super Admin to assign this branch or enable 'Any Branch Upload' in Admin → Permissions."
             return
         }
 

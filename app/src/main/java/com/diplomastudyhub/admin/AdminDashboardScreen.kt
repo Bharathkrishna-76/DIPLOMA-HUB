@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,11 +32,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
@@ -107,7 +112,8 @@ import com.example.R
 import kotlinx.coroutines.launch
 
 enum class AdminSection(val label: String) {
-    OVERVIEW("Overview"),
+    OVERVIEW("Dashboard"),
+    ANALYTICS("Analytics"),
     PENDING_APPROVALS("Pending"),
     DIRECT_PUBLISH("Direct Publish"),
     ALL_MATERIALS("Materials"),
@@ -176,6 +182,7 @@ fun AdminDashboardScreen(
     BackHandler(onBack = handleBack)
 
     val stats by viewModel.overviewStats.collectAsStateWithLifecycle()
+    val analyticsSnapshot by viewModel.analyticsSnapshot.collectAsStateWithLifecycle()
     val users by viewModel.users.collectAsStateWithLifecycle()
     val states by viewModel.states.collectAsStateWithLifecycle()
     val boards by viewModel.boards.collectAsStateWithLifecycle()
@@ -206,6 +213,45 @@ fun AdminDashboardScreen(
             if (key !in map) map[key] = cat.name
         }
         map.entries.map { it.key to it.value }
+    }
+
+    var pendingSaveAsCsvContent by remember { mutableStateOf<String?>(null) }
+    val saveCsvAsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val content = pendingSaveAsCsvContent
+        pendingSaveAsCsvContent = null
+        if (uri != null && content != null) {
+            AdminReportExporter.writeCsvToUri(context, uri, content)
+                .onSuccess { viewModel.notifyReportStatus("CSV report saved successfully.") }
+                .onFailure { err -> viewModel.notifyReportStatus(err.message ?: "Unable to save CSV report.", isError = true) }
+        }
+    }
+
+    val downloadStudentsCsv: () -> Unit = {
+        val csv = AdminReportExporter.buildStudentsCsv(analyticsSnapshot.students, branches, colleges)
+        val fileName = AdminReportExporter.buildTimestampedFileName("students_report")
+        AdminReportExporter.saveCsvToDownloads(context, fileName, csv)
+            .onSuccess { savedPath -> viewModel.notifyReportStatus("Saved $savedPath") }
+            .onFailure { err -> viewModel.notifyReportStatus(err.message ?: "Export failed.", isError = true) }
+    }
+    val downloadSummaryCsv: () -> Unit = {
+        val csv = AdminReportExporter.buildAnalyticsSummaryCsv(analyticsSnapshot)
+        val fileName = AdminReportExporter.buildTimestampedFileName("analytics_summary")
+        AdminReportExporter.saveCsvToDownloads(context, fileName, csv)
+            .onSuccess { savedPath -> viewModel.notifyReportStatus("Saved $savedPath") }
+            .onFailure { err -> viewModel.notifyReportStatus(err.message ?: "Export failed.", isError = true) }
+    }
+    val downloadMaterialsCsv: () -> Unit = {
+        val csv = AdminReportExporter.buildMaterialsCsv(materials)
+        val fileName = AdminReportExporter.buildTimestampedFileName("materials_report")
+        AdminReportExporter.saveCsvToDownloads(context, fileName, csv)
+            .onSuccess { savedPath -> viewModel.notifyReportStatus("Saved $savedPath") }
+            .onFailure { err -> viewModel.notifyReportStatus(err.message ?: "Export failed.", isError = true) }
+    }
+    val saveStudentsCsvAs: () -> Unit = {
+        pendingSaveAsCsvContent = AdminReportExporter.buildStudentsCsv(analyticsSnapshot.students, branches, colleges)
+        saveCsvAsLauncher.launch(AdminReportExporter.buildTimestampedFileName("students_report"))
     }
 
     LaunchedEffect(message) {
@@ -390,6 +436,108 @@ fun AdminDashboardScreen(
                             }
 
                             item {
+                                GlassSurfaceCard(contentPadding = 16.dp) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "Analytics & Student Reports",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            ScopePill("${analyticsSnapshot.activeTodayStudents} ACTIVE TODAY")
+                                        }
+                                        Text(
+                                            text = "Reading: ${AdminReportExporter.formatDurationMinutes(analyticsSnapshot.totalReadingMinutes)} • Active Time: ${AdminReportExporter.formatDurationMinutes(analyticsSnapshot.totalActiveMinutes)} • Docs Read: ${analyticsSnapshot.totalDocumentsRead}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            GradientButton(
+                                                text = "Open Analytics",
+                                                icon = Icons.Filled.Analytics,
+                                                onClick = { activeSection = AdminSection.ANALYTICS },
+                                                modifier = Modifier.testTag("admin_dashboard_open_analytics"),
+                                            )
+                                            OutlinedButton(
+                                                onClick = downloadStudentsCsv,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.heightIn(min = 48.dp),
+                                            ) {
+                                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Students CSV")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
+                                GlassSurfaceCard(contentPadding = 16.dp) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Security,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Text(
+                                                    text = "Staff Branch Upload Rule",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
+                                            ScopePill("BRANCH LOCK")
+                                        }
+                                        Text(
+                                            text = "Default: Staff upload only to registered branch(es). Restricted: ${analyticsSnapshot.branchRestrictedStaffCount} • Any-Branch Enabled: ${analyticsSnapshot.anyBranchStaffCount}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { activeSection = AdminSection.STAFF_PERMISSIONS },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_manage_branch_rule_button"),
+                                            ) {
+                                                Text("Manage Staff Branch Toggles")
+                                            }
+                                            OutlinedButton(
+                                                onClick = { activeSection = AdminSection.CREATE_STAFF },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.heightIn(min = 48.dp),
+                                            ) {
+                                                Text("Add Staff")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
                                 val targetAdminEmail = appConfig.adminDriveEmail.ifBlank { adminUser.email }
                                 val connected = driveStatus?.connected ?: appConfig.driveConnected
                                 GlassSurfaceCard(contentPadding = 16.dp) {
@@ -487,6 +635,16 @@ fun AdminDashboardScreen(
                     }
                 }
 
+                AdminSection.ANALYTICS -> AdminAnalyticsScreen(
+                    snapshot = analyticsSnapshot,
+                    branches = branches,
+                    colleges = colleges,
+                    onDownloadStudentsCsv = downloadStudentsCsv,
+                    onDownloadSummaryCsv = downloadSummaryCsv,
+                    onDownloadMaterialsCsv = downloadMaterialsCsv,
+                    onSaveStudentsCsvAs = saveStudentsCsvAs,
+                )
+
                 AdminSection.PENDING_APPROVALS -> AdminMaterialsTab(
                     title = "Pending Staff Reviews",
                     materials = materials.filter { it.parsedStatus == MaterialStatus.PENDING },
@@ -566,7 +724,13 @@ fun AdminDashboardScreen(
                     users = users.filter { it.parsedRole == UserRole.STUDENT },
                     branches = branches,
                     onToggleActive = viewModel::toggleUserActive,
-                    onPromoteToStaff = { user -> viewModel.promoteToStaff(user, branches.take(2).map { it.id }) },
+                    onPromoteToStaff = { user ->
+                        val initialBranches = if (user.branchId.isNotBlank()) listOf(user.branchId)
+                        else branches.take(1).map { it.id }
+                        viewModel.promoteToStaff(user, initialBranches)
+                    },
+                    showStudentTelemetry = true,
+                    onDownloadStudentsCsv = downloadStudentsCsv,
                 )
 
                 AdminSection.STAFF -> AdminUsersTab(
@@ -578,6 +742,7 @@ fun AdminDashboardScreen(
                     onDemoteToStudent = viewModel::demoteStaffToStudent,
                     pendingStaffInvites = approvedStaffInvites,
                     onRevokeInvite = viewModel::revokeStaffInvite,
+                    staffAssignments = staffAssignments,
                 )
 
                 AdminSection.CREATE_STAFF -> AdminCreateStaffTab(

@@ -74,6 +74,7 @@ class StaffAdminRepository(
         boardIds: List<String>,
         collegeIds: List<String>,
         branchIds: List<String>,
+        canUploadAnyBranch: Boolean = false,
         canEditOwnPending: Boolean = true,
         canReplaceOwn: Boolean = true,
         active: Boolean = true,
@@ -97,6 +98,7 @@ class StaffAdminRepository(
                     "boardIds" to boardIds.take(40),
                     "collegeIds" to collegeIds.take(100),
                     "branchIds" to branchIds.take(30),
+                    "canUploadAnyBranch" to canUploadAnyBranch,
                     "canEditOwnPending" to canEditOwnPending,
                     "canReplaceOwn" to canReplaceOwn,
                     "active" to active,
@@ -138,6 +140,7 @@ class StaffAdminRepository(
         normalizedGmail: String,
         displayName: String,
         branchIds: List<String>,
+        canUploadAnyBranch: Boolean = false,
     ): Result<Unit> {
         val path = "staffInvites/$normalizedGmail"
         return try {
@@ -156,6 +159,7 @@ class StaffAdminRepository(
                         normalizedGmail.substringBefore("@")
                     },
                     "branchIds" to branchIds.take(30),
+                    "canUploadAnyBranch" to canUploadAnyBranch,
                     "gmailVerified" to true,
                     "status" to com.diplomastudyhub.core.model.StaffInviteStatus.APPROVED.name,
                     "invitedBy" to adminUid,
@@ -195,6 +199,7 @@ class StaffAdminRepository(
     suspend fun updateStaffInviteBranches(
         normalizedGmail: String,
         branchIds: List<String>,
+        canUploadAnyBranch: Boolean = false,
     ): Result<Unit> {
         val path = "staffInvites/$normalizedGmail"
         return try {
@@ -202,6 +207,7 @@ class StaffAdminRepository(
             db.collection("staffInvites").document(normalizedGmail).update(
                 mapOf(
                     "branchIds" to branchIds.take(30),
+                    "canUploadAnyBranch" to canUploadAnyBranch,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()

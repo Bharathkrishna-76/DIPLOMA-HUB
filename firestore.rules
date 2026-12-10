@@ -36,6 +36,7 @@ service cloud.firestore {
 
     function isBootstrappedAdmin() {
       return isSignedIn() &&
+             'email' in request.auth.token &&
              request.auth.token.email == 'echo.cloud76@gmail.com' &&
              request.auth.token.email_verified == true;
     }
@@ -58,7 +59,10 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)) &&
              get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.active == true &&
              (
-               get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.branchIds.size() == 0 ||
+               (
+                 'canUploadAnyBranch' in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data &&
+                 get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.canUploadAnyBranch == true
+               ) ||
                branchId in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.branchIds
              );
     }
@@ -76,6 +80,7 @@ service cloud.firestore {
 
     function hasApprovedStaffInviteForSelf() {
       return isSignedIn() &&
+             'email' in request.auth.token &&
              request.auth.token.email_verified == true &&
              request.auth.token.email is string &&
              isValidGmailAddress(request.auth.token.email.lower()) &&
@@ -93,30 +98,38 @@ service cloud.firestore {
                'stateId', 'boardId', 'collegeId', 'branchId',
                'semester', 'onboardingCompleted', 'createdAt', 'updatedAt'
              ]) &&
-             data.keys().hasOnly([
-               'uid', 'displayName', 'email', 'photoUrl', 'role', 'active',
-               'stateId', 'boardId', 'collegeId', 'collegeName', 'courseName',
-               'mobileNumber', 'branchId', 'semester', 'onboardingCompleted',
-               'fcmToken', 'createdAt', 'updatedAt'
-             ]) &&
-             isValidId(data.uid) &&
-             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
-             data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
-             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
-             data.role in ['STUDENT', 'STAFF', 'SUPER_ADMIN'] &&
-             data.active is bool &&
-             isValidOptionalId(data.stateId) &&
-             isValidOptionalId(data.boardId) &&
-             isValidOptionalId(data.collegeId) &&
-             (!('collegeName' in data) || (data.collegeName is string && data.collegeName.size() <= 180)) &&
-             (!('courseName' in data) || (data.courseName is string && data.courseName.size() <= 120)) &&
-             (!('mobileNumber' in data) || (data.mobileNumber is string && data.mobileNumber.size() <= 20)) &&
-             isValidOptionalId(data.branchId) &&
-             data.semester is int && data.semester >= 1 && data.semester <= 8 &&
-             data.onboardingCompleted is bool &&
-             (!('fcmToken' in data) || data.fcmToken == null || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+              data.keys().hasOnly([
+                'uid', 'displayName', 'email', 'photoUrl', 'role', 'active',
+                'stateId', 'boardId', 'collegeId', 'collegeName', 'courseName',
+                'mobileNumber', 'branchId', 'semester', 'onboardingCompleted',
+                'fcmToken', 'totalActiveMinutes', 'totalReadingMinutes',
+                'documentsReadCount', 'lastActiveAt', 'lastReadAt', 'lastReadTitle',
+                'createdAt', 'updatedAt'
+              ]) &&
+              isValidId(data.uid) &&
+              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+              data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+              (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+              data.role in ['STUDENT', 'STAFF', 'SUPER_ADMIN'] &&
+              data.active is bool &&
+              isValidOptionalId(data.stateId) &&
+              isValidOptionalId(data.boardId) &&
+              isValidOptionalId(data.collegeId) &&
+              (!('collegeName' in data) || (data.collegeName is string && data.collegeName.size() <= 180)) &&
+              (!('courseName' in data) || (data.courseName is string && data.courseName.size() <= 120)) &&
+              (!('mobileNumber' in data) || (data.mobileNumber is string && data.mobileNumber.size() <= 20)) &&
+              isValidOptionalId(data.branchId) &&
+              data.semester is int && data.semester >= 1 && data.semester <= 8 &&
+              data.onboardingCompleted is bool &&
+              (!('fcmToken' in data) || data.fcmToken == null || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+              (!('totalActiveMinutes' in data) || (data.totalActiveMinutes is int && data.totalActiveMinutes >= 0 && data.totalActiveMinutes <= 10000000)) &&
+              (!('totalReadingMinutes' in data) || (data.totalReadingMinutes is int && data.totalReadingMinutes >= 0 && data.totalReadingMinutes <= 10000000)) &&
+              (!('documentsReadCount' in data) || (data.documentsReadCount is int && data.documentsReadCount >= 0 && data.documentsReadCount <= 1000000)) &&
+              (!('lastActiveAt' in data) || data.lastActiveAt == null || isValidTimestamp(data.lastActiveAt)) &&
+              (!('lastReadAt' in data) || data.lastReadAt == null || isValidTimestamp(data.lastReadAt)) &&
+              (!('lastReadTitle' in data) || (data.lastReadTitle is string && data.lastReadTitle.size() <= 200)) &&
+              isValidTimestamp(data.createdAt) &&
+              isValidTimestamp(data.updatedAt);
     }
 
     function isValidAdminRegistry(data) {
@@ -271,8 +284,8 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'staffUid', 'staffName', 'staffEmail', 'stateIds', 'boardIds',
-               'collegeIds', 'branchIds', 'canEditOwnPending', 'canReplaceOwn',
-               'active', 'assignedBy', 'createdAt', 'updatedAt'
+               'collegeIds', 'branchIds', 'canUploadAnyBranch', 'canEditOwnPending',
+               'canReplaceOwn', 'active', 'assignedBy', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.staffUid) &&
              data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
@@ -281,6 +294,7 @@ service cloud.firestore {
              isBoundedStringList(data.boardIds, 40) &&
              isBoundedStringList(data.collegeIds, 100) &&
              isBoundedStringList(data.branchIds, 30) &&
+             (!('canUploadAnyBranch' in data) || data.canUploadAnyBranch is bool) &&
              data.canEditOwnPending is bool &&
              data.canReplaceOwn is bool &&
              data.active is bool &&
@@ -295,12 +309,13 @@ service cloud.firestore {
                'status', 'invitedBy', 'claimedByUid', 'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'email', 'displayName', 'branchIds', 'gmailVerified',
+               'email', 'displayName', 'branchIds', 'canUploadAnyBranch', 'gmailVerified',
                'status', 'invitedBy', 'claimedByUid', 'createdAt', 'updatedAt'
              ]) &&
              isValidGmailAddress(data.email) &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
              isBoundedStringList(data.branchIds, 30) &&
+             (!('canUploadAnyBranch' in data) || data.canUploadAnyBranch is bool) &&
              data.gmailVerified is bool &&
              data.status in ['APPROVED', 'CLAIMED', 'REVOKED'] &&
              isValidId(data.invitedBy) &&
@@ -397,7 +412,8 @@ service cloud.firestore {
     // 1. Users (Strict PII isolation & anti-privilege-escalation)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isSuperAdmin());
-      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow list: if isSuperAdmin();
 
       allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
         // Self-registration strictly locked to STUDENT + active=true (unless bootstrapped Super Admin or Super-Admin-verified Gmail Staff invite)
@@ -429,7 +445,9 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'photoUrl', 'stateId', 'boardId', 'collegeId',
             'collegeName', 'courseName', 'mobileNumber',
-            'branchId', 'semester', 'onboardingCompleted', 'fcmToken', 'updatedAt'
+            'branchId', 'semester', 'onboardingCompleted', 'fcmToken',
+            'totalActiveMinutes', 'totalReadingMinutes', 'documentsReadCount',
+            'lastActiveAt', 'lastReadAt', 'lastReadTitle', 'updatedAt'
           ])
         ) ||
         // Action 3: Verified Gmail Student claiming a Super-Admin-approved Staff invite
@@ -460,7 +478,8 @@ service cloud.firestore {
     // 3. States & Union Territories
     match /states/{stateId} {
       allow get: if isSignedIn() && isValidId(stateId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && (resource.data.active == true || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(stateId) && isValidState(incoming());
       allow update: if isSuperAdmin() && isValidId(stateId) && isValidState(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isSuperAdmin() && isValidId(stateId);
@@ -469,7 +488,8 @@ service cloud.firestore {
     // 4. Diploma Education Boards
     match /boards/{boardId} {
       allow get: if isSignedIn() && isValidId(boardId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && (resource.data.active == true || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(boardId) && isValidBoard(incoming());
       allow update: if isSuperAdmin() && isValidId(boardId) && isValidBoard(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isSuperAdmin() && isValidId(boardId);
@@ -478,7 +498,8 @@ service cloud.firestore {
     // 5. Colleges
     match /colleges/{collegeId} {
       allow get: if isSignedIn() && isValidId(collegeId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && (resource.data.active == true || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(collegeId) && isValidCollege(incoming());
       allow update: if isSuperAdmin() && isValidId(collegeId) && isValidCollege(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isSuperAdmin() && isValidId(collegeId);
@@ -487,7 +508,8 @@ service cloud.firestore {
     // 6. Branches
     match /branches/{branchId} {
       allow get: if isSignedIn() && isValidId(branchId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && (resource.data.active == true || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(branchId) && isValidBranch(incoming());
       allow update: if isSuperAdmin() && isValidId(branchId) && isValidBranch(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isSuperAdmin() && isValidId(branchId);
@@ -496,7 +518,8 @@ service cloud.firestore {
     // 7. Semesters
     match /semesters/{semesterId} {
       allow get: if isSignedIn() && isValidId(semesterId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && (resource.data.active == true || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(semesterId) && isValidSemester(incoming());
       allow update: if isSuperAdmin() && isValidId(semesterId) && isValidSemester(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isSuperAdmin() && isValidId(semesterId);
@@ -505,7 +528,8 @@ service cloud.firestore {
     // 8. Subjects
     match /subjects/{subjectId} {
       allow get: if isSignedIn() && isValidId(subjectId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && (resource.data.active == true || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(subjectId) && isValidSubject(incoming());
       allow update: if isSuperAdmin() && isValidId(subjectId) && isValidSubject(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isSuperAdmin() && isValidId(subjectId);
@@ -514,7 +538,8 @@ service cloud.firestore {
     // 8b. Categories (Admin & Active Staff can create categories; Students read active categories)
     match /categories/{categoryId} {
       allow get: if isSignedIn() && isValidId(categoryId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && (resource.data.active == true || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow list: if isSuperAdmin();
       allow create: if isSignedIn() && isValidId(categoryId) && isValidCategory(incoming()) &&
                        incoming().createdBy == request.auth.uid && (isSuperAdmin() || isActiveStaff());
       allow update: if isSuperAdmin() && isValidId(categoryId) && isValidCategory(incoming()) && incoming().createdAt == existing().createdAt;
@@ -529,12 +554,9 @@ service cloud.firestore {
         isSuperAdmin()
       );
 
-      allow list: if isSignedIn() && (
-        resource.data.status == 'PUBLISHED' ||
-        resource.data.uploadedBy == request.auth.uid ||
-        isBootstrappedAdmin() ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      allow list: if isSignedIn() && resource.data.status == 'PUBLISHED';
+      allow list: if isSignedIn() && resource.data.uploadedBy == request.auth.uid;
+      allow list: if isSuperAdmin();
 
       allow create: if isSignedIn() && isValidId(materialId) && isValidMaterial(incoming()) &&
                        incoming().uploadedBy == request.auth.uid && (
@@ -580,7 +602,8 @@ service cloud.firestore {
     // 10. Staff Scope Assignments (Admin-managed; newly claiming verified Staff may create own initial scope from invite)
     match /staffAssignments/{assignmentId} {
       allow get: if isSignedIn() && isValidId(assignmentId) && (request.auth.uid == assignmentId || isSuperAdmin());
-      allow list: if isSignedIn() && (resource.data.staffUid == request.auth.uid || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow list: if isSignedIn() && resource.data.staffUid == request.auth.uid;
+      allow list: if isSuperAdmin();
       allow create: if isSignedIn() && isValidId(assignmentId) && isValidStaffAssignment(incoming()) && incoming().staffUid == assignmentId && (
         isSuperAdmin() ||
         (
@@ -588,6 +611,21 @@ service cloud.firestore {
           hasApprovedStaffInviteForSelf() &&
           incoming().staffEmail.lower() == request.auth.token.email.lower() &&
           incoming().branchIds == get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.branchIds &&
+          (
+            !('canUploadAnyBranch' in incoming()) ||
+            (
+              incoming().canUploadAnyBranch == false &&
+              (
+                !('canUploadAnyBranch' in get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data) ||
+                get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.canUploadAnyBranch == false
+              )
+            ) ||
+            (
+              incoming().canUploadAnyBranch == true &&
+              'canUploadAnyBranch' in get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data &&
+              get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.canUploadAnyBranch == true
+            )
+          ) &&
           incoming().assignedBy == get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.invitedBy &&
           incoming().active == true
         )
@@ -608,7 +646,7 @@ service cloud.firestore {
           request.auth.token.email.lower() == inviteEmail
         )
       );
-      allow list: if isSignedIn() && (isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() &&
                        isValidGmailAddress(inviteEmail) &&
                        isValidStaffInvite(incoming()) &&
@@ -652,7 +690,8 @@ service cloud.firestore {
     // 12. Notifications
     match /notifications/{notificationId} {
       allow get: if isSignedIn() && isValidId(notificationId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && (resource.data.active == true || isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(notificationId) && isValidNotification(incoming()) && incoming().createdBy == request.auth.uid;
       allow update: if isSuperAdmin() && isValidId(notificationId) && isValidNotification(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isSuperAdmin() && isValidId(notificationId);
@@ -661,7 +700,7 @@ service cloud.firestore {
     // 13. Audit Logs (Append-only, Admin-readable only)
     match /auditLogs/{logId} {
       allow get: if isSuperAdmin() && isValidId(logId);
-      allow list: if isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+      allow list: if isSuperAdmin();
       allow create: if isSignedIn() && isValidId(logId) && isValidAuditLog(incoming()) &&
                        incoming().actorUid == request.auth.uid && (
         (isSuperAdmin() && incoming().actorRole == 'SUPER_ADMIN') ||
@@ -674,7 +713,7 @@ service cloud.firestore {
     // 14. App Configuration
     match /appConfig/{configId} {
       allow get: if isSignedIn() && configId == 'global';
-      allow list: if isBootstrappedAdmin() || exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+      allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(configId) && isValidAppConfig(incoming());
       allow update: if isSuperAdmin() && isValidId(configId) && isValidAppConfig(incoming());
       allow delete: if false;

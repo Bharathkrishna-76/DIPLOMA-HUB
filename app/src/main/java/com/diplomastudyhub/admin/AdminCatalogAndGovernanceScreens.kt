@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MarkEmailRead
@@ -97,8 +98,12 @@ fun AdminUsersTab(
     onDemoteToStudent: ((UserProfile) -> Unit)? = null,
     pendingStaffInvites: List<StaffInvite> = emptyList(),
     onRevokeInvite: ((String) -> Unit)? = null,
+    showStudentTelemetry: Boolean = false,
+    onDownloadStudentsCsv: (() -> Unit)? = null,
+    staffAssignments: List<StaffAssignment> = emptyList(),
 ) {
     val totalCount = users.size + pendingStaffInvites.size
+    val assignmentMap = remember(staffAssignments) { staffAssignments.associateBy { it.staffUid } }
     ResponsiveScreenContainer(maxContentWidth = 880.dp) { metrics ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -110,11 +115,39 @@ fun AdminUsersTab(
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { Text("$title ($totalCount)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "$title ($totalCount)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onDownloadStudentsCsv != null) {
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = onDownloadStudentsCsv,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_users_export_csv_button"),
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export CSV")
+                        }
+                    }
+                }
+            }
             if (users.isEmpty() && pendingStaffInvites.isEmpty()) {
                 item { EmptyStateCard(title = "No Accounts", subtitle = "Registered accounts appear here.") }
             } else {
                 items(users, key = { it.uid }) { user ->
+                    val staffAssign = assignmentMap[user.uid]
                     GlassSurfaceCard(contentPadding = 14.dp) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -139,6 +172,41 @@ fun AdminUsersTab(
                                             text = details,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    if (showStudentTelemetry) {
+                                        val engagementLine = buildString {
+                                            append("Enrolled: ${FormatUtils.formatDate(user.createdAt)}")
+                                            append(" • Active: ${AdminReportExporter.formatDurationMinutes(user.totalActiveMinutes)}")
+                                            append(" • Reading: ${AdminReportExporter.formatDurationMinutes(user.totalReadingMinutes)}")
+                                            append(" • Docs: ${user.documentsReadCount}")
+                                        }
+                                        Text(
+                                            text = engagementLine,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        if (user.lastReadTitle.isNotBlank()) {
+                                            Text(
+                                                text = "Last Read: ${user.lastReadTitle}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.secondary,
+                                            )
+                                        }
+                                    } else if (staffAssign != null) {
+                                        val branchSummary = if (staffAssign.canUploadAnyBranch) {
+                                            "Upload Rule: Any Branch Enabled (Admin Override)"
+                                        } else {
+                                            val codes = staffAssign.branchIds.mapNotNull { id ->
+                                                branches.firstOrNull { it.id == id }?.shortCode
+                                            }.joinToString(", ")
+                                            if (codes.isNotBlank()) "Upload Rule: Assigned Only ($codes)"
+                                            else "Upload Rule: No Branch Assigned"
+                                        }
+                                        Text(
+                                            text = branchSummary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (staffAssign.canUploadAnyBranch) EmeraldScale.S600 else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -199,13 +267,19 @@ fun AdminUsersTab(
                                         Text(invite.displayName.ifBlank { invite.email }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                         Text(invite.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(
-                                            text = if (branchCodes.isNotBlank()) "Branches: $branchCodes" else "All Branches",
+                                            text = if (invite.canUploadAnyBranch) {
+                                                "Upload Rule: Any Branch Enabled"
+                                            } else if (branchCodes.isNotBlank()) {
+                                                "Upload Rule: Assigned Only ($branchCodes)"
+                                            } else {
+                                                "Upload Rule: Assign a branch in Permissions"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                         )
                                     }
                                     Spacer(Modifier.width(8.dp))
-                                    ScopePill("INVITED")
+                                    ScopePill(if (invite.canUploadAnyBranch) "ANY BRANCH" else "INVITED")
                                 }
                                 if (onRevokeInvite != null) {
                                     OutlinedButton(
@@ -234,12 +308,13 @@ fun AdminCreateStaffTab(
     isBusy: Boolean,
     onEmailChanged: () -> Unit,
     onVerifyGmail: (String) -> Unit,
-    onGrantStaffAccess: (String, String, List<String>) -> Unit,
+    onGrantStaffAccess: (String, String, List<String>, Boolean) -> Unit,
     onRevokeInvite: (String) -> Unit,
 ) {
     var displayName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var selectedBranches by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var allowUploadAnyBranch by remember { mutableStateOf(false) }
 
     val canGrantAccess = verificationState is StaffGmailVerificationState.VerifiedExistingStudent ||
         verificationState is StaffGmailVerificationState.VerifiedNewGmail
@@ -314,7 +389,47 @@ fun AdminCreateStaffTab(
 
                     StaffVerificationStatusBanner(verificationState = verificationState)
 
-                    Text("Assigned Branches", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    HorizontalDivider()
+
+                    // Per-Staff Branch Upload Rule Toggle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Allow Upload to Any Branch",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (allowUploadAnyBranch) {
+                                    "Enabled: This Staff member can upload documents to ANY active branch."
+                                } else {
+                                    "Default Rule: Staff can ONLY upload to the registered branch(es) selected below."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Switch(
+                            checked = allowUploadAnyBranch,
+                            onCheckedChange = { allowUploadAnyBranch = it },
+                            modifier = Modifier.testTag("admin_create_staff_any_branch_switch"),
+                        )
+                    }
+
+                    Text(
+                        text = if (allowUploadAnyBranch) {
+                            "Registered Branches (Optional when Any Branch is ON)"
+                        } else {
+                            "Registered / Assigned Branches *"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         branches.forEach { branch ->
                             val checked = branch.id in selectedBranches
@@ -332,7 +447,7 @@ fun AdminCreateStaffTab(
             GradientButton(
                 text = "Grant Staff Access",
                 icon = Icons.Filled.VerifiedUser,
-                enabled = !isBusy && canGrantAccess,
+                enabled = !isBusy && canGrantAccess && (allowUploadAnyBranch || selectedBranches.isNotEmpty()),
                 isLoading = isBusy,
                 loadingText = "Granting...",
                 onClick = {
@@ -340,10 +455,12 @@ fun AdminCreateStaffTab(
                         displayName,
                         email,
                         selectedBranches.toList(),
+                        allowUploadAnyBranch,
                     )
                     displayName = ""
                     email = ""
                     selectedBranches = emptySet()
+                    allowUploadAnyBranch = false
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -523,9 +640,9 @@ fun AdminStaffPermissionsTab(
     staffUsers: List<UserProfile>,
     assignments: List<StaffAssignment>,
     branches: List<BranchEntity>,
-    onSavePermissions: (UserProfile, List<String>, List<String>, List<String>, List<String>, Boolean, Boolean, Boolean) -> Unit,
+    onSavePermissions: (UserProfile, List<String>, List<String>, List<String>, List<String>, Boolean, Boolean, Boolean, Boolean) -> Unit,
     pendingStaffInvites: List<StaffInvite> = emptyList(),
-    onUpdateInviteBranches: ((String, List<String>) -> Unit)? = null,
+    onUpdateInviteBranches: ((String, List<String>, Boolean) -> Unit)? = null,
 ) {
     ResponsiveScreenContainer(maxContentWidth = 880.dp) { metrics ->
         LazyColumn(
@@ -538,7 +655,16 @@ fun AdminStaffPermissionsTab(
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { Text("Staff Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Staff Branch Upload Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Rule: By default, Staff can only upload to their registered/assigned branch(es). Enable the toggle for selected Staff to allow uploading to any branch.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (staffUsers.isEmpty() && pendingStaffInvites.isEmpty()) {
                 item { EmptyStateCard("No Staff", "Create or promote a staff account first.") }
             } else {
@@ -547,11 +673,62 @@ fun AdminStaffPermissionsTab(
                     var chosenBranches by remember(staff.uid, current) {
                         mutableStateOf(current?.branchIds?.toSet() ?: emptySet())
                     }
+                    var canUploadAnyBranch by remember(staff.uid, current) {
+                        mutableStateOf(current?.canUploadAnyBranch ?: false)
+                    }
                     var active by remember(staff.uid, current) { mutableStateOf(current?.active ?: true) }
 
                     GlassSurfaceCard(contentPadding = 14.dp) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("${staff.displayName} (${staff.email})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    text = "${staff.displayName} (${staff.email})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                ScopePill(if (canUploadAnyBranch) "ANY BRANCH" else "ASSIGNED ONLY")
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Allow Upload to Any Branch",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        text = if (canUploadAnyBranch) {
+                                            "Enabled — can upload across all active branches"
+                                        } else {
+                                            "Disabled — strictly restricted to selected branch(es)"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Switch(
+                                    checked = canUploadAnyBranch,
+                                    onCheckedChange = { canUploadAnyBranch = it },
+                                    modifier = Modifier.testTag("admin_perm_any_branch_switch_${staff.uid}"),
+                                )
+                            }
+
+                            Text(
+                                text = if (canUploadAnyBranch) "Registered Branches (Optional)" else "Registered / Assigned Branches *",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 branches.forEach { branch ->
                                     val selected = branch.id in chosenBranches
@@ -570,7 +747,7 @@ fun AdminStaffPermissionsTab(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "Upload Access",
+                                    text = "Upload Access Active",
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -578,7 +755,7 @@ fun AdminStaffPermissionsTab(
                                 Switch(checked = active, onCheckedChange = { active = it })
                             }
                             GradientButton(
-                                text = "Save",
+                                text = "Save Permissions",
                                 onClick = {
                                     onSavePermissions(
                                         staff,
@@ -586,6 +763,7 @@ fun AdminStaffPermissionsTab(
                                         current?.stateIds.orEmpty(),
                                         current?.boardIds.orEmpty(),
                                         current?.collegeIds.orEmpty(),
+                                        canUploadAnyBranch,
                                         true,
                                         true,
                                         active,
@@ -609,6 +787,9 @@ fun AdminStaffPermissionsTab(
                         var chosenBranches by remember(invite.email, invite.branchIds) {
                             mutableStateOf(invite.branchIds.toSet())
                         }
+                        var inviteAnyBranch by remember(invite.email, invite.canUploadAnyBranch) {
+                            mutableStateOf(invite.canUploadAnyBranch)
+                        }
                         GlassSurfaceCard(contentPadding = 14.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
@@ -623,7 +804,24 @@ fun AdminStaffPermissionsTab(
                                         modifier = Modifier.weight(1f),
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    ScopePill("INVITED")
+                                    ScopePill(if (inviteAnyBranch) "ANY BRANCH" else "INVITED")
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Allow Upload to Any Branch",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Switch(
+                                        checked = inviteAnyBranch,
+                                        onCheckedChange = { inviteAnyBranch = it },
+                                    )
                                 }
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     branches.forEach { branch ->
@@ -639,8 +837,8 @@ fun AdminStaffPermissionsTab(
                                 }
                                 if (onUpdateInviteBranches != null) {
                                     GradientButton(
-                                        text = "Save Branches",
-                                        onClick = { onUpdateInviteBranches(invite.email, chosenBranches.toList()) },
+                                        text = "Save Invite Permissions",
+                                        onClick = { onUpdateInviteBranches(invite.email, chosenBranches.toList(), inviteAnyBranch) },
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                 }

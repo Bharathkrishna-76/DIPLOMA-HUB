@@ -222,6 +222,7 @@ class UserRepository(
                     "boardIds" to emptyList<String>(),
                     "collegeIds" to emptyList<String>(),
                     "branchIds" to invite.branchIds.take(30),
+                    "canUploadAnyBranch" to invite.canUploadAnyBranch,
                     "canEditOwnPending" to true,
                     "canReplaceOwn" to true,
                     "active" to true,
@@ -230,6 +231,50 @@ class UserRepository(
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
+        }
+    }
+
+    /**
+     * Persists real student app-usage and in-app reading telemetry into `/users/{userId}`
+     * for live Super Admin Analytics and Student Activity reports.
+     */
+    suspend fun recordUserActivity(
+        userId: String,
+        activeMinutesDelta: Long = 0L,
+        readingMinutesDelta: Long = 0L,
+        documentsReadDelta: Long = 0L,
+        lastReadTitle: String? = null,
+    ): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val currentUid = requireUserId()
+            check(currentUid == userId) { "Refusing cross-user activity update." }
+            val updates = linkedMapOf<String, Any>(
+                "lastActiveAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (activeMinutesDelta > 0L) {
+                updates["totalActiveMinutes"] = FieldValue.increment(activeMinutesDelta.coerceAtMost(600L))
+            }
+            if (readingMinutesDelta > 0L) {
+                updates["totalReadingMinutes"] = FieldValue.increment(readingMinutesDelta.coerceAtMost(600L))
+            }
+            if (documentsReadDelta > 0L) {
+                updates["documentsReadCount"] = FieldValue.increment(documentsReadDelta.coerceAtMost(50L))
+                updates["lastReadAt"] = FieldValue.serverTimestamp()
+            }
+            val cleanTitle = lastReadTitle?.trim()?.take(200).orEmpty()
+            if (cleanTitle.isNotBlank()) {
+                updates["lastReadTitle"] = cleanTitle
+                updates["lastReadAt"] = FieldValue.serverTimestamp()
+            }
+            db.collection("users").document(userId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
         }
     }
 

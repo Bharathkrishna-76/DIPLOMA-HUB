@@ -25,22 +25,8 @@ class AppContainer(context: Context) {
     @Volatile
     var dynamicBackendBaseUrl: String = BuildConfig.BACKEND_BASE_URL
 
-    val firestoreDatabaseId: String = resolveFirestoreDatabaseId(appContext)
+    val firestoreDatabaseId: String = appContext.getString(com.example.R.string.firestore_database_id)
     val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(firestoreDatabaseId)
-
-    @Suppress("DiscouragedApi")
-    private fun resolveFirestoreDatabaseId(context: Context): String {
-        val resId = context.resources.getIdentifier(
-            "firestore_database_id",
-            "string",
-            context.packageName,
-        )
-        if (resId == 0) return "(default)"
-        return runCatching { context.getString(resId) }
-            .getOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?: "(default)"
-    }
     val roomDatabase: DiplomaCacheDatabase = DiplomaCacheDatabase.getInstance(appContext)
     val preferencesDataStore: PreferencesDataStore = PreferencesDataStore(appContext)
     val studyCompanionStore: StudyCompanionStore = StudyCompanionStore(appContext)

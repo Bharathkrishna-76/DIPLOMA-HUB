@@ -62,6 +62,7 @@ export async function requireAuthenticatedUser(
     let assignedCollegeIds = Array.isArray(data.assignedCollegeIds) ? data.assignedCollegeIds.map(String) : [];
     let assignedBranchIds = Array.isArray(data.assignedBranchIds) ? data.assignedBranchIds.map(String) : [];
 
+    let canUploadAnyBranch = false;
     const role = (data.role as UserRole) ?? 'STUDENT';
     if (role === 'STAFF') {
       const assignmentDoc = await db.collection('staffAssignments').doc(decoded.uid).get();
@@ -71,6 +72,7 @@ export async function requireAuthenticatedUser(
           res.status(403).json({ error: 'Staff access has been disabled by Super Admin' });
           return;
         }
+        canUploadAnyBranch = assignment.canUploadAnyBranch === true;
         if (Array.isArray(assignment.stateIds)) {
           assignedStateIds = Array.from(new Set([...assignedStateIds, ...assignment.stateIds.map(String)]));
         }
@@ -101,6 +103,7 @@ export async function requireAuthenticatedUser(
       assignedBoardIds,
       assignedCollegeIds,
       assignedBranchIds,
+      canUploadAnyBranch,
     };
 
     if (!profile.active) {

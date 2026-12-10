@@ -17,6 +17,7 @@ export interface AuthUserProfile {
   assignedBoardIds: string[];
   assignedCollegeIds: string[];
   assignedBranchIds: string[];
+  canUploadAnyBranch?: boolean;
 }
 
 export interface MaterialRecord {
@@ -131,8 +132,14 @@ export function evaluateUploadAuthorization(
   if (user.role !== 'STAFF') {
     return { allowed: false, statusCode: 403, reason: 'Students cannot upload documents' };
   }
-  if (user.assignedBranchIds.length > 0 && !user.assignedBranchIds.includes(targetBranchId)) {
-    return { allowed: false, statusCode: 403, reason: 'Branch is outside assigned staff scope' };
+  if (!user.canUploadAnyBranch) {
+    if (user.assignedBranchIds.length === 0 || !user.assignedBranchIds.includes(targetBranchId)) {
+      return {
+        allowed: false,
+        statusCode: 403,
+        reason: 'Staff can only upload to their registered/assigned branch unless Admin enables Any Branch upload',
+      };
+    }
   }
   if (
     user.assignedStateIds.length > 0 &&
@@ -345,6 +352,7 @@ export function buildDriveFolderSegments(params: {
   collegeName: string;
   branchName: string;
   semesterName: string;
+  subjectName?: string;
   category: string;
 }): string[] {
   const segments = [APP_DRIVE_ROOT_FOLDER];
@@ -352,14 +360,21 @@ export function buildDriveFolderSegments(params: {
   if (
     cleanCollege.length > 0 &&
     cleanCollege.toLowerCase() !== 'general' &&
-    cleanCollege.toLowerCase() !== 'allcolleges'
+    cleanCollege.toLowerCase() !== 'allcolleges' &&
+    cleanCollege.toLowerCase() !== 'all institutions'
   ) {
     segments.push(sanitizeFolderSegment(cleanCollege, 'Institution'));
   }
+  const cleanSem = (params.semesterName ?? '').trim();
+  const formattedSem = /^\d+$/.test(cleanSem) ? `Semester ${cleanSem}` : cleanSem || 'Semester 1';
   segments.push(
-    sanitizeFolderSegment(params.branchName, 'GeneralBranch'),
-    sanitizeFolderSegment(params.semesterName, 'Semester_1'),
-    sanitizeFolderSegment(params.category, 'StudyNotes'),
+    sanitizeFolderSegment(params.branchName, 'General Branch'),
+    sanitizeFolderSegment(formattedSem, 'Semester 1'),
   );
+  const cleanSubject = (params.subjectName ?? '').trim();
+  if (cleanSubject.length > 0 && cleanSubject.toLowerCase() !== 'general') {
+    segments.push(sanitizeFolderSegment(cleanSubject, 'General Subject'));
+  }
+  segments.push(sanitizeFolderSegment(params.category, 'Study Notes'));
   return segments;
 }

@@ -132,6 +132,8 @@ fun SecurePdfViewerScreen(
     branchName: String = "",
     semester: Int = 1,
     category: String = "",
+    onDocumentOpened: ((String) -> Unit)? = null,
+    onReadingMinuteElapsed: ((Long) -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
 
@@ -298,6 +300,7 @@ fun SecurePdfViewerScreen(
         }
         if (parsedState !is DocumentLoadState.Error && parsedState !is DocumentLoadState.Loading) {
             studyCompanionStore?.recordDocumentOpened()
+            onDocumentOpened?.invoke(documentTitle)
             studyCompanionStore?.saveReadingProgress(
                 materialId = materialId,
                 title = documentTitle,
@@ -350,17 +353,38 @@ fun SecurePdfViewerScreen(
         renderedBitmap = bitmap
     }
 
+    val supportsTextSearch = loadState is DocumentLoadState.WordReady || loadState is DocumentLoadState.NotebookReady
+    val isDocumentLoaded = loadState !is DocumentLoadState.Loading && loadState !is DocumentLoadState.Error
+
+    // Track real reading duration while a document is actively open in the reader
+    var reportedReadingMinutes by remember(materialId) { mutableIntStateOf(0) }
+    var readerLoadedAtMs by remember(materialId) { mutableStateOf(0L) }
+    LaunchedEffect(materialId, isDocumentLoaded) {
+        if (!isDocumentLoaded || onReadingMinuteElapsed == null) return@LaunchedEffect
+        if (readerLoadedAtMs == 0L) {
+            readerLoadedAtMs = System.currentTimeMillis()
+        }
+        while (true) {
+            kotlinx.coroutines.delay(60_000L)
+            reportedReadingMinutes += 1
+            onReadingMinuteElapsed(1L)
+        }
+    }
+
     // Wipe temporary streamed cache file immediately on exit (never delete app-private offline vault file)
     DisposableEffect(materialId) {
         onDispose {
             if (activeFileIsTempCache) {
                 activeFileRef?.delete()
             }
+            if (onReadingMinuteElapsed != null && readerLoadedAtMs > 0L && reportedReadingMinutes == 0) {
+                val elapsedSec = (System.currentTimeMillis() - readerLoadedAtMs) / 1000L
+                if (elapsedSec >= 15L) {
+                    onReadingMinuteElapsed(1L)
+                }
+            }
         }
     }
-
-    val supportsTextSearch = loadState is DocumentLoadState.WordReady || loadState is DocumentLoadState.NotebookReady
-    val isDocumentLoaded = loadState !is DocumentLoadState.Loading && loadState !is DocumentLoadState.Error
     val totalPagesOrSlides = when (val s = loadState) {
         is DocumentLoadState.PdfReady -> s.pageCount
         is DocumentLoadState.PowerPointReady -> s.presentation.slides.size

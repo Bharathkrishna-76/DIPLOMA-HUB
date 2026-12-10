@@ -39,8 +39,9 @@ object RoleGuard {
     }
 
     fun canStaffUploadToBranch(assignment: StaffAssignment?, branchId: String): Boolean {
-        if (assignment == null || !assignment.active) return false
-        return assignment.branchIds.isEmpty() || branchId in assignment.branchIds
+        if (branchId.isBlank() || assignment == null || !assignment.active) return false
+        if (assignment.canUploadAnyBranch) return true
+        return branchId in assignment.branchIds
     }
 
     fun canStaffEditSubmission(user: UserProfile?, material: StudyMaterial): Boolean {
