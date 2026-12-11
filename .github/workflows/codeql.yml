@@ -100,10 +100,22 @@ jobs:
           build-mode: ${{ matrix.build-mode }}
           queries: security-extended
 
-      - name: Build Android Kotlin Sources for CodeQL
+      - name: Build Android Kotlin & Java Sources for CodeQL
         if: matrix.language == 'java-kotlin'
         shell: bash
-        run: gradle :app:compileDebugKotlin --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx3g
+        run: |
+          gradle clean :app:compileDebugKotlin :app:compileDebugJavaWithJavac \
+            --no-daemon \
+            --no-build-cache \
+            --no-configuration-cache \
+            --rerun-tasks \
+            --max-workers=1 \
+            -Dorg.gradle.caching=false \
+            -Dorg.gradle.configuration-cache=false \
+            -Dorg.gradle.parallel=false \
+            -Pkotlin.incremental=false \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            -Dorg.gradle.jvmargs=-Xmx3g
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
