@@ -169,7 +169,7 @@ jobs:
 
       - name: Setup GitHub Pages
         if: steps.check_pages.outputs.enabled == 'true'
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Upload docs/ Artifact for GitHub Pages
         if: steps.check_pages.outputs.enabled == 'true'
