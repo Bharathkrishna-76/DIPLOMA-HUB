@@ -1,0 +1,12 @@
+{
+  "status": "unconfigured",
+  "service": "diploma-study-hub-backend",
+  "endpoint": "",
+  "checkedAt": "",
+  "httpStatus": 0,
+  "latencyMs": 0,
+  "uptimePercent": 0,
+  "totalChecks": 0,
+  "lastError": "",
+  "history": []
+}

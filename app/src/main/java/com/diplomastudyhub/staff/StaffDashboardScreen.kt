@@ -4,10 +4,16 @@ import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,10 +22,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -39,21 +47,36 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.ReportProblem
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -115,6 +138,8 @@ import com.diplomastudyhub.core.ui.GlassSurfaceCard
 import com.diplomastudyhub.core.ui.GradientButton
 import com.diplomastudyhub.core.ui.GradientHeroCard
 import com.diplomastudyhub.core.ui.PaletteSwatchChip
+import com.diplomastudyhub.core.ui.ReferFriendsCard
+import com.diplomastudyhub.core.ui.ReferFriendsDialog
 import com.diplomastudyhub.core.ui.ResponsiveCardGrid
 import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ScopePill
@@ -122,19 +147,63 @@ import com.diplomastudyhub.core.ui.SkeletonMaterialList
 import com.diplomastudyhub.core.ui.StatusBadge
 import com.diplomastudyhub.core.util.FormatUtils
 import com.diplomastudyhub.core.util.UiState
+import com.diplomastudyhub.notifications.NewlyUpdatedDocumentsCard
 import com.example.BuildConfig
 import com.example.R
 import kotlinx.coroutines.launch
 
 enum class StaffSection(val label: String) {
-    OVERVIEW("Dashboard"),
+    OVERVIEW("Home"),
     UPLOAD("Upload"),
-    MY_UPLOADS("My Uploads"),
+    MY_UPLOADS("All"),
     PENDING("Pending"),
     APPROVED("Approved"),
     REJECTED("Rejected"),
     ACTIVITY("Activity"),
     PROFILE("Profile"),
+}
+
+enum class StaffNavCategory(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val sections: List<StaffSection>,
+) {
+    HOME(
+        label = "Home",
+        selectedIcon = Icons.Filled.Home,
+        unselectedIcon = Icons.Outlined.Home,
+        sections = listOf(StaffSection.OVERVIEW),
+    ),
+    UPLOAD(
+        label = "Upload",
+        selectedIcon = Icons.Filled.CloudUpload,
+        unselectedIcon = Icons.Outlined.CloudUpload,
+        sections = listOf(StaffSection.UPLOAD),
+    ),
+    LIBRARY(
+        label = "Library",
+        selectedIcon = Icons.Filled.Folder,
+        unselectedIcon = Icons.Outlined.Folder,
+        sections = listOf(
+            StaffSection.MY_UPLOADS,
+            StaffSection.PENDING,
+            StaffSection.APPROVED,
+            StaffSection.REJECTED,
+            StaffSection.ACTIVITY,
+        ),
+    ),
+    PROFILE(
+        label = "Profile",
+        selectedIcon = Icons.Filled.Person,
+        unselectedIcon = Icons.Outlined.Person,
+        sections = listOf(StaffSection.PROFILE),
+    );
+
+    companion object {
+        fun forSection(section: StaffSection): StaffNavCategory =
+            entries.firstOrNull { section in it.sections } ?: HOME
+    }
 }
 
 private data class StaffKpiItem(
@@ -159,12 +228,20 @@ fun StaffDashboardScreen(
     accentPalette: AccentPalette = AccentPalette.AURORA,
     onThemeChange: (ThemePreference) -> Unit = {},
     onAccentPaletteChange: (AccentPalette) -> Unit = {},
+    githubRepoSlug: String = BuildConfig.GITHUB_RELEASES_REPO,
+    newlyUpdatedMaterials: List<StudyMaterial> = emptyList(),
+    readDocKeys: Set<String> = emptySet(),
+    unreadUpdatesCount: Int = 0,
+    onOpenNotifications: () -> Unit = {},
+    onMarkDocumentRead: (StudyMaterial) -> Unit = {},
+    onMarkAllUpdatesRead: () -> Unit = {},
 ) {
     val gradients = LocalDesignGradients.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var activeSection by rememberSaveable { mutableStateOf(StaffSection.OVERVIEW) }
     var editingMaterial by remember { mutableStateOf<StudyMaterial?>(null) }
+    var showReferDialog by rememberSaveable { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -241,94 +318,218 @@ fun StaffDashboardScreen(
         ((approvedUploads.size * 100f) / reviewedCount).toInt()
     } else 0
 
-    val staffTabItems = remember(pendingUploads.size) {
-        StaffSection.entries.map { section ->
+    val activeCategory = remember(activeSection) { StaffNavCategory.forSection(activeSection) }
+    val categorySections = activeCategory.sections
+    val staffTabItems = remember(activeCategory, pendingUploads.size) {
+        categorySections.map { section ->
             val badge = if (section == StaffSection.PENDING && pendingUploads.isNotEmpty()) {
                 " (${pendingUploads.size})"
             } else ""
             "${section.label}$badge" to "staff_tab_${section.name.lowercase()}"
         }
     }
+    val selectCategory: (StaffNavCategory) -> Unit = { category ->
+        if (category != activeCategory) {
+            activeSection = category.sections.first()
+        }
+    }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-                title = {
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 720.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                    ),
+                    title = {
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = if (activeCategory == StaffNavCategory.HOME) {
+                                        "Staff Portal"
+                                    } else {
+                                        activeCategory.label
+                                    },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Surface(
+                                    color = CyanScale.S500.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp),
+                                ) {
+                                    Text(
+                                        text = "STAFF",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CyanScale.S600,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
                             Text(
-                                text = "Staff Portal",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
+                                text = user.displayName.ifBlank { user.email },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Surface(
-                                color = CyanScale.S500.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(6.dp),
+                        }
+                    },
+                    navigationIcon = {
+                        if (activeSection != StaffSection.OVERVIEW || onBackToStudentHub != null) {
+                            IconButton(onClick = handleBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                            }
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onOpenNotifications,
+                            modifier = Modifier.testTag("staff_notifications_button"),
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (unreadUpdatesCount > 0) {
+                                        Badge { Text(if (unreadUpdatesCount > 99) "99+" else "$unreadUpdatesCount") }
+                                    }
+                                }
                             ) {
-                                Text(
-                                    text = "STAFF",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = CyanScale.S600,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                Icon(
+                                    imageVector = Icons.Filled.Notifications,
+                                    contentDescription = stringResource(R.string.cd_notifications),
                                 )
                             }
                         }
-                        Text(
-                            text = "${user.displayName} • Uploads require Admin approval",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    if (activeSection != StaffSection.OVERVIEW || onBackToStudentHub != null) {
-                        IconButton(onClick = handleBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                        IconButton(
+                            onClick = { showReferDialog = true },
+                            modifier = Modifier.testTag("staff_refer_friends_button"),
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.cd_refer_friends))
+                        }
+                        IconButton(
+                            onClick = onCheckForUpdates,
+                            modifier = Modifier.testTag("staff_check_updates_button"),
+                        ) {
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = "Check updates")
+                        }
+                        IconButton(
+                            onClick = onSignOut,
+                            modifier = Modifier.testTag("staff_topbar_sign_out"),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = stringResource(R.string.sign_out))
+                        }
+                    },
+                )
+            },
+            bottomBar = {
+                if (!useNavRail) {
+                    NavigationBar(
+                        windowInsets = WindowInsets.navigationBars,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 3.dp,
+                    ) {
+                        StaffNavCategory.entries.forEach { category ->
+                            val selected = category == activeCategory
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { selectCategory(category) },
+                                modifier = Modifier.testTag("staff_nav_${category.name.lowercase()}"),
+                                icon = {
+                                    if (category == StaffNavCategory.LIBRARY && pendingUploads.isNotEmpty()) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge { Text(pendingUploads.size.coerceAtMost(99).toString()) }
+                                            },
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) category.selectedIcon else category.unselectedIcon,
+                                                contentDescription = category.label,
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) category.selectedIcon else category.unselectedIcon,
+                                            contentDescription = category.label,
+                                        )
+                                    }
+                                },
+                                label = { Text(category.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
                         }
                     }
-                },
-                actions = {
-                    IconButton(
-                        onClick = onCheckForUpdates,
-                        modifier = Modifier.testTag("staff_check_updates_button"),
+                }
+            },
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(gradients.surfaceGlow)
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding),
+            ) {
+                if (useNavRail) {
+                    NavigationRail(
+                        modifier = Modifier.fillMaxHeight(),
+                        containerColor = MaterialTheme.colorScheme.surface,
                     ) {
-                        Icon(Icons.Filled.SystemUpdate, contentDescription = "Check updates")
+                        StaffNavCategory.entries.forEach { category ->
+                            val selected = category == activeCategory
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { selectCategory(category) },
+                                modifier = Modifier.testTag("staff_rail_${category.name.lowercase()}"),
+                                icon = {
+                                    if (category == StaffNavCategory.LIBRARY && pendingUploads.isNotEmpty()) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge { Text(pendingUploads.size.coerceAtMost(99).toString()) }
+                                            },
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) category.selectedIcon else category.unselectedIcon,
+                                                contentDescription = category.label,
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) category.selectedIcon else category.unselectedIcon,
+                                            contentDescription = category.label,
+                                        )
+                                    }
+                                },
+                                label = { Text(category.label) },
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = onSignOut,
-                        modifier = Modifier.testTag("staff_topbar_sign_out"),
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                ) {
+                    AnimatedVisibility(
+                        visible = categorySections.size > 1,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = stringResource(R.string.sign_out))
+                        ColorfulPillTabs(
+                            items = staffTabItems,
+                            selectedIndex = categorySections.indexOf(activeSection).coerceAtLeast(0),
+                            onSelect = { idx ->
+                                categorySections.getOrNull(idx)?.let { activeSection = it }
+                            },
+                        )
                     }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(gradients.surfaceGlow)
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding),
-        ) {
-            ColorfulPillTabs(
-                items = staffTabItems,
-                selectedIndex = StaffSection.entries.indexOf(activeSection),
-                onSelect = { idx -> activeSection = StaffSection.entries[idx] },
-            )
 
             statusMessage?.let { msg ->
                 Surface(
@@ -580,6 +781,19 @@ fun StaffDashboardScreen(
                                 }
                             }
 
+                            if (newlyUpdatedMaterials.isNotEmpty()) {
+                                item(key = "staff_newly_updated_docs") {
+                                    NewlyUpdatedDocumentsCard(
+                                        materials = newlyUpdatedMaterials,
+                                        readDocKeys = readDocKeys,
+                                        onOpenDocument = onOpenMaterialPdf,
+                                        onMarkDocumentRead = onMarkDocumentRead,
+                                        onMarkAllRead = onMarkAllUpdatesRead,
+                                        onViewAllUpdates = onOpenNotifications,
+                                    )
+                                }
+                            }
+
                             item {
                                 Text(
                                     text = "Recent Submissions",
@@ -827,6 +1041,13 @@ fun StaffDashboardScreen(
                                 }
                             }
 
+                            ReferFriendsCard(
+                                user = user,
+                                githubRepoSlug = githubRepoSlug,
+                                onOpenFullSheet = { showReferDialog = true },
+                                onFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                            )
+
                             GlassSurfaceCard(contentPadding = 16.dp) {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Row(
@@ -906,6 +1127,8 @@ fun StaffDashboardScreen(
             }
         }
     }
+    }
+    }
 
     editingMaterial?.let { mat ->
         var editTitle by remember(mat.id) { mutableStateOf(mat.title) }
@@ -961,6 +1184,15 @@ fun StaffDashboardScreen(
             },
         )
     }
+
+    if (showReferDialog) {
+        ReferFriendsDialog(
+            user = user,
+            githubRepoSlug = githubRepoSlug,
+            onDismiss = { showReferDialog = false },
+            onFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -982,6 +1214,7 @@ internal fun StaffUploadForm(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val semesterNumbers = remember(semesters) {
         semesters.map { it.number }.filter { it in 1..8 }.distinct().sorted().ifEmpty { (1..6).toList() }
     }
@@ -1024,24 +1257,35 @@ internal fun StaffUploadForm(
     val needsCustomSubject = useCustomSubject || filteredSubjects.isEmpty()
 
     ResponsiveScreenContainer(maxContentWidth = 680.dp) { metrics ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(
+        Column(modifier = Modifier.fillMaxSize()) {
+            AnimatedUploadProgressCard(
+                progressState = uploadProgress,
+                modifier = Modifier.padding(
                     start = metrics.horizontalPadding,
                     end = metrics.horizontalPadding,
-                    top = 10.dp,
-                    bottom = 24.dp,
+                    top = 8.dp,
+                    bottom = 4.dp,
                 ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val isAdminUploader = user.parsedRole == UserRole.SUPER_ADMIN
-            Text(
-                text = if (isAdminUploader) "Direct Publish (Super Admin)" else "Submit Document for Approval",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
             )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        start = metrics.horizontalPadding,
+                        end = metrics.horizontalPadding,
+                        top = 10.dp,
+                        bottom = 24.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val isAdminUploader = user.parsedRole == UserRole.SUPER_ADMIN
+                Text(
+                    text = if (isAdminUploader) "Direct Publish (Super Admin)" else "Submit Document for Approval",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
             Surface(
                 color = if (isAdminUploader) EmeraldScale.S500.copy(alpha = 0.16f) else AmberScale.S500.copy(alpha = 0.15f),
                 shape = RoundedCornerShape(12.dp),
@@ -1063,6 +1307,7 @@ internal fun StaffUploadForm(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(
                         onClick = { pdfPicker.launch(com.diplomastudyhub.core.model.DocumentFormat.pickerMimeTypes) },
+                        enabled = !isUploading,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1253,51 +1498,57 @@ internal fun StaffUploadForm(
                 }
             }
 
-            GradientButton(
-                text = if (user.parsedRole == UserRole.SUPER_ADMIN) "Publish Document" else "Submit Document",
-                icon = Icons.Filled.CloudUpload,
-                isLoading = isUploading,
-                loadingText = "Uploading...",
-                enabled = !isUploading,
-                onClick = {
-                    val collegeObj = colleges.firstOrNull { it.id == selectedCollegeId }
-                    val branchObj = allowedBranches.firstOrNull { it.id == selectedBranchId }
-                    val subjectObj = if (needsCustomSubject) null else filteredSubjects.firstOrNull { it.id == selectedSubjectId }
-                    viewModel.submitMaterialUpload(
-                        user = user,
-                        selectedPdf = selectedPdf,
-                        title = title,
-                        description = description,
-                        stateId = "",
-                        stateName = "",
-                        boardId = "",
-                        boardName = "",
-                        collegeId = selectedCollegeId,
-                        collegeName = collegeObj?.name.orEmpty(),
-                        visibilityScope = VisibilityScope.NATIONAL,
-                        branchId = selectedBranchId,
-                        branchName = branchObj?.name.orEmpty(),
-                        semester = selectedSemester,
-                        subjectId = subjectObj?.id.orEmpty(),
-                        subjectName = subjectObj?.name ?: customSubjectName,
-                        subjectCode = subjectObj?.code ?: customSubjectCode,
-                        category = selectedCategory,
-                        adminDriveEmail = adminDriveEmail,
-                        maxUploadSizeMb = maxUploadSizeMb,
-                        onComplete = {
-                            selectedPdf = null
-                            title = ""
-                            description = ""
-                            customSubjectName = ""
-                            customSubjectCode = ""
-                            onUploadSubmitted()
-                        },
-                    )
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("staff_submit_upload_button"),
-            )
+                val livePercent = (uploadProgress.progress * 100f).toInt().coerceIn(0, 100)
+                GradientButton(
+                    text = if (user.parsedRole == UserRole.SUPER_ADMIN) "Publish Document" else "Submit Document",
+                    icon = Icons.Filled.CloudUpload,
+                    isLoading = isUploading,
+                    loadingText = if (uploadProgress.active) {
+                        if (uploadProgress.completed) "Upload Complete (100%)" else "Uploading $livePercent%..."
+                    } else {
+                        "Uploading..."
+                    },
+                    enabled = !isUploading,
+                    onClick = {
+                        val collegeObj = colleges.firstOrNull { it.id == selectedCollegeId }
+                        val branchObj = allowedBranches.firstOrNull { it.id == selectedBranchId }
+                        val subjectObj = if (needsCustomSubject) null else filteredSubjects.firstOrNull { it.id == selectedSubjectId }
+                        viewModel.submitMaterialUpload(
+                            user = user,
+                            selectedPdf = selectedPdf,
+                            title = title,
+                            description = description,
+                            stateId = "",
+                            stateName = "",
+                            boardId = "",
+                            boardName = "",
+                            collegeId = selectedCollegeId,
+                            collegeName = collegeObj?.name.orEmpty(),
+                            visibilityScope = VisibilityScope.NATIONAL,
+                            branchId = selectedBranchId,
+                            branchName = branchObj?.name.orEmpty(),
+                            semester = selectedSemester,
+                            subjectId = subjectObj?.id.orEmpty(),
+                            subjectName = subjectObj?.name ?: customSubjectName,
+                            subjectCode = subjectObj?.code ?: customSubjectCode,
+                            category = selectedCategory,
+                            adminDriveEmail = adminDriveEmail,
+                            maxUploadSizeMb = maxUploadSizeMb,
+                            onComplete = {
+                                selectedPdf = null
+                                title = ""
+                                description = ""
+                                customSubjectName = ""
+                                customSubjectCode = ""
+                                onUploadSubmitted()
+                            },
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("staff_submit_upload_button"),
+                )
+            }
         }
     }
 

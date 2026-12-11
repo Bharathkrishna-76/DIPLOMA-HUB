@@ -8,7 +8,15 @@ on:
       - 'docs/**'
       - '.github/workflows/pages.yml'
   release:
-    types: [published]
+    types: [published, edited, deleted]
+  workflow_run:
+    workflows:
+      - "1. Test Release (Admin & Staff Only)"
+      - "2. Production Rollout (All Accounts)"
+      - "4. Emergency Rollback (Production)"
+      - "Backend Health & Uptime Monitor"
+    types:
+      - completed
   workflow_dispatch:
 
 permissions:
@@ -22,7 +30,11 @@ concurrency:
 
 jobs:
   build:
-    name: Build & Package Download Website
+    name: Build & Sync Download Website with Latest Releases
+    if: >-
+      ${{ github.event_name != 'workflow_run'
+      || github.event.workflow_run.conclusion == 'success'
+      || (github.event.workflow_run.name == 'Backend Health & Uptime Monitor' && github.event.workflow_run.conclusion == 'failure') }}
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.check_pages.outputs.enabled }}
@@ -30,6 +42,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          ref: main
 
       - name: Verify GitHub Pages Is Enabled
         id: check_pages
@@ -60,13 +74,98 @@ jobs:
             fi
           fi
 
-      - name: Inject Repository Config for Live Release Links
+      - name: Sync Latest Releases into docs/repo-config.js & docs/update.json
         if: steps.check_pages.outputs.enabled == 'true'
-        shell: bash
-        run: |
-          printf 'window.DSH_GITHUB_REPO = "%s";\n' "${{ github.repository }}" > docs/repo-config.js
-          touch docs/.nojekyll
-          ls -la docs
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const { owner, repo } = context.repo;
+            const fullRepo = `${owner}/${repo}`;
+            const updatedAt = new Date().toISOString();
+
+            const rawReleases = await github.paginate(github.rest.repos.listReleases, {
+              owner,
+              repo,
+              per_page: 50,
+            });
+
+            const published = rawReleases
+              .filter((r) => r && !r.draft)
+              .sort((a, b) =>
+                new Date(b.published_at || b.created_at || 0).getTime() -
+                new Date(a.published_at || a.created_at || 0).getTime()
+              )
+              .slice(0, 30)
+              .map((r) => ({
+                tag_name: r.tag_name || '',
+                name: r.name || r.tag_name || '',
+                prerelease: Boolean(r.prerelease),
+                published_at: r.published_at || r.created_at || '',
+                html_url: r.html_url || '',
+                body: typeof r.body === 'string' ? r.body.slice(0, 8000) : '',
+                assets: Array.isArray(r.assets)
+                  ? r.assets
+                      .filter((a) => a && a.name && (a.name.endsWith('.apk') || a.name.endsWith('.sha256')))
+                      .map((a) => ({
+                        name: a.name,
+                        size: Number(a.size || 0),
+                        download_count: Number(a.download_count || 0),
+                        browser_download_url: a.browser_download_url || '',
+                      }))
+                  : [],
+              }));
+
+            const summarizeRelease = (r) => {
+              if (!r) return null;
+              const apk = r.assets.find((a) => a.name.endsWith('.apk')) || null;
+              const sha = r.assets.find((a) => a.name.endsWith('.sha256')) || null;
+              return {
+                tagName: r.tag_name,
+                versionName: r.tag_name.replace(/^v/i, ''),
+                title: r.name,
+                prerelease: r.prerelease,
+                publishedAt: r.published_at,
+                releaseUrl: r.html_url,
+                apkUrl: apk ? apk.browser_download_url : '',
+                apkSizeBytes: apk ? apk.size : 0,
+                sha256Url: sha ? sha.browser_download_url : '',
+                releaseNotes: r.body,
+              };
+            };
+
+            const stableList = published.filter((r) => !r.prerelease);
+            const testList = published.filter((r) => r.prerelease).slice(0, 7);
+
+            const updateManifest = {
+              repository: fullRepo,
+              updatedAt,
+              latestStable: summarizeRelease(stableList[0] || null),
+              latestTest: summarizeRelease(testList[0] || null),
+              recentTestBuilds: testList.map(summarizeRelease),
+            };
+
+            const repoConfigJs = [
+              `window.DSH_GITHUB_REPO = ${JSON.stringify(fullRepo)};`,
+              `window.DSH_PAGES_UPDATED_AT = ${JSON.stringify(updatedAt)};`,
+              `window.DSH_PRELOADED_RELEASES = ${JSON.stringify(published)};`,
+              '',
+            ].join('\n');
+
+            fs.writeFileSync(path.join('docs', 'repo-config.js'), repoConfigJs, 'utf8');
+            fs.writeFileSync(path.join('docs', 'update.json'), JSON.stringify(updateManifest, null, 2) + '\n', 'utf8');
+            fs.writeFileSync(path.join('docs', '.nojekyll'), '', 'utf8');
+
+            await core.summary
+              .addHeading('GitHub Pages Synced with Latest Releases', 3)
+              .addRaw(
+                `- **Trigger:** \`${context.eventName}\`\n` +
+                `- **Latest Stable:** ${stableList[0] ? `\`${stableList[0].tag_name}\`` : 'None yet'}\n` +
+                `- **Latest Test Build:** ${testList[0] ? `\`${testList[0].tag_name}\`` : 'None yet'} (${testList.length} test builds synced)\n` +
+                `- **Generated Files:** \`docs/repo-config.js\`, \`docs/update.json\`\n`
+              )
+              .write();
 
       - name: Setup GitHub Pages
         if: steps.check_pages.outputs.enabled == 'true'

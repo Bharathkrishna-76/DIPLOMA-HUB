@@ -4,49 +4,71 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Privacy Policy — Diploma Study Hub</title>
+  <meta name="description" content="Privacy Policy and least-privilege data practices for Diploma Study Hub." />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <header class="hero" style="padding-bottom: 36px;">
+  <header class="hero hero-compact">
     <nav class="nav container">
-      <div class="brand">
+      <a class="brand" href="index.html">
         <span class="brand-mark">DSH</span>
         <span class="brand-name">Diploma Study Hub</span>
-      </div>
+      </a>
       <div class="nav-links">
         <a href="index.html">Home</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="status.html">Status</a>
+        <a href="privacy.html" class="active">Privacy</a>
+        <a href="terms.html">Terms</a>
       </div>
     </nav>
-    <div class="hero-body container" style="padding-top: 16px;">
+    <div class="hero-body container">
+      <p class="eyebrow">Least-Privilege Data Governance</p>
       <h1>Privacy Policy</h1>
-      <p class="lead">Transparent, least-privilege data practices for Diploma Study Hub users.</p>
+      <p class="lead">Transparent data collection, security, and deletion practices for Diploma Study Hub users.</p>
     </div>
   </header>
 
   <main class="section container">
-    <article class="card" style="margin-bottom: 20px;">
-      <h3>1. Account &amp; Academic Profile Data</h3>
-      <p>When you sign in with Google, we store your display name, email address, user identifier, and your chosen Indian State/UT, Diploma Education Board, College, Branch, and Semester in Cloud Firestore to personalize your study materials.</p>
-    </article>
-    <article class="card" style="margin-bottom: 20px;">
-      <h3>2. Bookmarks &amp; Local Caching</h3>
-      <p>Your bookmarks are synchronized to your private Cloud Firestore collection and cached locally in an on-device SQLite (Room) database so you can view your saved catalog quickly. PDF documents are streamed directly from our authenticated backend and are not saved to public shared storage.</p>
-    </article>
-    <article class="card" style="margin-bottom: 20px;">
-      <h3>3. File Picking &amp; Permissions</h3>
-      <p>Diploma Study Hub does not request broad external storage permissions. Staff and Super Admins select PDF files exclusively through the Android Storage Access Framework (SAF) system picker.</p>
-    </article>
     <article class="card">
-      <h3>4. Data Security &amp; Contact</h3>
-      <p>Access to user profiles, staff assignments, and unpublished documents is restricted through zero-trust Cloud Firestore security rules and Firebase Authentication. For account deletion or privacy inquiries, email <a href="mailto:support@diplomastudyhub.example.com">support@diplomastudyhub.example.com</a>.</p>
+      <h3>1. Account &amp; Academic Profile Data</h3>
+      <p>When you sign in with Google, we store your display name, email address, user identifier, role (Student, Staff, or Super Admin), and your chosen Indian State/UT, Diploma Education Board, College, Branch, and Semester in Cloud Firestore to personalize your study materials.</p>
+    </article>
+
+    <article class="card">
+      <h3>2. Bookmarks, Study Activity &amp; Local Caching</h3>
+      <p>Your bookmarks are synchronized to your private Cloud Firestore collection and cached locally in an on-device SQLite (Room) database for fast catalog access. Aggregated study session counts and reading minutes are recorded to help administrators improve academic coverage. PDF documents are streamed through authenticated endpoints and are not written to public shared device storage.</p>
+    </article>
+
+    <article class="card">
+      <h3>3. File Picking &amp; Android Permissions</h3>
+      <p>Diploma Study Hub does not request broad external storage permissions (<code>READ_EXTERNAL_STORAGE</code> or <code>MANAGE_EXTERNAL_STORAGE</code>). Staff and Super Admins select PDF files exclusively through the Android Storage Access Framework (SAF) system picker.</p>
+    </article>
+
+    <article class="card">
+      <h3>4. Data Security &amp; Third-Party Infrastructure</h3>
+      <p>Access to user profiles, staff assignments, and unpublished documents is enforced through zero-trust Cloud Firestore security rules, Firebase Authentication, and Firebase App Check. We do not sell user data or serve third-party advertising trackers.</p>
+    </article>
+
+    <article class="card">
+      <h3>5. Account Deletion &amp; Contact</h3>
+      <p>You can request permanent deletion of your account and personal profile data at any time by following our <a href="delete-account.html">Account &amp; Data Deletion Guide</a> or emailing <a href="mailto:echo.cloud76@gmail.com">echo.cloud76@gmail.com</a>.</p>
     </article>
   </main>
 
   <footer class="footer">
     <div class="container footer-inner">
-      <p>Diploma Study Hub Privacy Policy</p>
-      <a href="index.html" style="color: #fff; text-decoration: none;">Back to Home</a>
+      <p>&copy; <span id="year"></span> Diploma Study Hub.</p>
+      <div class="footer-links">
+        <a href="index.html">Home</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="status.html">Status</a>
+        <a href="terms.html">Terms</a>
+        <a href="delete-account.html">Delete Account</a>
+        <a href="mailto:echo.cloud76@gmail.com">Contact</a>
+      </div>
     </div>
   </footer>
+  <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
 </body>
 </html>

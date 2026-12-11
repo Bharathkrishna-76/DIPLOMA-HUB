@@ -379,7 +379,7 @@ class StaffAdminRepository(
             db.collection("appConfig").document("global").set(
                 mapOf(
                     "maintenanceMode" to maintenanceMode,
-                    "minAppVersionCode" to minAppVersionCode.coerceIn(1, 999999),
+                    "minAppVersionCode" to minAppVersionCode.coerceIn(1, Int.MAX_VALUE),
                     "maxUploadSizeMb" to maxUploadSizeMb.coerceIn(1, 100),
                     "backendBaseUrl" to backendBaseUrl.trim().take(300),
                     "announcementsEnabled" to announcementsEnabled,

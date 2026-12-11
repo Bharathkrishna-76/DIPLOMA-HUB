@@ -1,0 +1,321 @@
+name: Backend Health & Uptime Monitor
+
+on:
+  schedule:
+    # Check Cloud Run backend health every 3 hours (UTC)
+    - cron: '0 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      backend_url:
+        description: 'Optional Cloud Run backend base URL or /healthz URL (overrides repo variable/secret)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: backend-uptime-monitor
+  cancel-in-progress: false
+
+jobs:
+  health-check:
+    name: Ping Backend /healthz & Update Uptime History
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Run Backend Health Probe (with Cold-Start Retry)
+        id: probe
+        shell: bash
+        env:
+          INPUT_URL: ${{ github.event.inputs.backend_url }}
+          VAR_HEALTH_URL: ${{ vars.BACKEND_HEALTH_URL }}
+          VAR_BASE_URL: ${{ vars.BACKEND_BASE_URL }}
+          SECRET_HEALTH_URL: ${{ secrets.BACKEND_HEALTH_URL }}
+          SECRET_BASE_URL: ${{ secrets.BACKEND_BASE_URL }}
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const fs = require('fs');
+          const path = require('path');
+
+          const rawInput = (
+            process.env.INPUT_URL ||
+            process.env.VAR_HEALTH_URL ||
+            process.env.SECRET_HEALTH_URL ||
+            process.env.VAR_BASE_URL ||
+            process.env.SECRET_BASE_URL ||
+            ''
+          ).trim();
+
+          const statusPath = path.join('docs', 'uptime-status.json');
+          const outputPath = process.env.GITHUB_OUTPUT;
+          const setOut = (k, v) => fs.appendFileSync(outputPath, `${k}=${String(v).replace(/\r?\n/g, ' ')}\n`);
+
+          if (!rawInput) {
+            setOut('configured', 'false');
+            setOut('healthy', 'true');
+            setOut('changed', 'false');
+            console.log('Backend URL not configured yet. Add BACKEND_BASE_URL or BACKEND_HEALTH_URL in GitHub Actions Variables/Secrets.');
+            process.exit(0);
+          }
+
+          let targetUrl;
+          try {
+            const parsed = new URL(rawInput);
+            if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+              throw new Error('Only http/https URLs are allowed');
+            }
+            const cleanPath = parsed.pathname.replace(/\/+$/, '');
+            if (!cleanPath || cleanPath === '') {
+              parsed.pathname = '/healthz';
+            }
+            targetUrl = parsed.toString();
+          } catch (err) {
+            console.error('Invalid BACKEND_BASE_URL / BACKEND_HEALTH_URL:', err.message);
+            setOut('configured', 'true');
+            setOut('healthy', 'false');
+            setOut('http_status', '0');
+            setOut('latency_ms', '0');
+            setOut('error_message', `Invalid URL format: ${err.message}`);
+            setOut('changed', 'false');
+            process.exit(0);
+          }
+
+          async function pingOnce() {
+            const start = Date.now();
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 15000);
+            try {
+              const res = await fetch(targetUrl, {
+                method: 'GET',
+                headers: { Accept: 'application/json', 'User-Agent': 'DiplomaStudyHub-UptimeMonitor/1.0' },
+                signal: controller.signal,
+              });
+              const latencyMs = Date.now() - start;
+              const text = await res.text();
+              let json = null;
+              try { json = JSON.parse(text); } catch {}
+              const ok = res.ok && (!json || json.status === 'ok');
+              return {
+                ok,
+                httpStatus: res.status,
+                latencyMs,
+                service: (json && typeof json.service === 'string') ? json.service : 'diploma-study-hub-backend',
+                error: ok ? '' : `HTTP ${res.status}${text ? ': ' + text.slice(0, 180) : ''}`,
+              };
+            } catch (err) {
+              return {
+                ok: false,
+                httpStatus: 0,
+                latencyMs: Date.now() - start,
+                service: 'diploma-study-hub-backend',
+                error: err && err.name === 'AbortError' ? 'Request timed out after 15s' : String(err && err.message || err),
+              };
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+
+          (async () => {
+            // Retry once after 5s to tolerate Cloud Run scale-to-zero cold starts.
+            let result = await pingOnce();
+            if (!result.ok) {
+              console.log(`Initial probe failed (${result.error}); retrying in 5s for cold-start tolerance...`);
+              await new Promise((r) => setTimeout(r, 5000));
+              result = await pingOnce();
+            }
+
+            let existing = { history: [] };
+            if (fs.existsSync(statusPath)) {
+              try {
+                existing = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
+              } catch {}
+            }
+            const history = Array.isArray(existing.history) ? existing.history.slice(-39) : [];
+            const checkedAt = new Date().toISOString();
+            history.push({
+              timestamp: checkedAt,
+              ok: result.ok,
+              httpStatus: result.httpStatus,
+              latencyMs: result.latencyMs,
+            });
+
+            const passed = history.filter((h) => h && h.ok).length;
+            const uptimePercent = Number(((passed / history.length) * 100).toFixed(1));
+
+            const sanitizedEndpoint = (() => {
+              const u = new URL(targetUrl);
+              return `${u.origin}${u.pathname}`;
+            })();
+
+            const updated = {
+              status: result.ok ? 'up' : 'down',
+              service: result.service,
+              endpoint: sanitizedEndpoint,
+              checkedAt,
+              httpStatus: result.httpStatus,
+              latencyMs: result.latencyMs,
+              uptimePercent,
+              totalChecks: history.length,
+              lastError: result.ok ? '' : result.error,
+              history,
+            };
+
+            fs.writeFileSync(statusPath, JSON.stringify(updated, null, 2) + '\n', 'utf8');
+
+            setOut('configured', 'true');
+            setOut('healthy', String(result.ok));
+            setOut('http_status', String(result.httpStatus));
+            setOut('latency_ms', String(result.latencyMs));
+            setOut('uptime_percent', String(uptimePercent));
+            setOut('checked_at', checkedAt);
+            setOut('endpoint', sanitizedEndpoint);
+            setOut('error_message', result.error || '');
+            setOut('changed', 'true');
+          })();
+          EOF
+
+      - name: Notice When Backend URL Is Not Configured Yet
+        if: steps.probe.outputs.configured != 'true'
+        shell: bash
+        run: |
+          {
+            echo "### Backend Uptime Monitor Ready (URL Not Configured Yet)"
+            echo ""
+            echo "Add your deployed Cloud Run URL as a GitHub Repository Variable (or Secret):"
+            echo "- **Name:** \`BACKEND_BASE_URL\` (e.g., \`https://your-service.run.app\`) or \`BACKEND_HEALTH_URL\`"
+            echo ""
+            echo "Once set, this monitor will ping \`/healthz\` every 3 hours, log uptime history to the Status page, and automatically open/close alert issues on outages."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit Updated Uptime History to docs/uptime-status.json
+        if: steps.probe.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/uptime-status.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(uptime): record backend health (${{ steps.probe.outputs.healthy == 'true' && 'UP' || 'DOWN' }}) [skip ci]"
+            git pull --rebase origin main || true
+            git push origin HEAD:main
+          fi
+
+      - name: Open or Auto-Close GitHub Uptime Alert Issue
+        if: steps.probe.outputs.configured == 'true'
+        uses: actions/github-script@v7
+        env:
+          HEALTHY: ${{ steps.probe.outputs.healthy }}
+          HTTP_STATUS: ${{ steps.probe.outputs.http_status }}
+          LATENCY_MS: ${{ steps.probe.outputs.latency_ms }}
+          UPTIME_PERCENT: ${{ steps.probe.outputs.uptime_percent }}
+          CHECKED_AT: ${{ steps.probe.outputs.checked_at }}
+          ENDPOINT: ${{ steps.probe.outputs.endpoint }}
+          ERROR_MESSAGE: ${{ steps.probe.outputs.error_message }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const healthy = process.env.HEALTHY === 'true';
+            const labelName = 'uptime-alert';
+
+            try {
+              await github.rest.issues.createLabel({
+                owner,
+                repo,
+                name: labelName,
+                color: 'd93f0b',
+                description: 'Automated Cloud Run backend health & uptime outage alerts',
+              });
+            } catch (err) {
+              if (err.status !== 422) throw err;
+            }
+
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner,
+              repo,
+              state: 'open',
+              labels: labelName,
+              per_page: 5,
+            });
+
+            const runUrl = `https://github.com/${owner}/${repo}/actions/runs/${context.runId}`;
+
+            if (!healthy) {
+              const details = [
+                `### Cloud Run Backend Health Check Failed`,
+                ``,
+                `- **Endpoint:** \`${process.env.ENDPOINT || 'Configured Backend URL'}\``,
+                `- **Checked At (UTC):** \`${process.env.CHECKED_AT}\``,
+                `- **HTTP Status:** \`${process.env.HTTP_STATUS}\``,
+                `- **Response Time:** \`${process.env.LATENCY_MS} ms\``,
+                `- **Error:** \`${process.env.ERROR_MESSAGE || 'Health check failed'}\``,
+                `- **Workflow Run:** ${runUrl}`,
+                ``,
+                `#### Recommended Checks`,
+                `1. Inspect Cloud Run revision logs in Google Cloud Console.`,
+                `2. Verify Google Cloud Secret Manager credentials and Firebase Admin initialization.`,
+                `3. Re-run **Backend Health & Uptime Monitor** once fixed—this issue will auto-close on recovery.`,
+              ].join('\n');
+
+              if (openIssues.length > 0) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: openIssues[0].number,
+                  body: `Still failing on scheduled check (\`${process.env.CHECKED_AT}\`):\n- **HTTP Status:** \`${process.env.HTTP_STATUS}\`\n- **Error:** \`${process.env.ERROR_MESSAGE}\`\n- **Run:** ${runUrl}`,
+                });
+              } else {
+                await github.rest.issues.create({
+                  owner,
+                  repo,
+                  title: '[Uptime Alert] Cloud Run Backend Health Check Failed',
+                  labels: [labelName, 'bug'],
+                  body: details,
+                });
+              }
+            } else if (openIssues.length > 0) {
+              for (const issue of openIssues) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: `Backend recovered! Health check returned **HTTP ${process.env.HTTP_STATUS}** in **${process.env.LATENCY_MS} ms** at \`${process.env.CHECKED_AT}\`.\n\nAuto-closing this incident. ([Workflow Run](${runUrl}))`,
+                });
+                await github.rest.issues.update({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  state: 'closed',
+                });
+              }
+            }
+
+            await core.summary
+              .addHeading(`Backend Health: ${healthy ? 'UP' : 'DOWN'}`, 3)
+              .addRaw(
+                `- **Endpoint:** \`${process.env.ENDPOINT}\`\n` +
+                `- **HTTP Status:** \`${process.env.HTTP_STATUS}\`\n` +
+                `- **Latency:** \`${process.env.LATENCY_MS} ms\`\n` +
+                `- **Rolling Uptime:** \`${process.env.UPTIME_PERCENT}%\`\n` +
+                (healthy ? '' : `- **Error:** \`${process.env.ERROR_MESSAGE}\`\n`)
+              )
+              .write();
+
+      - name: Fail Job on Outage for Notifications & Status Badge
+        if: steps.probe.outputs.configured == 'true' && steps.probe.outputs.healthy != 'true'
+        shell: bash
+        run: |
+          echo "::error::Backend health check failed (${{ steps.probe.outputs.error_message }})"
+          exit 1

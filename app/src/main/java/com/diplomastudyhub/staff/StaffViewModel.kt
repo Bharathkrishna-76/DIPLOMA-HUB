@@ -48,6 +48,18 @@ data class SelectedPdfMeta(
     val headerBytes: ByteArray?,
 )
 
+data class UploadProgressState(
+    val active: Boolean = false,
+    val progress: Float = 0f,
+    val fileName: String = "",
+    val stageLabel: String = "",
+    val bytesTransferred: Long = 0L,
+    val totalBytes: Long = 0L,
+    val currentChunk: Int = 0,
+    val totalChunks: Int = 0,
+    val completed: Boolean = false,
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class StaffViewModel(
     private val currentUserId: String,
@@ -59,6 +71,9 @@ class StaffViewModel(
 
     private val _isUploading = MutableStateFlow(false)
     val isUploading: StateFlow<Boolean> = _isUploading.asStateFlow()
+
+    private val _uploadProgress = MutableStateFlow(UploadProgressState())
+    val uploadProgress: StateFlow<UploadProgressState> = _uploadProgress.asStateFlow()
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
@@ -264,14 +279,32 @@ class StaffViewModel(
 
         viewModelScope.launch {
             _isUploading.value = true
+            _uploadProgress.value = UploadProgressState(
+                active = true,
+                progress = 0.06f,
+                fileName = selectedPdf.fileName,
+                stageLabel = "Preparing ${resolvedFormat.badge} file...",
+                bytesTransferred = 0L,
+                totalBytes = selectedPdf.sizeBytes.coerceAtLeast(0L),
+            )
 
             if (backendClient.isBuiltInVaultActive()) {
                 val bytesResult = backendClient.readSelectedDocumentBytes(selectedPdf.uri)
                 val bytes = bytesResult.getOrElse { err ->
                     _isUploading.value = false
+                    _uploadProgress.value = UploadProgressState()
                     _statusMessage.value = err.message ?: "Unable to read the selected document."
                     return@launch
                 }
+                val totalBytes = bytes.size.toLong()
+                _uploadProgress.value = UploadProgressState(
+                    active = true,
+                    progress = 0.16f,
+                    fileName = selectedPdf.fileName,
+                    stageLabel = "Creating secure document record...",
+                    bytesTransferred = 0L,
+                    totalBytes = totalBytes,
+                )
                 val allocatedId = materialRepository.allocateMaterialId()
                 val folderPath = com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.buildStructuredFolderPath(
                     stateName = stateName,
@@ -300,7 +333,7 @@ class StaffViewModel(
                     driveOwnerEmail = expectedAdminDrive,
                     driveFolderPath = folderPath,
                     fileName = selectedPdf.fileName,
-                    fileSizeBytes = bytes.size.toLong(),
+                    fileSizeBytes = totalBytes,
                     mimeType = resolvedFormat.primaryMimeType,
                     publisherName = user.displayName.ifBlank { user.email },
                     publishImmediatelyAsAdmin = isSuperAdmin,
@@ -308,21 +341,51 @@ class StaffViewModel(
                 )
                 metaResult.onFailure { err ->
                     _isUploading.value = false
+                    _uploadProgress.value = UploadProgressState()
                     _statusMessage.value = err.message ?: "Unable to create document record."
                     return@launch
                 }
 
-                val chunkResult = materialRepository.uploadDocumentChunksToVault(allocatedId, bytes)
+                val chunkResult = materialRepository.uploadDocumentChunksToVault(
+                    materialId = allocatedId,
+                    bytes = bytes,
+                    onProgress = { uploadedChunks, totalChunks, uploadedBytes, total ->
+                        val ratio = if (totalChunks > 0) uploadedChunks.toFloat() / totalChunks.toFloat() else 1f
+                        _uploadProgress.value = UploadProgressState(
+                            active = true,
+                            progress = (0.22f + ratio * 0.72f).coerceIn(0.22f, 0.94f),
+                            fileName = selectedPdf.fileName,
+                            stageLabel = if (totalChunks > 1) {
+                                "Uploading part ${uploadedChunks.coerceAtMost(totalChunks)} of $totalChunks to Cloud Storage..."
+                            } else {
+                                "Uploading to Built-in Cloud Storage..."
+                            },
+                            bytesTransferred = uploadedBytes,
+                            totalBytes = total,
+                            currentChunk = uploadedChunks,
+                            totalChunks = totalChunks,
+                        )
+                    },
+                )
                 if (chunkResult.isFailure) {
                     // Roll back metadata doc so no unreadable entry stays behind
                     materialRepository.deleteMaterial(allocatedId)
                     _isUploading.value = false
+                    _uploadProgress.value = UploadProgressState()
                     _statusMessage.value = chunkResult.exceptionOrNull()?.message
                         ?: "Upload failed while saving to Built-in Cloud Storage. Please retry."
                     return@launch
                 }
 
-                _isUploading.value = false
+                _uploadProgress.value = UploadProgressState(
+                    active = true,
+                    progress = 1f,
+                    fileName = selectedPdf.fileName,
+                    stageLabel = if (isSuperAdmin) "Published to Students!" else "Submitted for Admin approval!",
+                    bytesTransferred = totalBytes,
+                    totalBytes = totalBytes,
+                    completed = true,
+                )
                 staffAdminRepository.appendAuditLog(
                     actorRole = user.parsedRole,
                     action = if (isSuperAdmin) "ADMIN_PUBLISH_MATERIAL" else "STAFF_SUBMIT_MATERIAL",
@@ -330,6 +393,9 @@ class StaffViewModel(
                     targetId = allocatedId,
                     summary = "Uploaded ${resolvedFormat.badge} '${title.trim()}' [$cleanCategory] to Built-in Cloud Storage ($folderPath)",
                 )
+                kotlinx.coroutines.delay(550L)
+                _isUploading.value = false
+                _uploadProgress.value = UploadProgressState()
                 _statusMessage.value = if (isSuperAdmin) {
                     "Saved ${resolvedFormat.badge} to Built-in Cloud Storage and published."
                 } else {
@@ -356,10 +422,25 @@ class StaffViewModel(
                 subjectName = cleanSubjectName,
                 category = cleanCategory,
                 title = title,
+                onProgress = { fraction, sentBytes, totalBytes ->
+                    _uploadProgress.value = UploadProgressState(
+                        active = true,
+                        progress = fraction.coerceIn(0.08f, 0.92f),
+                        fileName = selectedPdf.fileName,
+                        stageLabel = if (fraction < 0.86f) {
+                            "Uploading to Personal Google Drive..."
+                        } else {
+                            "Verifying Drive folder & saving..."
+                        },
+                        bytesTransferred = sentBytes,
+                        totalBytes = totalBytes,
+                    )
+                },
             )
 
             uploadResult.onFailure { err ->
                 _isUploading.value = false
+                _uploadProgress.value = UploadProgressState()
                 _statusMessage.value = err.message
                     ?: "Upload failed. Check your internet connection or Personal Drive URL in Admin Settings."
                 return@launch
@@ -370,6 +451,7 @@ class StaffViewModel(
             // Defense-in-depth: confirm destination Drive matches echo.cloud76@gmail.com only
             if (driveResp.driveOwnerEmail.isNotBlank() && resolvedOwnerEmail != expectedAdminDrive) {
                 _isUploading.value = false
+                _uploadProgress.value = UploadProgressState()
                 _statusMessage.value =
                     "Upload blocked: destination Drive ($resolvedOwnerEmail) does not match locked Drive ($expectedAdminDrive)."
                 return@launch
@@ -377,6 +459,16 @@ class StaffViewModel(
 
             val finalFileName = driveResp.fileName.ifBlank { selectedPdf.fileName }
             val finalMimeType = driveResp.mimeType.ifBlank { resolvedFormat.primaryMimeType }
+            val finalBytes = driveResp.fileSizeBytes.takeIf { it > 0L } ?: selectedPdf.sizeBytes
+
+            _uploadProgress.value = UploadProgressState(
+                active = true,
+                progress = 0.94f,
+                fileName = finalFileName,
+                stageLabel = "Saving study catalog metadata...",
+                bytesTransferred = finalBytes,
+                totalBytes = finalBytes,
+            )
 
             val firestoreResult = materialRepository.submitMaterial(
                 title = title,
@@ -396,14 +488,22 @@ class StaffViewModel(
                 driveOwnerEmail = expectedAdminDrive,
                 driveFolderPath = driveResp.folderPath,
                 fileName = finalFileName,
-                fileSizeBytes = driveResp.fileSizeBytes.takeIf { it > 0L } ?: selectedPdf.sizeBytes,
+                fileSizeBytes = finalBytes,
                 mimeType = finalMimeType,
                 publisherName = user.displayName.ifBlank { user.email },
                 publishImmediatelyAsAdmin = isSuperAdmin,
             )
 
-            _isUploading.value = false
             firestoreResult.onSuccess { materialId ->
+                _uploadProgress.value = UploadProgressState(
+                    active = true,
+                    progress = 1f,
+                    fileName = finalFileName,
+                    stageLabel = if (isSuperAdmin) "Published to Students!" else "Submitted for Admin approval!",
+                    bytesTransferred = finalBytes,
+                    totalBytes = finalBytes,
+                    completed = true,
+                )
                 staffAdminRepository.appendAuditLog(
                     actorRole = user.parsedRole,
                     action = if (isSuperAdmin) "ADMIN_PUBLISH_MATERIAL" else "STAFF_SUBMIT_MATERIAL",
@@ -411,6 +511,9 @@ class StaffViewModel(
                     targetId = materialId,
                     summary = "Uploaded ${resolvedFormat.badge} '${title.trim()}' [$cleanCategory] to $expectedAdminDrive (${com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER}) for $branchName Sem $semester",
                 )
+                kotlinx.coroutines.delay(550L)
+                _isUploading.value = false
+                _uploadProgress.value = UploadProgressState()
                 _statusMessage.value = if (isSuperAdmin) {
                     "Saved ${resolvedFormat.badge} to $expectedAdminDrive (${com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER}) and published."
                 } else {
@@ -418,6 +521,8 @@ class StaffViewModel(
                 }
                 onComplete()
             }.onFailure { err ->
+                _isUploading.value = false
+                _uploadProgress.value = UploadProgressState()
                 _statusMessage.value = err.message ?: "Failed to save material metadata."
             }
         }

@@ -10,29 +10,51 @@
 <body>
   <header class="hero">
     <nav class="nav container">
-      <div class="brand">
+      <a class="brand" href="index.html">
         <span class="brand-mark">DSH</span>
         <span class="brand-name">Diploma Study Hub</span>
-      </div>
+      </a>
       <div class="nav-links">
-        <a href="#features">Features</a>
-        <a href="#releases">Download</a>
+        <a href="index.html" class="active">Home</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="status.html">Status</a>
         <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
       </div>
     </nav>
 
-    <div class="hero-body container">
-      <p class="eyebrow">All 28 States &amp; 8 Union Territories • Multi-Board Polytechnic Catalog</p>
-      <h1>Every Diploma Note, Question Paper &amp; Lab Manual in One Place.</h1>
-      <p class="lead">
-        Built for polytechnic students across India with state, board, college, branch, semester,
-        and subject-level organization—paired with secure in-app PDF reading and verified faculty moderation.
-      </p>
-      <div class="cta-row">
-        <a id="download-apk-btn" class="btn btn-primary" href="#releases">Download Latest APK</a>
-        <a class="btn btn-secondary" href="#releases">View Release Notes</a>
+    <div class="hero-grid container">
+      <div>
+        <p id="referral-banner" class="badge badge-stable" style="display: none; margin-bottom: 12px;"></p>
+        <p class="eyebrow">All 28 States &amp; 8 Union Territories • Multi-Board Polytechnic Catalog</p>
+        <h1>Every Diploma Note, Question Paper &amp; Lab Manual in One Place.</h1>
+        <p class="lead">
+          Built for polytechnic students across India with state, board, college, branch, semester,
+          and subject-level organization—paired with secure in-app PDF reading and verified faculty moderation.
+        </p>
+        <div class="cta-row">
+          <a id="download-apk-btn" class="btn btn-primary" href="#releases">Download Latest APK</a>
+          <a class="btn btn-secondary" href="changelog.html">Changelog &amp; Test Builds</a>
+        </div>
+        <p id="release-meta" class="release-meta">Checking latest GitHub Release…</p>
       </div>
-      <p id="release-meta" class="release-meta">Checking latest GitHub Release…</p>
+
+      <aside class="qr-card" aria-label="Scan QR Code to Download">
+        <div class="qr-card-title">Scan to Install on Android</div>
+        <div class="qr-card-sub">Share in classrooms or student WhatsApp groups</div>
+        <div class="qr-toggle" role="tablist" aria-label="QR Link Target">
+          <button id="qr-mode-apk" type="button" class="active" role="tab" aria-selected="true">Direct APK</button>
+          <button id="qr-mode-page" type="button" role="tab" aria-selected="false">Website</button>
+        </div>
+        <div id="qr-container" class="qr-frame" aria-live="polite">
+          <span>Generating QR…</span>
+        </div>
+        <div class="qr-actions">
+          <button id="copy-link-btn" type="button" class="btn btn-outline btn-sm">Copy Link</button>
+          <button id="download-qr-btn" type="button" class="btn btn-primary btn-sm">Save QR SVG</button>
+        </div>
+        <div id="qr-caption" class="qr-caption"></div>
+      </aside>
     </div>
   </header>
 
@@ -65,16 +87,22 @@
         <div class="release-card">
           <div class="release-header">
             <div>
-              <span id="release-tag" class="badge">v1.0.0</span>
+              <div class="badge-row">
+                <span id="release-tag" class="badge">v1.0.0</span>
+                <span id="release-channel" class="badge badge-stable">Stable</span>
+              </div>
               <h3 id="release-title">Diploma Study Hub for Android</h3>
             </div>
-            <a id="release-page-link" class="btn btn-primary" href="https://github.com" target="_blank" rel="noopener noreferrer">Open GitHub Releases</a>
+            <div class="release-actions">
+              <a id="release-sha-link" class="btn btn-outline btn-sm" href="changelog.html" style="display: none;">SHA-256 Checksum</a>
+              <a id="release-page-link" class="btn btn-primary btn-sm" href="https://github.com" target="_blank" rel="noopener noreferrer">Open GitHub Releases</a>
+            </div>
           </div>
           <div id="release-notes" class="release-notes">
             Signed Android APKs and SHA-256 verification checksums are automatically published via GitHub Actions on approved release tags.
           </div>
           <p class="checksum-note">
-            Verify your download integrity using the accompanying <code>.sha256</code> file before installing.
+            Verify your download integrity using the accompanying <code>.sha256</code> file before installing. Looking for earlier versions or the latest 7 Admin &amp; Staff test builds? Visit the <a href="changelog.html">Changelog &amp; Test Track</a>.
           </p>
         </div>
       </div>
@@ -85,103 +113,156 @@
     <div class="container footer-inner">
       <p>&copy; <span id="year"></span> Diploma Study Hub. Educational platform for Indian polytechnic students.</p>
       <div class="footer-links">
-        <a href="privacy.html">Privacy Policy</a>
-        <a href="mailto:support@diplomastudyhub.example.com">Contact</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="status.html">Status</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="delete-account.html">Delete Account</a>
+        <a href="mailto:echo.cloud76@gmail.com">Contact</a>
       </div>
     </div>
   </footer>
 
   <script src="repo-config.js" onerror="void 0"></script>
+  <script src="site.js"></script>
   <script>
     document.getElementById('year').textContent = new Date().getFullYear();
 
-    // Automatically populated by GitHub Actions Pages workflow (repo-config.js)
-    // or detected from https://<owner>.github.io/<repo>/.
-    const GITHUB_REPO = (typeof window.DSH_GITHUB_REPO === 'string' ? window.DSH_GITHUB_REPO : '');
-
-    function resolveGitHubRepo() {
-      if (GITHUB_REPO.trim()) return GITHUB_REPO.trim();
-      const host = window.location.hostname || '';
-      if (host.toLowerCase().endsWith('.github.io')) {
-        const owner = host.slice(0, -'.github.io'.length);
-        const repo = (window.location.pathname || '').split('/').filter(Boolean)[0] || '';
-        if (owner && repo) return `${owner}/${repo}`;
-      }
-      return '';
-    }
-
-    function isTrustedGitHubUrl(rawUrl) {
+    (function showReferralBanner() {
       try {
-        const parsed = new URL(rawUrl);
-        if (parsed.protocol !== 'https:') return false;
-        const h = parsed.hostname.toLowerCase();
-        return h === 'github.com' || h.endsWith('.githubusercontent.com');
-      } catch {
-        return false;
+        const params = new URLSearchParams(window.location.search);
+        const ref = (params.get('ref') || '').trim();
+        if (/^[A-Za-z0-9_-]{3,24}$/.test(ref)) {
+          const banner = document.getElementById('referral-banner');
+          banner.textContent = `Invited by a friend • Invite Code: ${ref}`;
+          banner.style.display = 'inline-block';
+        }
+      } catch {}
+    })();
+
+    let latestApkUrl = window.location.href;
+    const websiteUrl = window.location.origin && window.location.origin !== 'null'
+      ? window.location.origin + window.location.pathname
+      : 'https://github.com';
+    let currentQrMode = 'apk';
+    let currentQrUrl = websiteUrl;
+    let currentQrSvg = null;
+
+    function renderQr(targetUrl, label) {
+      currentQrUrl = targetUrl;
+      const container = document.getElementById('qr-container');
+      const caption = document.getElementById('qr-caption');
+      container.replaceChildren();
+      try {
+        // Keep payload within QR capacity; fall back to website URL if download URL is unusually long.
+        const qrPayload = targetUrl.length <= 250 ? targetUrl : websiteUrl;
+        currentQrSvg = window.DSH.buildQrSvgElement(qrPayload, '#0b2545');
+        container.appendChild(currentQrSvg);
+        caption.textContent = label || qrPayload;
+      } catch (err) {
+        currentQrSvg = null;
+        const msg = document.createElement('span');
+        msg.textContent = 'Open link below to download';
+        container.appendChild(msg);
+        caption.textContent = targetUrl;
       }
     }
+
+    function setQrMode(mode) {
+      currentQrMode = mode;
+      const apkBtn = document.getElementById('qr-mode-apk');
+      const pageBtn = document.getElementById('qr-mode-page');
+      apkBtn.classList.toggle('active', mode === 'apk');
+      apkBtn.setAttribute('aria-selected', String(mode === 'apk'));
+      pageBtn.classList.toggle('active', mode === 'page');
+      pageBtn.setAttribute('aria-selected', String(mode === 'page'));
+
+      if (mode === 'apk' && latestApkUrl) {
+        renderQr(latestApkUrl, 'Direct signed APK link');
+      } else {
+        renderQr(websiteUrl, websiteUrl);
+      }
+    }
+
+    document.getElementById('qr-mode-apk').addEventListener('click', () => setQrMode('apk'));
+    document.getElementById('qr-mode-page').addEventListener('click', () => setQrMode('page'));
+    document.getElementById('copy-link-btn').addEventListener('click', (e) => {
+      window.DSH.copyText(currentQrUrl, e.currentTarget, 'Copied!');
+    });
+    document.getElementById('download-qr-btn').addEventListener('click', () => {
+      window.DSH.downloadSvg(currentQrSvg, 'diploma-study-hub-qr.svg');
+    });
 
     async function loadLatestRelease() {
       const metaEl = document.getElementById('release-meta');
       const downloadBtn = document.getElementById('download-apk-btn');
       const releasePageLink = document.getElementById('release-page-link');
-      const repo = resolveGitHubRepo();
-      if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo)) {
-        metaEl.textContent = 'Set GITHUB_REPO in docs/index.html (or host via GitHub Pages) to load the latest APK.';
+      const shaLink = document.getElementById('release-sha-link');
+      const channelBadge = document.getElementById('release-channel');
+      const repo = window.DSH.resolveGitHubRepo();
+
+      renderQr(websiteUrl, websiteUrl);
+
+      if (!repo) {
+        metaEl.textContent = 'Host via GitHub Pages (Actions) to load the live APK download and QR code.';
         return;
       }
 
       const releasesUrl = `https://github.com/${repo}/releases`;
       releasePageLink.href = releasesUrl;
       downloadBtn.href = releasesUrl;
+      latestApkUrl = releasesUrl;
 
       try {
-        let res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`);
-        let data = null;
-        if (res.ok) {
-          data = await res.json();
-        } else {
-          // Fall back to latest published release (including Admin & Staff Test Pre-Release before first Production Rollout)
-          const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=10`);
-          if (listRes.ok) {
-            const list = await listRes.json();
-            if (Array.isArray(list) && list.length > 0) {
-              data = list.find((r) => !r.draft && (r.assets || []).some((a) => a.name.endsWith('.apk'))) || list.find((r) => !r.draft) || null;
-            }
-          }
-        }
+        const releases = await window.DSH.fetchReleases(repo, 15);
+        const stable = releases.find((r) => !r.prerelease);
+        const data = stable || releases.find((r) => (r.assets || []).some((a) => a.name.endsWith('.apk'))) || releases[0] || null;
 
         if (!data) {
           downloadBtn.textContent = 'Open GitHub Releases';
-          metaEl.textContent = 'Open GitHub Releases to download the APK (sign in to GitHub if this repository is private).';
+          metaEl.textContent = 'Open GitHub Releases to download the APK (sign in if repository is private).';
+          renderQr(releasesUrl, 'GitHub Releases page');
           return;
         }
 
         const apkAsset = (data.assets || []).find((a) => a.name.endsWith('.apk'));
+        const shaAsset = (data.assets || []).find((a) => a.name.endsWith('.sha256'));
         const channelLabel = data.prerelease ? 'Test Pre-Release' : 'Latest Stable';
 
         document.getElementById('release-tag').textContent = data.tag_name || channelLabel;
+        channelBadge.textContent = channelLabel;
+        channelBadge.className = data.prerelease ? 'badge badge-test' : 'badge badge-stable';
         document.getElementById('release-title').textContent = data.name || 'Diploma Study Hub';
-        if (data.html_url && isTrustedGitHubUrl(data.html_url)) {
+
+        if (data.html_url && window.DSH.isTrustedGitHubUrl(data.html_url)) {
           releasePageLink.href = data.html_url;
         }
         document.getElementById('release-notes').textContent =
           data.body || 'Bug fixes, academic catalog updates, and performance improvements.';
 
-        if (apkAsset && isTrustedGitHubUrl(apkAsset.browser_download_url)) {
+        if (shaAsset && window.DSH.isTrustedGitHubUrl(shaAsset.browser_download_url)) {
+          shaLink.href = shaAsset.browser_download_url;
+          shaLink.style.display = 'inline-flex';
+        }
+
+        if (apkAsset && window.DSH.isTrustedGitHubUrl(apkAsset.browser_download_url)) {
           downloadBtn.href = apkAsset.browser_download_url;
           downloadBtn.textContent = `Download ${data.tag_name} APK`;
-          const sizeMb = (apkAsset.size / (1024 * 1024)).toFixed(1);
-          metaEl.textContent = `${channelLabel} ${data.tag_name} • ${sizeMb} MB • Android 7.0+`;
+          latestApkUrl = apkAsset.browser_download_url;
+          metaEl.textContent = `${channelLabel} ${data.tag_name} • ${window.DSH.formatBytes(apkAsset.size)} • ${window.DSH.formatDate(data.published_at)} • Android 7.0+`;
+          setQrMode(currentQrMode);
         } else {
           downloadBtn.textContent = `Open ${data.tag_name} on GitHub`;
           metaEl.textContent = `${channelLabel} ${data.tag_name} available on GitHub Releases.`;
+          latestApkUrl = releasePageLink.href;
+          setQrMode(currentQrMode);
         }
-      } catch (err) {
+      } catch {
         downloadBtn.textContent = 'Open GitHub Releases';
         metaEl.textContent = 'Open GitHub Releases to download the signed Android APK.';
       }
     }
+
     loadLatestRelease();
   </script>
 </body>

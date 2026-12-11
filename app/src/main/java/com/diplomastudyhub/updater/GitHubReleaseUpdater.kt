@@ -358,6 +358,18 @@ class GitHubReleaseUpdater(
                     }
                 }
 
+                val integrityCheck = com.diplomastudyhub.security.AppIntegrityGuard.verifyDownloadedApkIntegrity(
+                    context = context,
+                    apkFile = targetApk,
+                )
+                if (integrityCheck.isFailure) {
+                    targetApk.delete()
+                    return@withContext Result.failure(
+                        integrityCheck.exceptionOrNull()
+                            ?: SecurityException("Downloaded APK failed anti-tamper signature verification.")
+                    )
+                }
+
                 Result.success(targetApk)
             }
         } catch (e: CancellationException) {

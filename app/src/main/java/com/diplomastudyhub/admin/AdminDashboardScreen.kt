@@ -6,9 +6,16 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,9 +24,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -35,25 +44,45 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PendingActions
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -73,6 +102,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -101,22 +131,25 @@ import com.diplomastudyhub.core.ui.EmptyStateCard
 import com.diplomastudyhub.core.ui.GlassSurfaceCard
 import com.diplomastudyhub.core.ui.GradientButton
 import com.diplomastudyhub.core.ui.GradientHeroCard
+import com.diplomastudyhub.core.ui.ReferFriendsDialog
 import com.diplomastudyhub.core.ui.ResponsiveCardGrid
 import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ScopePill
 import com.diplomastudyhub.core.ui.StatusBadge
 import com.diplomastudyhub.core.util.FormatUtils
+import com.diplomastudyhub.notifications.NewlyUpdatedDocumentsCard
 import com.diplomastudyhub.staff.StaffUploadForm
 import com.diplomastudyhub.staff.StaffViewModel
+import com.example.BuildConfig
 import com.example.R
 import kotlinx.coroutines.launch
 
 enum class AdminSection(val label: String) {
-    OVERVIEW("Dashboard"),
+    OVERVIEW("Home"),
     ANALYTICS("Analytics"),
     PENDING_APPROVALS("Pending"),
-    DIRECT_PUBLISH("Direct Publish"),
-    ALL_MATERIALS("Materials"),
+    DIRECT_PUBLISH("Publish"),
+    ALL_MATERIALS("All"),
     PUBLISHED_MATERIALS("Published"),
     REJECTED_MATERIALS("Rejected"),
     STUDENTS("Students"),
@@ -133,11 +166,77 @@ enum class AdminSection(val label: String) {
     SETTINGS("Settings"),
 }
 
+enum class AdminNavCategory(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val sections: List<AdminSection>,
+) {
+    HOME(
+        label = "Home",
+        selectedIcon = Icons.Filled.Home,
+        unselectedIcon = Icons.Outlined.Home,
+        sections = listOf(AdminSection.OVERVIEW),
+    ),
+    MATERIALS(
+        label = "Materials",
+        selectedIcon = Icons.Filled.Folder,
+        unselectedIcon = Icons.Outlined.Folder,
+        sections = listOf(
+            AdminSection.PENDING_APPROVALS,
+            AdminSection.DIRECT_PUBLISH,
+            AdminSection.PUBLISHED_MATERIALS,
+            AdminSection.ALL_MATERIALS,
+            AdminSection.REJECTED_MATERIALS,
+        ),
+    ),
+    PEOPLE(
+        label = "People",
+        selectedIcon = Icons.Filled.Groups,
+        unselectedIcon = Icons.Outlined.Groups,
+        sections = listOf(
+            AdminSection.STUDENTS,
+            AdminSection.STAFF,
+            AdminSection.CREATE_STAFF,
+            AdminSection.STAFF_PERMISSIONS,
+        ),
+    ),
+    CATALOG(
+        label = "Catalog",
+        selectedIcon = Icons.Filled.Category,
+        unselectedIcon = Icons.Outlined.Category,
+        sections = listOf(
+            AdminSection.BRANCHES,
+            AdminSection.SEMESTERS,
+            AdminSection.SUBJECTS,
+            AdminSection.CATEGORIES,
+            AdminSection.COLLEGES,
+        ),
+    ),
+    MANAGE(
+        label = "Manage",
+        selectedIcon = Icons.Filled.Tune,
+        unselectedIcon = Icons.Outlined.Tune,
+        sections = listOf(
+            AdminSection.ANALYTICS,
+            AdminSection.NOTIFICATIONS,
+            AdminSection.AUDIT_LOGS,
+            AdminSection.SETTINGS,
+        ),
+    );
+
+    companion object {
+        fun forSection(section: AdminSection): AdminNavCategory =
+            entries.firstOrNull { section in it.sections } ?: HOME
+    }
+}
+
 private data class AdminKpiItem(
     val label: String,
     val value: String,
     val sublabel: String,
     val gradient: List<Color>,
+    val onClick: () -> Unit,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -155,12 +254,20 @@ fun AdminDashboardScreen(
     onThemeChange: (ThemePreference) -> Unit = {},
     onAccentPaletteChange: (AccentPalette) -> Unit = {},
     onSignOut: () -> Unit = {},
+    githubRepoSlug: String = BuildConfig.GITHUB_RELEASES_REPO,
+    newlyUpdatedMaterials: List<StudyMaterial> = emptyList(),
+    readDocKeys: Set<String> = emptySet(),
+    unreadUpdatesCount: Int = 0,
+    onOpenNotifications: () -> Unit = {},
+    onMarkDocumentRead: (StudyMaterial) -> Unit = {},
+    onMarkAllUpdatesRead: () -> Unit = {},
 ) {
     val gradients = LocalDesignGradients.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var activeSection by rememberSaveable { mutableStateOf(AdminSection.OVERVIEW) }
     var rejectingMaterial by remember { mutableStateOf<StudyMaterial?>(null) }
+    var showReferDialog by rememberSaveable { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -262,8 +369,10 @@ fun AdminDashboardScreen(
         }
     }
 
-    val adminTabItems = remember(stats.pendingUploads) {
-        AdminSection.entries.map { section ->
+    val activeCategory = remember(activeSection) { AdminNavCategory.forSection(activeSection) }
+    val categorySections = activeCategory.sections
+    val categoryTabItems = remember(activeCategory, stats.pendingUploads) {
+        categorySections.map { section ->
             val badgeCount = if (section == AdminSection.PENDING_APPROVALS && stats.pendingUploads > 0) {
                 " (${stats.pendingUploads})"
             } else ""
@@ -271,402 +380,534 @@ fun AdminDashboardScreen(
         }
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-                title = {
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+    val selectCategory: (AdminNavCategory) -> Unit = { category ->
+        if (category != activeCategory) {
+            activeSection = category.sections.first()
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 720.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                    ),
+                    title = {
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = if (activeCategory == AdminNavCategory.HOME) {
+                                        "Super Admin"
+                                    } else {
+                                        activeCategory.label
+                                    },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Surface(
+                                    color = VioletScale.S500.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp),
+                                ) {
+                                    Text(
+                                        text = "ADMIN",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = VioletScale.S600,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
                             Text(
-                                text = "Super Admin",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
+                                text = adminUser.email,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            androidx.compose.material3.Surface(
-                                color = VioletScale.S500.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(6.dp),
+                        }
+                    },
+                    navigationIcon = {
+                        if (activeSection != AdminSection.OVERVIEW || onBackToStudentHub != null) {
+                            IconButton(onClick = handleBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                            }
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onOpenNotifications,
+                            modifier = Modifier.testTag("admin_notifications_button"),
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (unreadUpdatesCount > 0) {
+                                        Badge { Text(if (unreadUpdatesCount > 99) "99+" else "$unreadUpdatesCount") }
+                                    }
+                                }
                             ) {
-                                Text(
-                                    text = "GOVERNANCE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = VioletScale.S600,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                Icon(
+                                    imageVector = Icons.Filled.Notifications,
+                                    contentDescription = stringResource(R.string.cd_notifications),
                                 )
                             }
                         }
-                        Text(
-                            text = "${adminUser.email} • Review, Approve & Direct Publish",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    if (activeSection != AdminSection.OVERVIEW || onBackToStudentHub != null) {
-                        IconButton(onClick = handleBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = onCheckForUpdates,
-                        modifier = Modifier.testTag("admin_check_updates_button"),
-                    ) {
-                        Icon(Icons.Filled.SystemUpdate, contentDescription = "Check updates")
-                    }
-                    IconButton(
-                        onClick = {
-                            if (staffViewModel != null) activeSection = AdminSection.DIRECT_PUBLISH
-                            else onOpenDirectUpload()
-                        },
-                        modifier = Modifier.testTag("admin_direct_upload_button"),
-                    ) {
-                        Icon(Icons.Filled.UploadFile, contentDescription = "Direct Publish Document")
-                    }
-                    IconButton(
-                        onClick = onSignOut,
-                        modifier = Modifier.testTag("admin_topbar_sign_out"),
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = stringResource(R.string.sign_out))
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(gradients.surfaceGlow)
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding),
-        ) {
-            ColorfulPillTabs(
-                items = adminTabItems,
-                selectedIndex = AdminSection.entries.indexOf(activeSection),
-                onSelect = { idx -> activeSection = AdminSection.entries[idx] },
-            )
-
-            message?.let { statusText ->
-                androidx.compose.material3.Surface(
-                    color = if (isMessageError) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        EmeraldScale.S500.copy(alpha = 0.16f)
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .testTag("admin_status_banner"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = if (isMessageError) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
                         IconButton(
-                            onClick = viewModel::consumeMessage,
-                            modifier = Modifier.size(32.dp),
+                            onClick = { showReferDialog = true },
+                            modifier = Modifier.testTag("admin_refer_friends_button"),
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Dismiss message",
-                                modifier = Modifier.size(16.dp),
+                            Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.cd_refer_friends))
+                        }
+                        IconButton(
+                            onClick = onCheckForUpdates,
+                            modifier = Modifier.testTag("admin_check_updates_button"),
+                        ) {
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = "Check updates")
+                        }
+                        IconButton(
+                            onClick = {
+                                if (staffViewModel != null) activeSection = AdminSection.DIRECT_PUBLISH
+                                else onOpenDirectUpload()
+                            },
+                            modifier = Modifier.testTag("admin_direct_upload_button"),
+                        ) {
+                            Icon(Icons.Filled.UploadFile, contentDescription = "Direct Publish Document")
+                        }
+                        IconButton(
+                            onClick = onSignOut,
+                            modifier = Modifier.testTag("admin_topbar_sign_out"),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = stringResource(R.string.sign_out))
+                        }
+                    },
+                )
+            },
+            bottomBar = {
+                if (!useNavRail) {
+                    NavigationBar(
+                        windowInsets = WindowInsets.navigationBars,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 3.dp,
+                    ) {
+                        AdminNavCategory.entries.forEach { category ->
+                            val selected = category == activeCategory
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { selectCategory(category) },
+                                modifier = Modifier.testTag("admin_nav_${category.name.lowercase()}"),
+                                icon = {
+                                    if (category == AdminNavCategory.MATERIALS && stats.pendingUploads > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge {
+                                                    Text(stats.pendingUploads.coerceAtMost(99).toString())
+                                                }
+                                            },
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) category.selectedIcon else category.unselectedIcon,
+                                                contentDescription = category.label,
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) category.selectedIcon else category.unselectedIcon,
+                                            contentDescription = category.label,
+                                        )
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = category.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                             )
                         }
                     }
                 }
-            }
-
-            when (activeSection) {
-                AdminSection.OVERVIEW -> {
-                    val staffSublabel = if (stats.pendingStaffInvites > 0) {
-                        "Active: ${stats.activeStaff} • Invited: ${stats.pendingStaffInvites}"
-                    } else {
-                        "Active: ${stats.activeStaff}"
-                    }
-                    val overviewStatCards = listOf(
-                        AdminKpiItem("Students", stats.totalStudents.toString(), "Active: ${stats.activeStudents}", listOf(IndigoScale.S600, CyanScale.S500)),
-                        AdminKpiItem("Staff", stats.totalStaff.toString(), staffSublabel, listOf(VioletScale.S600, RoseScale.S500)),
-                        AdminKpiItem("Published", stats.publishedMaterials.toString(), "Total: ${stats.totalMaterials}", listOf(EmeraldScale.S600, CyanScale.S500)),
-                        AdminKpiItem("Pending", stats.pendingUploads.toString(), "Awaiting review", listOf(AmberScale.S600, RoseScale.S500)),
-                    )
-                    ResponsiveScreenContainer(maxContentWidth = 920.dp) { metrics ->
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = metrics.horizontalPadding,
-                                end = metrics.horizontalPadding,
-                                top = 10.dp,
-                                bottom = 24.dp,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            item {
-                                ResponsiveCardGrid(
-                                    items = overviewStatCards,
-                                    columns = metrics.kpiColumns,
-                                ) { item, cardModifier ->
-                                    AdminStatCard(item, cardModifier)
-                                }
-                            }
-
-                            item {
-                                GlassSurfaceCard(contentPadding = 16.dp) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = "Analytics & Student Reports",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            ScopePill("${analyticsSnapshot.activeTodayStudents} ACTIVE TODAY")
-                                        }
-                                        Text(
-                                            text = "Reading: ${AdminReportExporter.formatDurationMinutes(analyticsSnapshot.totalReadingMinutes)} • Active Time: ${AdminReportExporter.formatDurationMinutes(analyticsSnapshot.totalActiveMinutes)} • Docs Read: ${analyticsSnapshot.totalDocumentsRead}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            GradientButton(
-                                                text = "Open Analytics",
-                                                icon = Icons.Filled.Analytics,
-                                                onClick = { activeSection = AdminSection.ANALYTICS },
-                                                modifier = Modifier.testTag("admin_dashboard_open_analytics"),
-                                            )
-                                            OutlinedButton(
-                                                onClick = downloadStudentsCsv,
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier.heightIn(min = 48.dp),
-                                            ) {
-                                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("Students CSV")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            item {
-                                GlassSurfaceCard(contentPadding = 16.dp) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                modifier = Modifier.weight(1f),
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Security,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                                Text(
-                                                    text = "Staff Branch Upload Rule",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                )
-                                            }
-                                            ScopePill("BRANCH LOCK")
-                                        }
-                                        Text(
-                                            text = "Default: Staff upload only to registered branch(es). Restricted: ${analyticsSnapshot.branchRestrictedStaffCount} • Any-Branch Enabled: ${analyticsSnapshot.anyBranchStaffCount}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            OutlinedButton(
-                                                onClick = { activeSection = AdminSection.STAFF_PERMISSIONS },
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("admin_manage_branch_rule_button"),
-                                            ) {
-                                                Text("Manage Staff Branch Toggles")
-                                            }
-                                            OutlinedButton(
-                                                onClick = { activeSection = AdminSection.CREATE_STAFF },
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier.heightIn(min = 48.dp),
-                                            ) {
-                                                Text("Add Staff")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            item {
-                                val targetAdminEmail = appConfig.adminDriveEmail.ifBlank { adminUser.email }
-                                val isAppsScriptLinked = com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.isAppsScriptUrl(
-                                    appConfig.backendBaseUrl
-                                )
-                                val statusPill = when {
-                                    autoSetupState.isRunning -> "AUTO-SETUP..."
-                                    autoSetupState.errorMessage != null -> "RETRY SETUP"
-                                    isAppsScriptLinked -> "PERSONAL DRIVE"
-                                    else -> "AUTO-SETUP READY"
-                                }
-                                GlassSurfaceCard(
-                                    contentPadding = 16.dp,
-                                    modifier = Modifier.testTag("admin_auto_setup_card"),
-                                ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = "Auto-Setup & Cloud Storage",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            ScopePill(statusPill)
-                                        }
-                                        Text(
-                                            text = if (autoSetupState.isRunning) {
-                                                autoSetupState.summary
-                                            } else if (isAppsScriptLinked) {
-                                                "Personal Google Drive ($targetAdminEmail) active • ${branches.size} Branches • ${semesters.size} Semesters • ${subjects.size} Subjects • ${categories.size} Categories"
-                                            } else {
-                                                "Built-in Cloud Storage active (zero console setup) • ${branches.size} Branches • ${semesters.size} Semesters • ${subjects.size} Subjects • ${categories.size} Categories"
+            },
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(gradients.surfaceGlow)
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding),
+            ) {
+                if (useNavRail) {
+                    NavigationRail(
+                        modifier = Modifier.fillMaxHeight(),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                    ) {
+                        AdminNavCategory.entries.forEach { category ->
+                            val selected = category == activeCategory
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { selectCategory(category) },
+                                modifier = Modifier.testTag("admin_rail_${category.name.lowercase()}"),
+                                icon = {
+                                    if (category == AdminNavCategory.MATERIALS && stats.pendingUploads > 0) {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge {
+                                                    Text(stats.pendingUploads.coerceAtMost(99).toString())
+                                                }
                                             },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selected) category.selectedIcon else category.unselectedIcon,
+                                                contentDescription = category.label,
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) category.selectedIcon else category.unselectedIcon,
+                                            contentDescription = category.label,
                                         )
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            OutlinedButton(
-                                                onClick = viewModel::runAutoSetupNow,
-                                                enabled = !isBusy && !autoSetupState.isRunning,
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("admin_auto_setup_button"),
-                                            ) {
-                                                Text(if (autoSetupState.isRunning) "Setting up..." else "Run Auto-Setup")
-                                            }
-                                            OutlinedButton(
-                                                onClick = { activeSection = AdminSection.SETTINGS },
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier.heightIn(min = 48.dp),
-                                            ) {
-                                                Text("Storage Settings")
-                                            }
-                                        }
                                     }
-                                }
-                            }
+                                },
+                                label = { Text(category.label) },
+                            )
+                        }
+                    }
+                }
 
-                            if (branches.isEmpty() && !autoSetupState.isRunning) {
-                                item {
-                                    GradientHeroCard(shape = RoundedCornerShape(20.dp)) {
-                                        Column(
-                                            modifier = Modifier.padding(16.dp),
-                                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            Text(
-                                                text = "Finish Starter Catalog Setup",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White,
-                                            )
-                                            Text(
-                                                text = "Automatically populate branches, semesters, subjects, and categories.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = Color.White.copy(alpha = 0.88f),
-                                            )
-                                            GradientButton(
-                                                text = "Run Auto-Setup",
-                                                icon = Icons.Filled.AutoFixHigh,
-                                                isLoading = isBusy,
-                                                loadingText = "Setting up...",
-                                                enabled = !isBusy,
-                                                onClick = viewModel::runAutoSetupNow,
-                                                brush = Brush.horizontalGradient(listOf(Color(0xFF1E1B4B), Color(0xFF312E81))),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .testTag("admin_bootstrap_catalog_button"),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                ) {
+                    AnimatedVisibility(
+                        visible = categorySections.size > 1,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        ColorfulPillTabs(
+                            items = categoryTabItems,
+                            selectedIndex = categorySections.indexOf(activeSection).coerceAtLeast(0),
+                            onSelect = { idx ->
+                                categorySections.getOrNull(idx)?.let { activeSection = it }
+                            },
+                        )
+                    }
 
-                            item {
-                                Text("Recent Uploads", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            }
-                            if (stats.recentMaterials.isEmpty()) {
-                                item {
-                                    EmptyStateCard(
-                                        title = "No Uploads Yet",
-                                        subtitle = "Uploaded documents appear here.",
-                                        actionLabel = "Upload",
-                                        onAction = onOpenDirectUpload,
-                                    )
-                                }
+                    message?.let { statusText ->
+                        Surface(
+                            color = if (isMessageError) {
+                                MaterialTheme.colorScheme.errorContainer
                             } else {
-                                items(stats.recentMaterials, key = { it.id }) { mat ->
-                                    AdminMaterialCard(
-                                        material = mat,
-                                        onRead = { onOpenMaterialPdf(mat) },
-                                        onApprove = if (mat.parsedStatus != MaterialStatus.PUBLISHED) ({ viewModel.approveMaterial(mat) }) else null,
-                                        onReject = if (mat.parsedStatus == MaterialStatus.PENDING) ({ rejectingMaterial = mat }) else null,
-                                        onArchive = if (mat.parsedStatus == MaterialStatus.PUBLISHED) ({ viewModel.archiveMaterial(mat) }) else null,
-                                        onDelete = { viewModel.deleteMaterial(mat) },
+                                EmeraldScale.S500.copy(alpha = 0.16f)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .testTag("admin_status_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isMessageError) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = viewModel::consumeMessage,
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Dismiss message",
+                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
                             }
                         }
                     }
-                }
+
+                    when (activeSection) {
+                        AdminSection.OVERVIEW -> {
+                            val staffSublabel = if (stats.pendingStaffInvites > 0) {
+                                "Active: ${stats.activeStaff} • Invited: ${stats.pendingStaffInvites}"
+                            } else {
+                                "Active: ${stats.activeStaff}"
+                            }
+                            val overviewStatCards = listOf(
+                                AdminKpiItem(
+                                    label = "Students",
+                                    value = stats.totalStudents.toString(),
+                                    sublabel = "Active: ${stats.activeStudents}",
+                                    gradient = listOf(IndigoScale.S600, CyanScale.S500),
+                                    onClick = { activeSection = AdminSection.STUDENTS },
+                                ),
+                                AdminKpiItem(
+                                    label = "Staff",
+                                    value = stats.totalStaff.toString(),
+                                    sublabel = staffSublabel,
+                                    gradient = listOf(VioletScale.S600, RoseScale.S500),
+                                    onClick = { activeSection = AdminSection.STAFF },
+                                ),
+                                AdminKpiItem(
+                                    label = "Published",
+                                    value = stats.publishedMaterials.toString(),
+                                    sublabel = "Total: ${stats.totalMaterials}",
+                                    gradient = listOf(EmeraldScale.S600, CyanScale.S500),
+                                    onClick = { activeSection = AdminSection.PUBLISHED_MATERIALS },
+                                ),
+                                AdminKpiItem(
+                                    label = "Pending",
+                                    value = stats.pendingUploads.toString(),
+                                    sublabel = "Awaiting review",
+                                    gradient = listOf(AmberScale.S600, RoseScale.S500),
+                                    onClick = { activeSection = AdminSection.PENDING_APPROVALS },
+                                ),
+                            )
+                            val isAppsScriptLinked = com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.isAppsScriptUrl(
+                                appConfig.backendBaseUrl
+                            )
+                            ResponsiveScreenContainer(maxContentWidth = 920.dp) { metrics ->
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = metrics.horizontalPadding,
+                                        end = metrics.horizontalPadding,
+                                        top = 12.dp,
+                                        bottom = 24.dp,
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    item {
+                                        ResponsiveCardGrid(
+                                            items = overviewStatCards,
+                                            columns = metrics.kpiColumns,
+                                        ) { item, cardModifier ->
+                                            AdminStatCard(item, cardModifier)
+                                        }
+                                    }
+
+                                    item {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            GradientButton(
+                                                text = "Direct Publish",
+                                                icon = Icons.Filled.UploadFile,
+                                                onClick = {
+                                                    if (staffViewModel != null) activeSection = AdminSection.DIRECT_PUBLISH
+                                                    else onOpenDirectUpload()
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("admin_home_publish_button"),
+                                            )
+                                            OutlinedButton(
+                                                onClick = {
+                                                    activeSection = if (stats.pendingUploads > 0) {
+                                                        AdminSection.PENDING_APPROVALS
+                                                    } else {
+                                                        AdminSection.ANALYTICS
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 50.dp)
+                                                    .testTag("admin_home_secondary_action"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (stats.pendingUploads > 0) {
+                                                        Icons.Filled.PendingActions
+                                                    } else {
+                                                        Icons.Filled.Analytics
+                                                    },
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (stats.pendingUploads > 0) {
+                                                        "Review (${stats.pendingUploads})"
+                                                    } else {
+                                                        "Analytics"
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (newlyUpdatedMaterials.isNotEmpty() || materials.isNotEmpty()) {
+                                        item(key = "admin_newly_updated_docs") {
+                                            NewlyUpdatedDocumentsCard(
+                                                materials = newlyUpdatedMaterials.ifEmpty { materials },
+                                                readDocKeys = readDocKeys,
+                                                onOpenDocument = onOpenMaterialPdf,
+                                                onMarkDocumentRead = onMarkDocumentRead,
+                                                onMarkAllRead = onMarkAllUpdatesRead,
+                                                onViewAllUpdates = onOpenNotifications,
+                                            )
+                                        }
+                                    }
+
+                                    item {
+                                        GlassSurfaceCard(
+                                            contentPadding = 14.dp,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .clickable { activeSection = AdminSection.SETTINGS }
+                                                .testTag("admin_home_status_strip"),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(EmeraldScale.S500.copy(alpha = 0.16f)),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.CloudDone,
+                                                        contentDescription = null,
+                                                        tint = EmeraldScale.S600,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                }
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    Text(
+                                                        text = if (isAppsScriptLinked) "Personal Drive Active" else "Cloud Storage Ready",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                    Text(
+                                                        text = "${branches.size} Branches • ${subjects.size} Subjects • ${analyticsSnapshot.activeTodayStudents} Active Today",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                Icon(
+                                                    imageVector = Icons.Filled.ChevronRight,
+                                                    contentDescription = "Open Settings",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (branches.isEmpty() && !autoSetupState.isRunning) {
+                                        item {
+                                            GradientHeroCard(shape = RoundedCornerShape(20.dp)) {
+                                                Column(
+                                                    modifier = Modifier.padding(16.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    Text(
+                                                        text = "Finish Starter Catalog Setup",
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color.White,
+                                                    )
+                                                    Text(
+                                                        text = "Automatically populate branches, semesters, subjects, and categories.",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = Color.White.copy(alpha = 0.88f),
+                                                    )
+                                                    GradientButton(
+                                                        text = "Run Auto-Setup",
+                                                        icon = Icons.Filled.AutoFixHigh,
+                                                        isLoading = isBusy,
+                                                        loadingText = "Setting up...",
+                                                        enabled = !isBusy,
+                                                        onClick = viewModel::runAutoSetupNow,
+                                                        brush = Brush.horizontalGradient(listOf(Color(0xFF1E1B4B), Color(0xFF312E81))),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .testTag("admin_bootstrap_catalog_button"),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    item {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "Recent Uploads",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            if (materials.isNotEmpty()) {
+                                                TextButton(
+                                                    onClick = { activeSection = AdminSection.ALL_MATERIALS },
+                                                    modifier = Modifier.heightIn(min = 48.dp),
+                                                ) {
+                                                    Text("View all")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (stats.recentMaterials.isEmpty()) {
+                                        item {
+                                            EmptyStateCard(
+                                                title = "No Uploads Yet",
+                                                subtitle = "Uploaded documents appear here.",
+                                                actionLabel = "Publish",
+                                                onAction = {
+                                                    if (staffViewModel != null) activeSection = AdminSection.DIRECT_PUBLISH
+                                                    else onOpenDirectUpload()
+                                                },
+                                            )
+                                        }
+                                    } else {
+                                        items(stats.recentMaterials.take(5), key = { it.id }) { mat ->
+                                            AdminMaterialCard(
+                                                material = mat,
+                                                onRead = { onOpenMaterialPdf(mat) },
+                                                onApprove = if (mat.parsedStatus != MaterialStatus.PUBLISHED) ({ viewModel.approveMaterial(mat) }) else null,
+                                                onReject = if (mat.parsedStatus == MaterialStatus.PENDING) ({ rejectingMaterial = mat }) else null,
+                                                onArchive = if (mat.parsedStatus == MaterialStatus.PUBLISHED) ({ viewModel.archiveMaterial(mat) }) else null,
+                                                onDelete = { viewModel.deleteMaterial(mat) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                 AdminSection.ANALYTICS -> AdminAnalyticsScreen(
                     snapshot = analyticsSnapshot,
@@ -862,10 +1103,12 @@ fun AdminDashboardScreen(
                     accentPalette = accentPalette,
                     onThemeChange = onThemeChange,
                     onAccentPaletteChange = onAccentPaletteChange,
-                    onSignOut = onSignOut,
-                )
+                        onSignOut = onSignOut,
+                    )
+                }
             }
         }
+    }
     }
 
     rejectingMaterial?.let { mat ->
@@ -906,6 +1149,16 @@ fun AdminDashboardScreen(
             },
         )
     }
+
+    if (showReferDialog) {
+        val resolvedRepo = appConfig.githubRepo.trim().ifBlank { githubRepoSlug }
+        ReferFriendsDialog(
+            user = adminUser,
+            githubRepoSlug = resolvedRepo,
+            onDismiss = { showReferDialog = false },
+            onFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+        )
+    }
 }
 
 @Composable
@@ -923,6 +1176,7 @@ private fun AdminStatCard(
             )
             .clip(RoundedCornerShape(18.dp))
             .background(Brush.linearGradient(item.gradient))
+            .clickable(onClick = item.onClick)
             .padding(14.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {

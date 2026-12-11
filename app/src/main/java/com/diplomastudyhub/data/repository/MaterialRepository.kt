@@ -312,6 +312,7 @@ class MaterialRepository(
     suspend fun uploadDocumentChunksToVault(
         materialId: String,
         bytes: ByteArray,
+        onProgress: (uploadedChunks: Int, totalChunks: Int, uploadedBytes: Long, totalBytes: Long) -> Unit = { _, _, _, _ -> },
     ): Result<Int> = withContext(Dispatchers.IO) {
         val path = "materials/$materialId/chunks"
         try {
@@ -324,8 +325,10 @@ class MaterialRepository(
                     IllegalArgumentException("Document exceeds the 25 MB built-in cloud storage limit.")
                 )
             }
+            val totalBytes = bytes.size.toLong()
             val totalChunks = ((bytes.size + VAULT_CHUNK_SIZE_BYTES - 1) / VAULT_CHUNK_SIZE_BYTES).coerceAtLeast(1)
             val chunksCol = db.collection("materials").document(materialId).collection("chunks")
+            onProgress(0, totalChunks, 0L, totalBytes)
             for (index in 0 until totalChunks) {
                 val start = index * VAULT_CHUNK_SIZE_BYTES
                 val end = min(start + VAULT_CHUNK_SIZE_BYTES, bytes.size)
@@ -338,6 +341,7 @@ class MaterialRepository(
                     "uploadedBy" to uid,
                 )
                 chunksCol.document(chunkId).set(payload).await()
+                onProgress(index + 1, totalChunks, end.toLong(), totalBytes)
             }
             Result.success(totalChunks)
         } catch (e: CancellationException) {

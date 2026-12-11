@@ -19,11 +19,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
@@ -448,6 +451,27 @@ class BackendNetworkClient(
             }
         }
 
+    private class ProgressRequestBody(
+        private val content: ByteArray,
+        private val mediaType: MediaType,
+        private val onProgress: (bytesWritten: Long, totalBytes: Long) -> Unit,
+    ) : RequestBody() {
+        override fun contentType(): MediaType = mediaType
+        override fun contentLength(): Long = content.size.toLong()
+        override fun writeTo(sink: BufferedSink) {
+            val total = content.size.toLong().coerceAtLeast(1L)
+            var offset = 0
+            val chunkSize = 16 * 1024
+            onProgress(0L, total)
+            while (offset < content.size) {
+                val toWrite = minOf(chunkSize, content.size - offset)
+                sink.write(content, offset, toWrite)
+                offset += toWrite
+                onProgress(offset.toLong(), total)
+            }
+        }
+    }
+
     private suspend fun uploadViaAppsScript(
         bytes: ByteArray,
         fileName: String,
@@ -460,8 +484,11 @@ class BackendNetworkClient(
         subjectName: String,
         category: String,
         title: String,
+        onProgress: (fraction: Float, bytesSent: Long, totalBytes: Long) -> Unit = { _, _, _ -> },
     ): Result<DriveUploadResponse> = withContext(Dispatchers.IO) {
         try {
+            val totalFileBytes = bytes.size.toLong().coerceAtLeast(1L)
+            onProgress(0.10f, 0L, totalFileBytes)
             val segments = JSONArray().apply {
                 stateName.trim().takeIf { it.isNotBlank() }?.let { put(it) }
                 boardName.trim().takeIf { it.isNotBlank() }?.let { put(it) }
@@ -479,9 +506,19 @@ class BackendNetworkClient(
                 put("folderSegments", segments)
                 put("fileBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
             }
+            val payloadBytes = payload.toString().toByteArray(Charsets.UTF_8)
+            val requestBody = ProgressRequestBody(
+                content = payloadBytes,
+                mediaType = "application/json; charset=utf-8".toMediaType(),
+                onProgress = { sent, total ->
+                    val wireRatio = (sent.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    val mappedFileBytes = (totalFileBytes * wireRatio).toLong()
+                    onProgress(0.14f + wireRatio * 0.72f, mappedFileBytes, totalFileBytes)
+                },
+            )
             val request = Request.Builder()
                 .url(rawConfiguredUrl())
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .post(requestBody)
                 .build()
 
             okHttpClient.newCall(request).execute().use { response ->
@@ -555,9 +592,12 @@ class BackendNetworkClient(
         subjectName: String = "",
         category: String,
         title: String,
+        onProgress: (fraction: Float, bytesSent: Long, totalBytes: Long) -> Unit = { _, _, _ -> },
     ): Result<DriveUploadResponse> = withContext(Dispatchers.IO) {
         val bytes = context.contentResolver.openInputStream(fileUri)?.use { it.readBytes() }
             ?: return@withContext Result.failure(IllegalArgumentException("Unable to read selected document."))
+        val totalBytes = bytes.size.toLong().coerceAtLeast(1L)
+        onProgress(0.08f, 0L, totalBytes)
         val resolvedFormat = DocumentFormat.detectOrDefault(fileName, mimeType)
 
         if (isAppsScriptConfigured()) {
@@ -573,6 +613,7 @@ class BackendNetworkClient(
                 subjectName = subjectName,
                 category = category,
                 title = title,
+                onProgress = onProgress,
             )
         }
 
@@ -581,7 +622,14 @@ class BackendNetworkClient(
         }
         try {
             val (bearer, appCheck) = getAuthHeaders()
-            val fileBody = bytes.toRequestBody(resolvedFormat.primaryMimeType.toMediaType())
+            val fileBody = ProgressRequestBody(
+                content = bytes,
+                mediaType = resolvedFormat.primaryMimeType.toMediaType(),
+                onProgress = { sent, total ->
+                    val ratio = (sent.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    onProgress(0.14f + ratio * 0.72f, sent, total)
+                },
+            )
             val filePart = MultipartBody.Part.createFormData("file", fileName, fileBody)
             val textType = "text/plain".toMediaType()
             val response = createApi().uploadMaterialPdf(
@@ -603,6 +651,7 @@ class BackendNetworkClient(
                 title = title.trim().toRequestBody(textType),
             )
             if (response.isSuccessful && response.body() != null) {
+                onProgress(0.92f, totalBytes, totalBytes)
                 Result.success(response.body()!!)
             } else {
                 val detail = extractErrorMessage(

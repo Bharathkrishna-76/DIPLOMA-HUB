@@ -34,7 +34,10 @@ async function readSecretOrEnv(secretNameEnv: string, directEnv: string): Promis
     const [version] = await secretClient.accessSecretVersion({
       name: `projects/${projectId}/secrets/${secretName}/versions/latest`,
     });
-    return version.payload?.data?.toString('utf8').trim() ?? '';
+    const rawData = version.payload?.data;
+    if (!rawData) return '';
+    const text = typeof rawData === 'string' ? rawData : Buffer.from(rawData).toString('utf8');
+    return text.trim();
   } catch (err) {
     console.error(`[SecretManager] Failed to access secret ${secretName}:`, (err as Error).message);
     return '';

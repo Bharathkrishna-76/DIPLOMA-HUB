@@ -1,0 +1,41 @@
+name: Feature Request
+description: Suggest a new academic feature, dashboard improvement, or CI/CD enhancement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: target_area
+    attributes:
+      label: Target Role / Area
+      options:
+        - Student Experience
+        - Staff Upload & Library
+        - Super Admin Governance
+        - Backend / Cloud Storage
+        - Download Website / GitHub Workflows
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Academic Need
+      description: Describe the challenge students, staff, or admins currently face.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: How should this feature work in Diploma Study Hub?
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context or Mockups
+      description: Add sketches, screenshots, or examples if available.
+    validations:
+      required: false

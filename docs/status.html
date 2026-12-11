@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Build, Security &amp; Uptime Status — Diploma Study Hub</title>
+  <meta name="description" content="Real-time Cloud Run backend uptime history, GitHub Actions CI, security audits, CodeQL, Firestore rules, and release pipeline status for Diploma Study Hub." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="hero hero-compact">
+    <nav class="nav container">
+      <a class="brand" href="index.html">
+        <span class="brand-mark">DSH</span>
+        <span class="brand-name">Diploma Study Hub</span>
+      </a>
+      <div class="nav-links">
+        <a href="index.html">Home</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="status.html" class="active">Status</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+      </div>
+    </nav>
+    <div class="hero-body container">
+      <p class="eyebrow">Automated Quality, Uptime &amp; Zero-Trust Verification</p>
+      <h1>Build, Security &amp; Uptime Status</h1>
+      <p class="lead">
+        Live Cloud Run backend uptime monitoring alongside Android builds, automated tests, secret scanning, CodeQL analysis, Firestore rules, and releases.
+      </p>
+    </div>
+  </header>
+
+  <main class="section container">
+    <div id="repo-banner" class="callout">
+      Connecting to GitHub repository workflow status…
+    </div>
+
+    <article class="card" style="margin-bottom: 24px;" aria-label="Cloud Run Backend Health and Uptime">
+      <div class="uptime-header">
+        <div>
+          <h3 style="margin-bottom: 2px;">Cloud Run Backend Health (<code>/healthz</code>)</h3>
+          <p id="uptime-endpoint" style="font-size: 0.86rem;">Checking scheduled uptime log…</p>
+        </div>
+        <span id="uptime-badge" class="badge badge-muted">Loading…</span>
+      </div>
+      <div id="uptime-metrics" class="uptime-metrics"></div>
+      <div id="uptime-bars" class="uptime-bars" role="img" aria-label="Last 40 scheduled backend health checks"></div>
+      <div class="uptime-legend">
+        <span>40 checks ago</span>
+        <span id="uptime-legend-mid">Scheduled every 3 hours via GitHub Actions</span>
+        <span>Latest check</span>
+      </div>
+      <p id="uptime-note" class="checksum-note"></p>
+    </article>
+
+    <div class="grid-2" style="margin-bottom: 24px;">
+      <article class="card">
+        <h3>Latest Stable Production Build</h3>
+        <p id="status-stable">Checking GitHub Releases…</p>
+      </article>
+      <article class="card">
+        <h3>Latest Admin &amp; Staff Test Build</h3>
+        <p id="status-test">Checking GitHub Pre-Releases…</p>
+      </article>
+    </div>
+
+    <article class="card">
+      <h3>Live GitHub Actions Pipelines</h3>
+      <div id="workflows-container">
+        <div class="empty-state">Loading live workflow badges…</div>
+      </div>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>&copy; <span id="year"></span> Diploma Study Hub.</p>
+      <div class="footer-links">
+        <a href="index.html">Home</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="delete-account.html">Delete Account</a>
+        <a href="mailto:echo.cloud76@gmail.com">Contact</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="repo-config.js" onerror="void 0"></script>
+  <script src="site.js"></script>
+  <script>
+    document.getElementById('year').textContent = new Date().getFullYear();
+
+    const WORKFLOWS = [
+      {
+        file: 'uptime-monitor.yml',
+        name: 'Backend Health & Uptime Monitor',
+        desc: 'Pings Cloud Run /healthz every 3 hours, records uptime history, and opens/auto-closes outage issues.'
+      },
+      {
+        file: 'android-ci.yml',
+        name: 'Android CI',
+        desc: 'Compiles Kotlin/Compose Android debug APK and runs Android Lint on every push and PR.'
+      },
+      {
+        file: 'testing.yml',
+        name: 'Automated Test Suite',
+        desc: 'Runs Android JVM unit tests, backend TypeScript tests, and Cloud Firestore emulator security rules tests.'
+      },
+      {
+        file: 'security.yml',
+        name: 'Security & Secret Scan',
+        desc: 'Runs Gitleaks secret detection, Android security & Play policy audit, and backend npm audit.'
+      },
+      {
+        file: 'codeql.yml',
+        name: 'CodeQL Security Analysis',
+        desc: 'Deep static code vulnerability scanning for Kotlin/Java Android code and TypeScript backend.'
+      },
+      {
+        file: 'deploy-firestore-rules.yml',
+        name: 'Deploy Firestore Rules',
+        desc: 'Verifies Firestore security rules against the emulator and deploys rules + indexes when configured.'
+      },
+      {
+        file: 'release-test.yml',
+        name: '1. Test Release (Admin & Staff Only)',
+        desc: 'Builds signed test APKs after all security & test gates pass and retains the last 7 successful builds.'
+      },
+      {
+        file: 'release.yml',
+        name: '2. Production Rollout (All Accounts)',
+        desc: 'Promotes verified builds to public GitHub Releases with SHA-256 verification checksums.'
+      },
+      {
+        file: 'pages.yml',
+        name: '3. Deploy GitHub Pages',
+        desc: 'Auto-updates this website, QR code, update.json manifest, changelog, and status dashboard on every new release and uptime check.'
+      },
+      {
+        file: 'rollback.yml',
+        name: '4. Emergency Rollback (Production)',
+        desc: '1-click recovery: rebuilds a previous known-good tag with a higher versionCode so Android installs the rollback cleanly.'
+      }
+    ];
+
+    function renderMetricItem(label, value) {
+      const span = document.createElement('span');
+      span.appendChild(document.createTextNode(`${label}: `));
+      const strong = document.createElement('strong');
+      strong.textContent = value;
+      span.appendChild(strong);
+      return span;
+    }
+
+    async function loadUptimeHistory() {
+      const badge = document.getElementById('uptime-badge');
+      const endpointEl = document.getElementById('uptime-endpoint');
+      const metricsEl = document.getElementById('uptime-metrics');
+      const barsEl = document.getElementById('uptime-bars');
+      const noteEl = document.getElementById('uptime-note');
+
+      barsEl.replaceChildren();
+      metricsEl.replaceChildren();
+
+      try {
+        const res = await fetch(`uptime-status.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error('Status log missing');
+        const data = await res.json();
+        const history = Array.isArray(data.history) ? data.history.slice(-40) : [];
+
+        // Pad to 40 bars so the visual grid stays crisp and uniform.
+        const padCount = Math.max(0, 40 - history.length);
+        for (let i = 0; i < padCount; i++) {
+          const bar = document.createElement('div');
+          bar.className = 'uptime-bar';
+          bar.title = 'No check recorded yet';
+          barsEl.appendChild(bar);
+        }
+        for (const item of history) {
+          const bar = document.createElement('div');
+          bar.className = `uptime-bar ${item && item.ok ? 'uptime-bar-up' : 'uptime-bar-down'}`;
+          const when = item && item.timestamp ? new Date(item.timestamp).toLocaleString('en-IN') : 'Unknown time';
+          const state = item && item.ok ? 'UP' : 'DOWN';
+          bar.title = `${state} • HTTP ${item ? item.httpStatus : 0} • ${item ? item.latencyMs : 0} ms • ${when}`;
+          barsEl.appendChild(bar);
+        }
+
+        if (data.status === 'up') {
+          badge.className = 'badge badge-stable';
+          badge.textContent = 'Operational';
+          endpointEl.textContent = data.endpoint || 'Cloud Run Backend (/healthz)';
+          metricsEl.appendChild(renderMetricItem('Rolling Uptime', `${data.uptimePercent}% (${data.totalChecks} checks)`));
+          metricsEl.appendChild(renderMetricItem('Latest Latency', `${data.latencyMs} ms`));
+          metricsEl.appendChild(renderMetricItem('HTTP Status', String(data.httpStatus)));
+          metricsEl.appendChild(renderMetricItem('Last Checked', data.checkedAt ? new Date(data.checkedAt).toLocaleString('en-IN') : '—'));
+          noteEl.textContent = 'If a scheduled check fails twice in a row, GitHub Actions automatically opens an "uptime-alert" issue and auto-closes it when the backend recovers.';
+        } else if (data.status === 'down') {
+          badge.className = 'badge badge-down';
+          badge.textContent = 'Outage Detected';
+          endpointEl.textContent = data.endpoint || 'Cloud Run Backend (/healthz)';
+          metricsEl.appendChild(renderMetricItem('Rolling Uptime', `${data.uptimePercent}% (${data.totalChecks} checks)`));
+          metricsEl.appendChild(renderMetricItem('HTTP Status', String(data.httpStatus)));
+          metricsEl.appendChild(renderMetricItem('Last Checked', data.checkedAt ? new Date(data.checkedAt).toLocaleString('en-IN') : '—'));
+          noteEl.textContent = data.lastError
+            ? `Last Error: ${data.lastError} — An automated GitHub incident issue has been opened.`
+            : 'An automated GitHub incident issue has been opened for this outage.';
+        } else {
+          badge.className = 'badge badge-test';
+          badge.textContent = 'Setup Needed';
+          endpointEl.textContent = 'Add BACKEND_BASE_URL (or BACKEND_HEALTH_URL) in GitHub Settings → Variables/Secrets.';
+          noteEl.textContent = 'Once configured, GitHub Actions will ping /healthz every 3 hours and chart uptime history here automatically.';
+        }
+      } catch {
+        badge.className = 'badge badge-muted';
+        badge.textContent = 'Unavailable';
+        endpointEl.textContent = 'Unable to load uptime-status.json.';
+      }
+    }
+
+    async function initStatus() {
+      loadUptimeHistory();
+
+      const repo = window.DSH.resolveGitHubRepo();
+      const banner = document.getElementById('repo-banner');
+      const container = document.getElementById('workflows-container');
+
+      if (!repo) {
+        banner.textContent = 'Host via GitHub Pages (Actions) to display live GitHub Actions workflow badges.';
+        container.replaceChildren();
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.textContent = 'Repository slug is injected automatically by the "3. Deploy GitHub Pages" workflow.';
+        container.appendChild(empty);
+        document.getElementById('status-stable').textContent = 'Available once deployed to GitHub Pages.';
+        document.getElementById('status-test').textContent = 'Available once deployed to GitHub Pages.';
+        return;
+      }
+
+      const syncedAt = window.DSH.getPagesUpdatedAt ? window.DSH.getPagesUpdatedAt() : '';
+      banner.textContent = syncedAt
+        ? `Live pipeline telemetry for ${repo} • Site auto-synced on ${window.DSH.formatDate(syncedAt)}`
+        : `Live pipeline telemetry for GitHub repository: ${repo}`;
+      container.replaceChildren();
+
+      for (const wf of WORKFLOWS) {
+        const row = document.createElement('div');
+        row.className = 'status-row';
+
+        const info = document.createElement('div');
+        info.className = 'status-info';
+        const title = document.createElement('strong');
+        title.textContent = wf.name;
+        const desc = document.createElement('span');
+        desc.textContent = wf.desc;
+        info.appendChild(title);
+        info.appendChild(desc);
+
+        const link = document.createElement('a');
+        link.className = 'status-badge-link';
+        link.href = `https://github.com/${repo}/actions/workflows/${wf.file}`;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+
+        const img = document.createElement('img');
+        img.src = `https://github.com/${repo}/actions/workflows/${wf.file}/badge.svg`;
+        img.alt = `${wf.name} status badge`;
+        link.appendChild(img);
+
+        row.appendChild(info);
+        row.appendChild(link);
+        container.appendChild(row);
+      }
+
+      try {
+        const releases = await window.DSH.fetchReleases(repo, 15);
+        const stable = releases.find((r) => !r.prerelease);
+        const test = releases.find((r) => r.prerelease);
+
+        const stableEl = document.getElementById('status-stable');
+        if (stable) {
+          const apk = (stable.assets || []).find((a) => a.name && a.name.endsWith('.apk'));
+          stableEl.textContent = `${stable.tag_name} • Published ${window.DSH.formatDate(stable.published_at)}${apk ? ` • ${window.DSH.formatBytes(apk.size)}` : ''}`;
+        } else {
+          stableEl.textContent = 'No production rollout yet — awaiting Admin/Staff verification.';
+        }
+
+        const testEl = document.getElementById('status-test');
+        if (test) {
+          const apk = (test.assets || []).find((a) => a.name && a.name.endsWith('.apk'));
+          testEl.textContent = `${test.tag_name} • Published ${window.DSH.formatDate(test.published_at)}${apk ? ` • ${window.DSH.formatBytes(apk.size)}` : ''}`;
+        } else {
+          testEl.textContent = 'No test pre-release published yet.';
+        }
+      } catch {
+        document.getElementById('status-stable').textContent = 'Unable to fetch latest stable release.';
+        document.getElementById('status-test').textContent = 'Unable to fetch latest test pre-release.';
+      }
+    }
+
+    initStatus();
+  </script>
+</body>
+</html>

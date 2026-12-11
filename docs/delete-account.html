@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Account &amp; Data Deletion — Diploma Study Hub</title>
+  <meta name="description" content="How to request permanent deletion of your Diploma Study Hub account and associated personal data." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="hero hero-compact">
+    <nav class="nav container">
+      <a class="brand" href="index.html">
+        <span class="brand-mark">DSH</span>
+        <span class="brand-name">Diploma Study Hub</span>
+      </a>
+      <div class="nav-links">
+        <a href="index.html">Home</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="status.html">Status</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+      </div>
+    </nav>
+    <div class="hero-body container">
+      <p class="eyebrow">Google Play Data Safety &amp; User Rights</p>
+      <h1>Account &amp; Data Deletion</h1>
+      <p class="lead">Request permanent removal of your Diploma Study Hub account and personal profile records at any time.</p>
+    </div>
+  </header>
+
+  <main class="section container">
+    <div class="callout callout-warn">
+      <strong>Permanent Action:</strong> Deleting your account permanently removes your Firebase Authentication account, academic preferences, and synced bookmarks. This action cannot be undone.
+    </div>
+
+    <article class="card">
+      <h3>How to Request Account Deletion</h3>
+      <ol>
+        <li>Click the button below (or send an email from your registered Google account email) to <a href="mailto:echo.cloud76@gmail.com">echo.cloud76@gmail.com</a>.</li>
+        <li>Use the subject line <strong>Account Deletion Request — Diploma Study Hub</strong>.</li>
+        <li>Include your registered email address and display name so the Super Admin can verify account ownership.</li>
+        <li>We verify and complete deletion within <strong>7 business days</strong> and send a confirmation email once removed.</li>
+      </ol>
+      <div style="margin-top: 18px;">
+        <a class="btn btn-danger" href="mailto:echo.cloud76@gmail.com?subject=Account%20Deletion%20Request%20%E2%80%94%20Diploma%20Study%20Hub&body=Hello%20Diploma%20Study%20Hub%20Team%2C%0A%0APlease%20permanently%20delete%20my%20account%20and%20associated%20personal%20data.%0A%0ARegistered%20Google%20Email%3A%20%0AFull%20Name%3A%20%0ARole%20(Student%2FStaff)%3A%20%0A%0AThank%20you.">
+          Send Account Deletion Request Email
+        </a>
+      </div>
+    </article>
+
+    <div class="grid-2" style="margin-top: 20px;">
+      <article class="card">
+        <h3>Data Permanently Deleted</h3>
+        <ul>
+          <li>Firebase Authentication user record (UID, email, Google sign-in link)</li>
+          <li>Cloud Firestore user profile (name, email, State/Board/College/Branch/Semester)</li>
+          <li>All personal bookmarks and reading activity preferences</li>
+          <li>On-device local Room cache (cleared immediately upon uninstalling the app)</li>
+        </ul>
+      </article>
+
+      <article class="card">
+        <h3>Data Retained for Academic &amp; Security Integrity</h3>
+        <ul>
+          <li>Approved public study PDFs previously uploaded by Staff remain available to students unless a takedown is also requested.</li>
+          <li>Minimal security audit log timestamps (without personal credentials) may be retained up to 90 days for abuse prevention and legal compliance.</li>
+        </ul>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>&copy; <span id="year"></span> Diploma Study Hub.</p>
+      <div class="footer-links">
+        <a href="index.html">Home</a>
+        <a href="changelog.html">Changelog</a>
+        <a href="status.html">Status</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="mailto:echo.cloud76@gmail.com">Contact</a>
+      </div>
+    </div>
+  </footer>
+  <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
+</body>
+</html>

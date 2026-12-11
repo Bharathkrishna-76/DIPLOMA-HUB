@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.diplomastudyhub.core.theme.AccentPalette
 import com.diplomastudyhub.core.theme.ThemePreference
@@ -17,6 +18,12 @@ class PreferencesDataStore(private val context: Context) {
     private val themeKey = stringPreferencesKey("theme_preference")
     private val accentKey = stringPreferencesKey("accent_palette")
 
+    private fun readDocKeysKey(uid: String) =
+        stringSetPreferencesKey("read_update_doc_keys_${uid.ifBlank { "default" }}")
+
+    private fun readNotificationIdsKey(uid: String) =
+        stringSetPreferencesKey("read_notification_ids_${uid.ifBlank { "default" }}")
+
     val themePreferenceFlow: Flow<ThemePreference> = context.dataStore.data.map { prefs ->
         ThemePreference.fromRaw(prefs[themeKey])
     }
@@ -24,6 +31,12 @@ class PreferencesDataStore(private val context: Context) {
     val accentPaletteFlow: Flow<AccentPalette> = context.dataStore.data.map { prefs ->
         AccentPalette.fromRaw(prefs[accentKey])
     }
+
+    fun readDocumentUpdateKeysFlow(uid: String): Flow<Set<String>> =
+        context.dataStore.data.map { prefs -> prefs[readDocKeysKey(uid)].orEmpty() }
+
+    fun readNotificationIdsFlow(uid: String): Flow<Set<String>> =
+        context.dataStore.data.map { prefs -> prefs[readNotificationIdsKey(uid)].orEmpty() }
 
     suspend fun setThemePreference(preference: ThemePreference) {
         context.dataStore.edit { prefs ->
@@ -35,5 +48,56 @@ class PreferencesDataStore(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[accentKey] = palette.name
         }
+    }
+
+    suspend fun markDocumentUpdateRead(uid: String, docUpdateKey: String) {
+        if (docUpdateKey.isBlank()) return
+        val key = readDocKeysKey(uid)
+        context.dataStore.edit { prefs ->
+            val updated = (prefs[key].orEmpty() + docUpdateKey).toList().takeLast(MAX_STORED_READ_KEYS).toSet()
+            prefs[key] = updated
+        }
+    }
+
+    suspend fun markAllDocumentUpdatesRead(uid: String, docUpdateKeys: Collection<String>) {
+        val valid = docUpdateKeys.filter { it.isNotBlank() }
+        if (valid.isEmpty()) return
+        val key = readDocKeysKey(uid)
+        context.dataStore.edit { prefs ->
+            val updated = (prefs[key].orEmpty() + valid).toList().takeLast(MAX_STORED_READ_KEYS).toSet()
+            prefs[key] = updated
+        }
+    }
+
+    suspend fun markNotificationRead(uid: String, notificationId: String) {
+        if (notificationId.isBlank()) return
+        val key = readNotificationIdsKey(uid)
+        context.dataStore.edit { prefs ->
+            val updated = (prefs[key].orEmpty() + notificationId).toList().takeLast(MAX_STORED_READ_KEYS).toSet()
+            prefs[key] = updated
+        }
+    }
+
+    suspend fun markAllUpdatesRead(
+        uid: String,
+        docUpdateKeys: Collection<String>,
+        notificationIds: Collection<String>,
+    ) {
+        val validDocs = docUpdateKeys.filter { it.isNotBlank() }
+        val validNotifs = notificationIds.filter { it.isNotBlank() }
+        val docKey = readDocKeysKey(uid)
+        val notifKey = readNotificationIdsKey(uid)
+        context.dataStore.edit { prefs ->
+            if (validDocs.isNotEmpty()) {
+                prefs[docKey] = (prefs[docKey].orEmpty() + validDocs).toList().takeLast(MAX_STORED_READ_KEYS).toSet()
+            }
+            if (validNotifs.isNotEmpty()) {
+                prefs[notifKey] = (prefs[notifKey].orEmpty() + validNotifs).toList().takeLast(MAX_STORED_READ_KEYS).toSet()
+            }
+        }
+    }
+
+    companion object {
+        private const val MAX_STORED_READ_KEYS = 300
     }
 }

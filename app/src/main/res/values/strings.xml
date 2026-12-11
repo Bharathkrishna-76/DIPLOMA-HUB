@@ -25,4 +25,18 @@
     <string name="cd_empty_illustration">No study materials found illustration</string>
     <string name="error_network_generic">Unable to reach Diploma Study Hub right now. Check your internet connection and try again.</string>
     <string name="notice_screen_capture">PDF, Word, PPTX, and Notebook files open securely inside the app only. Temporary files are cleared on exit.</string>
+    <string name="refer_friends_title">Refer to Friends</string>
+    <string name="refer_friends_subtitle">Invite classmates via WhatsApp, link, Telegram, or SMS to access free diploma notes &amp; papers.</string>
+    <string name="refer_via_whatsapp">WhatsApp</string>
+    <string name="refer_copy_link">Copy Link</string>
+    <string name="refer_copied">Copied!</string>
+    <string name="refer_more_apps">More</string>
+    <string name="cd_refer_friends">Refer Diploma Study Hub to friends</string>
+    <string name="newly_updated_docs_title">Newly Updated Documents</string>
+    <string name="updates_center_title">Updates &amp; Alerts</string>
+    <string name="mark_read">Mark Read</string>
+    <string name="mark_all_read">Mark All Read</string>
+    <string name="read_label">Read</string>
+    <string name="all_read_label">All Read</string>
+    <string name="cd_mark_as_read">Mark document update as read</string>
 </resources>

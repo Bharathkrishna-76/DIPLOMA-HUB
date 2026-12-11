@@ -82,9 +82,11 @@ import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.theme.AccentPalette
 import com.diplomastudyhub.core.theme.LocalDesignGradients
 import com.diplomastudyhub.core.theme.ThemePreference
+import com.diplomastudyhub.core.ui.ReferFriendsDialog
 import com.diplomastudyhub.data.local.StudyCompanionStore
 import com.diplomastudyhub.data.local.StudyInsights
 import com.diplomastudyhub.updater.GitHubReleaseInfo
+import com.example.BuildConfig
 
 enum class StudentTab(
     val label: String,
@@ -117,12 +119,19 @@ fun StudentShell(
     onSignOut: () -> Unit,
     studyCompanionStore: StudyCompanionStore? = null,
     onOpenDocumentWithMeta: ((materialId: String, title: String, fileName: String, mimeType: String) -> Unit)? = null,
+    githubRepoSlug: String = BuildConfig.GITHUB_RELEASES_REPO,
+    newlyUpdatedMaterials: List<StudyMaterial> = emptyList(),
+    readDocKeys: Set<String> = emptySet(),
+    unreadUpdatesCount: Int = 0,
+    onMarkDocumentRead: (StudyMaterial) -> Unit = {},
+    onMarkAllUpdatesRead: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tabBackStack by rememberSaveable { mutableStateOf(listOf(StudentTab.HOME)) }
     val activeTab = tabBackStack.lastOrNull() ?: StudentTab.HOME
     var lastHomeBackMs by remember { mutableLongStateOf(0L) }
+    var showReferDialog by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val navigateToTab: (StudentTab) -> Unit = { target ->
@@ -322,6 +331,14 @@ fun StudentShell(
                             onToggleBookmark = viewModel::toggleBookmark,
                             onOpenNotifications = onOpenNotifications,
                             onRetry = viewModel::clearFilters,
+                            githubRepoSlug = githubRepoSlug,
+                            onOpenReferFriends = { showReferDialog = true },
+                            onShareFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                            newlyUpdatedMaterials = newlyUpdatedMaterials,
+                            readDocKeys = readDocKeys,
+                            unreadUpdatesCount = unreadUpdatesCount,
+                            onMarkDocumentRead = onMarkDocumentRead,
+                            onMarkAllUpdatesRead = onMarkAllUpdatesRead,
                         )
 
                         StudentTab.BRANCHES -> StudentBranchesScreen(
@@ -435,11 +452,28 @@ fun StudentShell(
                             onOpenStaffPortal = onOpenStaffPortal,
                             onOpenAdminPortal = onOpenAdminPortal,
                             onSignOut = onSignOut,
+                            githubRepoSlug = githubRepoSlug,
+                            onOpenReferFriends = { showReferDialog = true },
+                            onShareFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                         )
                     }
                 }
             }
         }
+    }
+
+    if (showReferDialog) {
+        val branchLabel = remember(branches, user.branchId, user.courseName) {
+            user.courseName.takeIf { it.isNotBlank() }
+                ?: branches.firstOrNull { it.id == user.branchId }?.name.orEmpty()
+        }
+        ReferFriendsDialog(
+            user = user,
+            githubRepoSlug = githubRepoSlug,
+            branchLabel = branchLabel,
+            onDismiss = { showReferDialog = false },
+            onFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+        )
     }
 }
 

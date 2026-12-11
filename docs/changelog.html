@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Changelog &amp; Test Track — Diploma Study Hub</title>
+  <meta name="description" content="Live Android release history, SHA-256 checksums, and Admin & Staff test pre-releases for Diploma Study Hub." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="hero hero-compact">
+    <nav class="nav container">
+      <a class="brand" href="index.html">
+        <span class="brand-mark">DSH</span>
+        <span class="brand-name">Diploma Study Hub</span>
+      </a>
+      <div class="nav-links">
+        <a href="index.html">Home</a>
+        <a href="changelog.html" class="active">Changelog</a>
+        <a href="status.html">Status</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+      </div>
+    </nav>
+    <div class="hero-body container">
+      <p class="eyebrow">Signed Releases &amp; SHA-256 Verification</p>
+      <h1>Changelog &amp; Test Track</h1>
+      <p class="lead">
+        Browse every verified production release for students alongside the latest 7 automated test builds for Admins and Staff.
+      </p>
+    </div>
+  </header>
+
+  <main class="section container">
+    <div class="tabs" role="tablist" aria-label="Release Channels">
+      <button id="tab-stable" class="tab-btn active" type="button" role="tab" aria-selected="true">
+        Stable Releases (<span id="stable-count">0</span>)
+      </button>
+      <button id="tab-test" class="tab-btn" type="button" role="tab" aria-selected="false">
+        Admin &amp; Staff Test Builds — Last 7 (<span id="test-count">0</span>)
+      </button>
+    </div>
+
+    <div id="channel-note" class="callout">
+      Production releases pass automated Android unit tests, backend tests, Firestore security rule tests, and secret/security scans before publishing.
+    </div>
+
+    <div id="releases-list" aria-live="polite">
+      <div class="card empty-state">Loading releases from GitHub…</div>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <p>&copy; <span id="year"></span> Diploma Study Hub.</p>
+      <div class="footer-links">
+        <a href="index.html">Home</a>
+        <a href="status.html">Status</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        <a href="delete-account.html">Delete Account</a>
+        <a href="mailto:echo.cloud76@gmail.com">Contact</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="repo-config.js" onerror="void 0"></script>
+  <script src="site.js"></script>
+  <script>
+    document.getElementById('year').textContent = new Date().getFullYear();
+
+    let stableReleases = [];
+    let testReleases = [];
+    let activeTab = 'stable';
+
+    function renderReleaseCard(rel) {
+      const card = document.createElement('article');
+      card.className = 'release-card';
+
+      const header = document.createElement('div');
+      header.className = 'release-header';
+
+      const left = document.createElement('div');
+      const badges = document.createElement('div');
+      badges.className = 'badge-row';
+
+      const tagBadge = document.createElement('span');
+      tagBadge.className = 'badge';
+      tagBadge.textContent = rel.tag_name || 'Release';
+      badges.appendChild(tagBadge);
+
+      const channelBadge = document.createElement('span');
+      channelBadge.className = rel.prerelease ? 'badge badge-test' : 'badge badge-stable';
+      channelBadge.textContent = rel.prerelease ? 'Test Pre-Release' : 'Production Stable';
+      badges.appendChild(channelBadge);
+
+      const dateBadge = document.createElement('span');
+      dateBadge.className = 'badge badge-muted';
+      dateBadge.textContent = window.DSH.formatDate(rel.published_at);
+      badges.appendChild(dateBadge);
+
+      const apkAsset = (rel.assets || []).find((a) => a.name && a.name.endsWith('.apk'));
+      const shaAsset = (rel.assets || []).find((a) => a.name && a.name.endsWith('.sha256'));
+
+      if (apkAsset) {
+        const sizeBadge = document.createElement('span');
+        sizeBadge.className = 'badge badge-muted';
+        sizeBadge.textContent = window.DSH.formatBytes(apkAsset.size);
+        badges.appendChild(sizeBadge);
+
+        if (typeof apkAsset.download_count === 'number') {
+          const dlBadge = document.createElement('span');
+          dlBadge.className = 'badge badge-muted';
+          dlBadge.textContent = `${apkAsset.download_count} download${apkAsset.download_count === 1 ? '' : 's'}`;
+          badges.appendChild(dlBadge);
+        }
+      }
+
+      const title = document.createElement('h3');
+      title.textContent = rel.name || rel.tag_name || 'Diploma Study Hub';
+      left.appendChild(badges);
+      left.appendChild(title);
+
+      const actions = document.createElement('div');
+      actions.className = 'release-actions';
+
+      if (apkAsset && window.DSH.isTrustedGitHubUrl(apkAsset.browser_download_url)) {
+        const dlBtn = document.createElement('a');
+        dlBtn.className = 'btn btn-primary btn-sm';
+        dlBtn.href = apkAsset.browser_download_url;
+        dlBtn.textContent = 'Download APK';
+        actions.appendChild(dlBtn);
+      }
+
+      if (shaAsset && window.DSH.isTrustedGitHubUrl(shaAsset.browser_download_url)) {
+        const shaBtn = document.createElement('a');
+        shaBtn.className = 'btn btn-outline btn-sm';
+        shaBtn.href = shaAsset.browser_download_url;
+        shaBtn.textContent = 'SHA-256';
+        actions.appendChild(shaBtn);
+      }
+
+      if (rel.html_url && window.DSH.isTrustedGitHubUrl(rel.html_url)) {
+        const ghBtn = document.createElement('a');
+        ghBtn.className = 'btn btn-outline btn-sm';
+        ghBtn.href = rel.html_url;
+        ghBtn.target = '_blank';
+        ghBtn.rel = 'noopener noreferrer';
+        ghBtn.textContent = 'GitHub';
+        actions.appendChild(ghBtn);
+      }
+
+      header.appendChild(left);
+      header.appendChild(actions);
+      card.appendChild(header);
+
+      const notes = document.createElement('div');
+      notes.className = 'release-notes';
+      notes.textContent = rel.body && rel.body.trim()
+        ? rel.body.trim()
+        : 'Signed Android APK build with automated verification.';
+      card.appendChild(notes);
+
+      return card;
+    }
+
+    function renderActiveTab() {
+      const container = document.getElementById('releases-list');
+      const note = document.getElementById('channel-note');
+      const list = activeTab === 'stable' ? stableReleases : testReleases;
+
+      document.getElementById('tab-stable').classList.toggle('active', activeTab === 'stable');
+      document.getElementById('tab-stable').setAttribute('aria-selected', String(activeTab === 'stable'));
+      document.getElementById('tab-test').classList.toggle('active', activeTab === 'test');
+      document.getElementById('tab-test').setAttribute('aria-selected', String(activeTab === 'test'));
+
+      if (activeTab === 'stable') {
+        note.className = 'callout';
+        note.textContent = 'Production releases are promoted after passing all CI tests, security scans, and Admin/Staff verification.';
+      } else {
+        note.className = 'callout';
+        note.textContent = 'Admin & Staff Test Track automatically keeps the latest 7 successful test pre-releases for QA before student rollout.';
+      }
+
+      container.replaceChildren();
+      if (list.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'card empty-state';
+        empty.textContent = activeTab === 'stable'
+          ? 'No production releases published yet. Check the Admin & Staff Test Builds tab or run the Production Rollout workflow.'
+          : 'No test pre-releases found yet. Run "1. Test Release" in GitHub Actions to publish a verified test APK.';
+        container.appendChild(empty);
+        return;
+      }
+
+      for (const rel of list) {
+        container.appendChild(renderReleaseCard(rel));
+      }
+    }
+
+    document.getElementById('tab-stable').addEventListener('click', () => {
+      activeTab = 'stable';
+      renderActiveTab();
+    });
+    document.getElementById('tab-test').addEventListener('click', () => {
+      activeTab = 'test';
+      renderActiveTab();
+    });
+
+    async function init() {
+      const repo = window.DSH.resolveGitHubRepo();
+      const container = document.getElementById('releases-list');
+      if (!repo) {
+        container.replaceChildren();
+        const empty = document.createElement('div');
+        empty.className = 'card empty-state';
+        empty.textContent = 'Deploy this site via GitHub Pages Actions so it automatically connects to your repository releases.';
+        container.appendChild(empty);
+        return;
+      }
+
+      try {
+        const all = await window.DSH.fetchReleases(repo, 30);
+        stableReleases = all.filter((r) => !r.prerelease);
+        testReleases = all.filter((r) => r.prerelease).slice(0, 7);
+
+        document.getElementById('stable-count').textContent = String(stableReleases.length);
+        document.getElementById('test-count').textContent = String(testReleases.length);
+
+        if (stableReleases.length === 0 && testReleases.length > 0) {
+          activeTab = 'test';
+        }
+        renderActiveTab();
+      } catch {
+        container.replaceChildren();
+        const errCard = document.createElement('div');
+        errCard.className = 'card empty-state';
+        errCard.textContent = 'Unable to load GitHub Releases right now. Please try again later or open GitHub Releases directly.';
+        container.appendChild(errCard);
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

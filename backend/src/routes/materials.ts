@@ -51,6 +51,11 @@ async function resolveLockedAdminDriveEmail(fallbackEmail: string): Promise<stri
   return (fallbackEmail.trim() || 'echo.cloud76@gmail.com').toLowerCase();
 }
 
+function readParamId(raw: string | string[] | undefined): string {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return typeof value === 'string' ? value.trim() : '';
+}
+
 export const materialsRouter = Router();
 
 /**
@@ -167,8 +172,14 @@ materialsRouter.put(
         return;
       }
 
+      const materialId = readParamId(req.params.id);
+      if (!materialId || materialId.includes('/')) {
+        res.status(400).json({ error: 'Invalid material ID' });
+        return;
+      }
+
       const db = getAppFirestore(secrets.firestoreDatabaseId);
-      const docRef = db.collection('materials').doc(req.params.id);
+      const docRef = db.collection('materials').doc(materialId);
       const snap = await docRef.get();
       if (!snap.exists) {
         res.status(404).json({ error: 'Material not found' });
@@ -221,8 +232,14 @@ materialsRouter.delete(
     try {
       const secrets = await loadBackendSecrets();
       const user = req.authUser!;
+      const materialId = readParamId(req.params.id);
+      if (!materialId || materialId.includes('/')) {
+        res.status(400).json({ error: 'Invalid material ID' });
+        return;
+      }
+
       const db = getAppFirestore(secrets.firestoreDatabaseId);
-      const docRef = db.collection('materials').doc(req.params.id);
+      const docRef = db.collection('materials').doc(materialId);
       const snap = await docRef.get();
       if (!snap.exists) {
         res.status(404).json({ error: 'Material not found' });
@@ -264,8 +281,14 @@ materialsRouter.get(
     try {
       const secrets = await loadBackendSecrets();
       const user = req.authUser!;
+      const materialId = readParamId(req.params.id);
+      if (!materialId || materialId.includes('/')) {
+        res.status(400).json({ error: 'Invalid material ID' });
+        return;
+      }
+
       const db = getAppFirestore(secrets.firestoreDatabaseId);
-      const docRef = db.collection('materials').doc(req.params.id);
+      const docRef = db.collection('materials').doc(materialId);
       const snap = await docRef.get();
 
       const material: MaterialRecord | null = snap.exists

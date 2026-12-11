@@ -1,0 +1,77 @@
+name: Bug Report
+description: Report a crash, upload failure, PDF viewing issue, or permission bug in Diploma Study Hub.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue in **Diploma Study Hub**. Please provide clear details so we can reproduce and fix it quickly.
+
+  - type: dropdown
+    id: role
+    attributes:
+      label: User Role
+      description: Which role were you signed in as when the bug happened?
+      options:
+        - Student
+        - Staff
+        - Super Admin
+        - Not signed in / Login screen
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: App Version / Release Tag
+      description: Example: v1.2.0 or test-20261210-12
+      placeholder: v1.0.0
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Android Device & OS Version
+      description: Example: Redmi Note 12, Android 14
+      placeholder: Device model and Android version
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clearly describe the bug or unexpected behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: List the exact steps to trigger this issue.
+      placeholder: |
+        1. Open Diploma Study Hub as Staff
+        2. Tap Upload tab and pick a PDF
+        3. Tap Submit
+        4. Observe error...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: false
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or Logs
+      description: Drag & drop screenshots or paste any error messages shown in the app.
+    validations:
+      required: false

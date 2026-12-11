@@ -42,9 +42,17 @@ import com.diplomastudyhub.core.theme.ThemePreference
 import com.diplomastudyhub.core.ui.BrandedLoadingView
 import com.diplomastudyhub.core.ui.BrandedSplashScreen
 import com.diplomastudyhub.core.ui.ErrorRetryCard
+import com.diplomastudyhub.core.util.UiState
 import com.diplomastudyhub.notifications.NotificationCenterScreen
+import com.diplomastudyhub.notifications.sortByNewlyUpdated
+import com.diplomastudyhub.notifications.updateMarkerKey
 import com.diplomastudyhub.pdf.SecurePdfViewerScreen
+import com.diplomastudyhub.security.AppIntegrityGuard
+import com.diplomastudyhub.security.AppIntegrityResult
+import com.diplomastudyhub.security.MaintenanceModeScreen
+import com.diplomastudyhub.security.MandatorySecurityUpdateScreen
 import com.diplomastudyhub.security.RoleGuard
+import com.diplomastudyhub.security.TamperBlockedScreen
 import com.diplomastudyhub.staff.StaffDashboardScreen
 import com.diplomastudyhub.staff.StaffViewModel
 import com.diplomastudyhub.student.StudentShell
@@ -118,10 +126,16 @@ fun DiplomaStudyHubApp(container: AppContainer) {
         }
     }
 
+    val integrityResult = remember(context) { AppIntegrityGuard.verifyRuntimeIntegrity(context) }
+
     DiplomaStudyHubTheme(
         themePreference = themePreference,
         accentPalette = accentPalette,
     ) {
+        if (integrityResult is AppIntegrityResult.Tampered) {
+            TamperBlockedScreen(reason = integrityResult.reason)
+            return@DiplomaStudyHubTheme
+        }
         Crossfade(
             targetState = showSplash,
             animationSpec = tween(durationMillis = 320),
@@ -339,6 +353,31 @@ private fun AuthenticatedWorkspace(
         else -> null
     }
 
+    // Emergency production hold (Maintenance Mode): immediately pauses Students & Staff
+    // while keeping Super Admin unblocked to diagnose, fix, or roll back.
+    if (appConfig.maintenanceMode && profile.parsedRole != UserRole.SUPER_ADMIN) {
+        MaintenanceModeScreen(
+            onCheckForUpdates = manualUpdateCheck,
+            onSignOut = handleSignOut,
+        )
+        return
+    }
+
+    // Hard mandatory security update lockout: blocks Students & Staff on older builds
+    // whenever Super Admin raises minAppVersionCode above the installed versionCode.
+    // Normal updates keep minAppVersionCode <= BuildConfig.VERSION_CODE and remain optional.
+    if (appConfig.minAppVersionCode > BuildConfig.VERSION_CODE && profile.parsedRole != UserRole.SUPER_ADMIN) {
+        MandatorySecurityUpdateScreen(
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            requiredVersionCode = appConfig.minAppVersionCode,
+            hasUpdateReady = availableUpdateRelease != null,
+            onUpdateNow = appUpdateViewModel::reopenPopup,
+            onCheckAgain = manualUpdateCheck,
+            onSignOut = handleSignOut,
+        )
+        return
+    }
+
     // First-login onboarding strictly for Students only (Staff & Super Admin go straight to their own portals)
     if (profile.parsedRole == UserRole.STUDENT && !profile.onboardingCompleted) {
         val states by studentViewModel.states.collectAsStateWithLifecycle()
@@ -444,7 +483,55 @@ private fun AuthenticatedWorkspace(
         navigateToPortal(ActivePortal.PDF_VIEWER)
     }
 
+    val publishedMaterialsState by studentViewModel.publishedMaterialsState.collectAsStateWithLifecycle()
+    val allNotifications by studentViewModel.notifications.collectAsStateWithLifecycle()
+    val readDocKeys by remember(authoritativeUid) {
+        container.preferencesDataStore.readDocumentUpdateKeysFlow(authoritativeUid)
+    }.collectAsStateWithLifecycle(initialValue = emptySet())
+    val readNotificationIds by remember(authoritativeUid) {
+        container.preferencesDataStore.readNotificationIdsFlow(authoritativeUid)
+    }.collectAsStateWithLifecycle(initialValue = emptySet())
+
+    val newlyUpdatedMaterials = remember(publishedMaterialsState, profile) {
+        val raw = (publishedMaterialsState as? UiState.Success)?.data.orEmpty()
+        raw.filter { RoleGuard.canReadMaterial(profile, it) }.sortByNewlyUpdated(limit = 30)
+    }
+    val unreadDocsCount = remember(newlyUpdatedMaterials, readDocKeys) {
+        newlyUpdatedMaterials.count { it.updateMarkerKey() !in readDocKeys }
+    }
+    val unreadNotifCount = remember(allNotifications, readNotificationIds) {
+        allNotifications.count { it.id !in readNotificationIds }
+    }
+    val unreadUpdatesCount = unreadDocsCount + unreadNotifCount
+
+    val markDocumentRead: (com.diplomastudyhub.core.model.StudyMaterial) -> Unit = { mat ->
+        scope.launch {
+            container.preferencesDataStore.markDocumentUpdateRead(
+                uid = authoritativeUid,
+                docUpdateKey = mat.updateMarkerKey(),
+            )
+        }
+    }
+    val markNotificationRead: (com.diplomastudyhub.core.model.AppNotification) -> Unit = { notif ->
+        scope.launch {
+            container.preferencesDataStore.markNotificationRead(
+                uid = authoritativeUid,
+                notificationId = notif.id,
+            )
+        }
+    }
+    val markAllUpdatesRead: () -> Unit = {
+        scope.launch {
+            container.preferencesDataStore.markAllUpdatesRead(
+                uid = authoritativeUid,
+                docUpdateKeys = newlyUpdatedMaterials.map { it.updateMarkerKey() },
+                notificationIds = allNotifications.map { it.id },
+            )
+        }
+    }
+
     val openMaterialDocument: (com.diplomastudyhub.core.model.StudyMaterial) -> Unit = { mat ->
+        markDocumentRead(mat)
         activePdfId = mat.id
         activePdfTitle = mat.title
         activeDocumentFileName = mat.fileName
@@ -507,10 +594,16 @@ private fun AuthenticatedWorkspace(
         }
 
         ActivePortal.NOTIFICATIONS -> {
-            val notifications by studentViewModel.notifications.collectAsStateWithLifecycle()
             NotificationCenterScreen(
-                notifications = notifications,
+                notifications = allNotifications,
+                newlyUpdatedMaterials = newlyUpdatedMaterials,
+                readDocKeys = readDocKeys,
+                readNotificationIds = readNotificationIds,
                 onOpenMaterial = openPdf,
+                onOpenMaterialDocument = openMaterialDocument,
+                onMarkDocumentRead = markDocumentRead,
+                onMarkNotificationRead = markNotificationRead,
+                onMarkAllRead = markAllUpdatesRead,
                 onBack = popPortal,
             )
         }
@@ -546,6 +639,13 @@ private fun AuthenticatedWorkspace(
                     accentPalette = accentPalette,
                     onThemeChange = onThemeChange,
                     onAccentPaletteChange = onAccentPaletteChange,
+                    githubRepoSlug = effectiveGithubRepo,
+                    newlyUpdatedMaterials = newlyUpdatedMaterials,
+                    readDocKeys = readDocKeys,
+                    unreadUpdatesCount = unreadUpdatesCount,
+                    onOpenNotifications = { navigateToPortal(ActivePortal.NOTIFICATIONS) },
+                    onMarkDocumentRead = markDocumentRead,
+                    onMarkAllUpdatesRead = markAllUpdatesRead,
                 )
             }
         }
@@ -595,6 +695,13 @@ private fun AuthenticatedWorkspace(
                     onThemeChange = onThemeChange,
                     onAccentPaletteChange = onAccentPaletteChange,
                     onSignOut = handleSignOut,
+                    githubRepoSlug = effectiveGithubRepo,
+                    newlyUpdatedMaterials = newlyUpdatedMaterials,
+                    readDocKeys = readDocKeys,
+                    unreadUpdatesCount = unreadUpdatesCount,
+                    onOpenNotifications = { navigateToPortal(ActivePortal.NOTIFICATIONS) },
+                    onMarkDocumentRead = markDocumentRead,
+                    onMarkAllUpdatesRead = markAllUpdatesRead,
                 )
             }
         }
@@ -622,6 +729,12 @@ private fun AuthenticatedWorkspace(
                     if (RoleGuard.canAccessAdminDashboard(profile)) navigateToPortal(ActivePortal.ADMIN)
                 },
                 onSignOut = handleSignOut,
+                githubRepoSlug = effectiveGithubRepo,
+                newlyUpdatedMaterials = newlyUpdatedMaterials,
+                readDocKeys = readDocKeys,
+                unreadUpdatesCount = unreadUpdatesCount,
+                onMarkDocumentRead = markDocumentRead,
+                onMarkAllUpdatesRead = markAllUpdatesRead,
             )
         }
     }

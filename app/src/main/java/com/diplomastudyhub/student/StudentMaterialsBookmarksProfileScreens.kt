@@ -89,6 +89,7 @@ import com.diplomastudyhub.core.ui.GlassSurfaceCard
 import com.diplomastudyhub.core.ui.GradientButton
 import com.diplomastudyhub.core.ui.GradientHeroCard
 import com.diplomastudyhub.core.ui.PaletteSwatchChip
+import com.diplomastudyhub.core.ui.ReferFriendsCard
 import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ScopePill
 import com.diplomastudyhub.core.ui.SkeletonMaterialList
@@ -688,6 +689,9 @@ fun StudentProfileScreen(
         ) -> Unit
     )? = null,
     semesters: List<SemesterEntity> = emptyList(),
+    githubRepoSlug: String = BuildConfig.GITHUB_RELEASES_REPO,
+    onOpenReferFriends: () -> Unit = {},
+    onShareFeedback: (String) -> Unit = {},
 ) {
     val branchOptions = remember(branches) {
         if (branches.isNotEmpty()) branches.map { it.id to "${it.shortCode} — ${it.name}" }
@@ -924,6 +928,17 @@ fun StudentProfileScreen(
                     }
                 }
             }
+
+            // Refer to Friends Card
+            ReferFriendsCard(
+                user = user,
+                githubRepoSlug = githubRepoSlug,
+                branchLabel = courseName.ifBlank {
+                    branches.firstOrNull { it.id == branchId }?.name.orEmpty()
+                },
+                onOpenFullSheet = onOpenReferFriends,
+                onFeedback = onShareFeedback,
+            )
 
             // Theme & Color Palette Customizer + App Actions
             GlassSurfaceCard(shape = RoundedCornerShape(18.dp), contentPadding = 16.dp) {

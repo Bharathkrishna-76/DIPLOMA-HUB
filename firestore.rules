@@ -395,7 +395,7 @@ service cloud.firestore {
                'githubRepo', 'updatedBy', 'updatedAt'
              ]) &&
              data.maintenanceMode is bool &&
-             data.minAppVersionCode is int && data.minAppVersionCode >= 1 && data.minAppVersionCode <= 999999 &&
+             data.minAppVersionCode is int && data.minAppVersionCode >= 1 && data.minAppVersionCode <= 2147483647 &&
              data.maxUploadSizeMb is int && data.maxUploadSizeMb >= 1 && data.maxUploadSizeMb <= 100 &&
              data.backendBaseUrl is string && data.backendBaseUrl.size() <= 300 &&
              data.announcementsEnabled is bool &&

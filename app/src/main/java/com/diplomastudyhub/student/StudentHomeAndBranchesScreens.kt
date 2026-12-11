@@ -30,12 +30,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Engineering
 import androidx.compose.material.icons.filled.LocalFireDepartment
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FilterChip
@@ -83,6 +83,7 @@ import com.diplomastudyhub.core.ui.ErrorRetryCard
 import com.diplomastudyhub.core.ui.GlassSurfaceCard
 import com.diplomastudyhub.core.ui.GradientButton
 import com.diplomastudyhub.core.ui.GradientHeroCard
+import com.diplomastudyhub.core.ui.ReferFriendsCard
 import com.diplomastudyhub.core.ui.ResponsiveCardGrid
 import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ResponsiveWidthTier
@@ -92,8 +93,10 @@ import com.diplomastudyhub.core.util.IndiaAcademicCatalogSeed
 import com.diplomastudyhub.core.util.UiState
 import com.diplomastudyhub.data.local.ReadingProgressEntry
 import com.diplomastudyhub.data.local.StudyInsights
+import com.diplomastudyhub.notifications.NewlyUpdatedDocumentsCard
 import com.diplomastudyhub.updater.GitHubReleaseInfo
 import com.diplomastudyhub.updater.HomeUpdateAvailableCard
+import com.example.BuildConfig
 import com.example.R
 
 @Composable
@@ -127,6 +130,14 @@ fun StudentHomeScreen(
     onResumeReading: (ReadingProgressEntry) -> Unit = {},
     onFocusSessionCompleted: (Int) -> Unit = {},
     onSelectCategoryCode: (String) -> Unit = {},
+    githubRepoSlug: String = BuildConfig.GITHUB_RELEASES_REPO,
+    onOpenReferFriends: () -> Unit = {},
+    onShareFeedback: (String) -> Unit = {},
+    newlyUpdatedMaterials: List<StudyMaterial> = emptyList(),
+    readDocKeys: Set<String> = emptySet(),
+    unreadUpdatesCount: Int = 0,
+    onMarkDocumentRead: (StudyMaterial) -> Unit = {},
+    onMarkAllUpdatesRead: () -> Unit = {},
 ) {
     val gradients = LocalDesignGradients.current
 
@@ -191,7 +202,7 @@ fun StudentHomeScreen(
             Quad("Notes", "$notesCount Docs", Icons.Filled.Description, gradients.bentoNotes to MaterialCategory.NOTES),
             Quad("Exam Papers", "$papersCount Docs", Icons.Filled.Quiz, gradients.bentoPapers to MaterialCategory.PREVIOUS_PAPER),
             Quad("Lab Manuals", "$labsCount Docs", Icons.Filled.Science, gradients.bentoLabs to MaterialCategory.LAB_MANUAL),
-            Quad("Model Papers", "$modelCount Docs", Icons.Filled.MenuBook, gradients.bentoSyllabus to MaterialCategory.MODEL_PAPER),
+            Quad("Model Papers", "$modelCount Docs", Icons.AutoMirrored.Filled.MenuBook, gradients.bentoSyllabus to MaterialCategory.MODEL_PAPER),
         )
     }
 
@@ -245,6 +256,23 @@ fun StudentHomeScreen(
                                 shape = CircleShape,
                             ) {
                                 IconButton(
+                                    onClick = onOpenReferFriends,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("home_refer_friends_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Share,
+                                        contentDescription = stringResource(R.string.cd_refer_friends),
+                                        tint = Color.White,
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = Color.White.copy(alpha = 0.18f),
+                                shape = CircleShape,
+                            ) {
+                                IconButton(
                                     onClick = onOpenNotifications,
                                     modifier = Modifier
                                         .size(48.dp)
@@ -252,8 +280,8 @@ fun StudentHomeScreen(
                                 ) {
                                     BadgedBox(
                                         badge = {
-                                            if (notifications.isNotEmpty()) {
-                                                Badge { Text("${notifications.size.coerceAtMost(9)}") }
+                                            if (unreadUpdatesCount > 0) {
+                                                Badge { Text(if (unreadUpdatesCount > 99) "99+" else "$unreadUpdatesCount") }
                                             }
                                         }
                                     ) {
@@ -586,6 +614,20 @@ fun StudentHomeScreen(
                 }
             }
 
+            // 6b. Newly Updated Documents in Main List (with NEW badge & Mark Read)
+            if (newlyUpdatedMaterials.isNotEmpty() || allMaterials.isNotEmpty()) {
+                item(key = "home_newly_updated_docs") {
+                    NewlyUpdatedDocumentsCard(
+                        materials = newlyUpdatedMaterials.ifEmpty { allMaterials },
+                        readDocKeys = readDocKeys,
+                        onOpenDocument = onOpenMaterialPdf,
+                        onMarkDocumentRead = onMarkDocumentRead,
+                        onMarkAllRead = onMarkAllUpdatesRead,
+                        onViewAllUpdates = onOpenNotifications,
+                    )
+                }
+            }
+
             // 7. Recent Materials
             item {
                 SectionHeader(
@@ -619,6 +661,17 @@ fun StudentHomeScreen(
                         }
                     }
                 }
+            }
+
+            // 8. Refer to Friends Invite Card
+            item(key = "home_refer_friends") {
+                ReferFriendsCard(
+                    user = user,
+                    githubRepoSlug = githubRepoSlug,
+                    branchLabel = activeBranchLabel,
+                    onOpenFullSheet = onOpenReferFriends,
+                    onFeedback = onShareFeedback,
+                )
             }
         }
     }
