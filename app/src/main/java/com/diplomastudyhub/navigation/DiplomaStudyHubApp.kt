@@ -30,10 +30,12 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.diplomastudyhub.admin.AdminDashboardScreen
 import com.diplomastudyhub.admin.AdminViewModel
 import com.diplomastudyhub.authentication.AccountSuspendedScreen
+import com.diplomastudyhub.authentication.ActivationPausedScreen
 import com.diplomastudyhub.authentication.AuthScreen
 import com.diplomastudyhub.authentication.OnboardingScreen
 import com.diplomastudyhub.authentication.authStateFlow
 import com.diplomastudyhub.authentication.signOutUser
+import com.diplomastudyhub.data.repository.NewUserActivationPausedException
 import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.model.UserRole
 import com.diplomastudyhub.core.theme.AccentPalette
@@ -206,16 +208,22 @@ private fun AuthenticatedWorkspace(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var registrationError by remember { mutableStateOf<String?>(null) }
+    var activationPausedEmail by remember { mutableStateOf<String?>(null) }
     var registrationAttempt by remember { mutableStateOf(0) }
     var profileReady by remember { mutableStateOf(false) }
 
     LaunchedEffect(firebaseUser.uid, registrationAttempt) {
         registrationError = null
+        activationPausedEmail = null
         val result = container.userRepository.ensureUserProfile(firebaseUser)
         result.onSuccess {
             profileReady = true
         }.onFailure { err ->
-            registrationError = err.message ?: "Unable to load your Diploma Study Hub profile."
+            if (err is NewUserActivationPausedException) {
+                activationPausedEmail = firebaseUser.email.orEmpty()
+            } else {
+                registrationError = err.message ?: "Unable to load your Diploma Study Hub profile."
+            }
         }
     }
 
@@ -236,6 +244,36 @@ private fun AuthenticatedWorkspace(
 
     val handleSignOut: () -> Unit = {
         signOutUser(credentialManager = credentialManager, scope = scope)
+    }
+
+    val isBootstrappedAdmin = firebaseUser.email
+        ?.trim()
+        ?.equals(RoleGuard.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true
+    val isKnownSuperAdmin = isBootstrappedAdmin || userProfile?.parsedRole == UserRole.SUPER_ADMIN
+
+    if (appConfig.maintenanceMode && !isKnownSuperAdmin) {
+        val effectiveRepoForMaint = appConfig.githubRepo.trim().ifBlank { BuildConfig.GITHUB_RELEASES_REPO }
+        MaintenanceModeScreen(
+            onCheckForUpdates = {
+                appUpdateViewModel.checkForUpdates(
+                    repoSlug = effectiveRepoForMaint,
+                    minRequiredVersionCode = appConfig.minAppVersionCode,
+                    manualTrigger = true,
+                    channel = UpdateChannel.STABLE,
+                )
+            },
+            onSignOut = handleSignOut,
+        )
+        return
+    }
+
+    if (activationPausedEmail != null) {
+        ActivationPausedScreen(
+            email = activationPausedEmail!!,
+            onRetry = { registrationAttempt++ },
+            onSignOut = handleSignOut,
+        )
+        return
     }
 
     if (registrationError != null) {
@@ -393,7 +431,7 @@ private fun AuthenticatedWorkspace(
             states = states,
             boards = boards,
             colleges = colleges,
-            branches = branches,
+            branches = RoleGuard.allowedBranchesForStudent(profile, branches),
             semesters = semesters,
             isSaving = isSaving,
             errorMessage = msg,
@@ -646,6 +684,7 @@ private fun AuthenticatedWorkspace(
                     onOpenNotifications = { navigateToPortal(ActivePortal.NOTIFICATIONS) },
                     onMarkDocumentRead = markDocumentRead,
                     onMarkAllUpdatesRead = markAllUpdatesRead,
+                    shareInviteEnabled = appConfig.shareInviteEnabled,
                 )
             }
         }
@@ -735,6 +774,7 @@ private fun AuthenticatedWorkspace(
                 unreadUpdatesCount = unreadUpdatesCount,
                 onMarkDocumentRead = markDocumentRead,
                 onMarkAllUpdatesRead = markAllUpdatesRead,
+                shareInviteEnabled = appConfig.shareInviteEnabled,
             )
         }
     }

@@ -3,76 +3,56 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Terms of Service — Diploma Study Hub</title>
-  <meta name="description" content="Terms of Service for students, staff, and administrators using Diploma Study Hub." />
+  <title>Terms of Use — Diploma Study Hub</title>
+  <meta name="description" content="Simple terms of use for Diploma Study Hub." />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="hero hero-compact">
-    <nav class="nav container">
+    <div class="hero-grid-pattern" aria-hidden="true"></div>
+    <nav class="nav container" aria-label="Main">
       <a class="brand" href="index.html">
         <span class="brand-mark">DSH</span>
         <span class="brand-name">Diploma Study Hub</span>
       </a>
-      <div class="nav-links">
-        <a href="index.html">Home</a>
-        <a href="changelog.html">Changelog</a>
-        <a href="status.html">Status</a>
-        <a href="privacy.html">Privacy</a>
-        <a href="terms.html" class="active">Terms</a>
-      </div>
+      <a class="btn btn-secondary btn-sm" href="index.html">Back to App</a>
     </nav>
     <div class="hero-body container">
-      <p class="eyebrow">Academic Usage &amp; Platform Rules</p>
-      <h1>Terms of Service</h1>
-      <p class="lead">Guidelines governing fair academic use, study material uploads, and role-based moderation.</p>
+      <h1>Terms of Use</h1>
+      <p class="lead">Simple guidelines for fair academic learning with Diploma Study Hub.</p>
     </div>
   </header>
 
   <main class="section container">
-    <article class="card">
-      <h3>1. Academic &amp; Non-Commercial Use</h3>
-      <p>Diploma Study Hub is built solely to help polytechnic and diploma students access verified study notes, question papers, lab manuals, and assignments. You agree to use materials only for personal academic learning and not for unauthorized commercial resale or bulk scraping.</p>
+    <article class="card reveal">
+      <h3>1. Personal Educational Use</h3>
+      <p>Diploma Study Hub is created to help diploma students study and prepare for exams. Please use the notes, papers, and guides for personal learning only.</p>
     </article>
 
-    <article class="card">
-      <h3>2. Protected In-App Reading &amp; Copyright Respect</h3>
-      <p>Published PDFs are provided for authenticated in-app reading. Bypassing access controls, extracting private backend URLs, or redistributing copyrighted faculty materials without permission is prohibited.</p>
+    <article class="card reveal" style="--delay: 80ms;">
+      <h3>2. Respect Study Materials</h3>
+      <p>Do not resell, scrape, or misuse educational content made available in the app.</p>
     </article>
 
-    <article class="card">
-      <h3>3. Staff &amp; Faculty Upload Responsibilities</h3>
-      <ul>
-        <li>Staff members may only upload PDF materials within their authorized State, Board, College, and Branch scope.</li>
-        <li>Uploaded documents must be accurate, legible, free of malware, and either faculty-authored or permitted for educational sharing.</li>
-        <li>All staff uploads require Super Admin review and approval before becoming visible to students.</li>
-      </ul>
-    </article>
-
-    <article class="card">
-      <h3>4. Account Suspension &amp; Moderation</h3>
-      <p>Super Admins reserve the right to reject inaccurate submissions, remove infringing materials, or disable accounts that violate academic integrity, abuse backend APIs, or attempt unauthorized privilege escalation. All administrative actions are recorded in immutable audit logs.</p>
-    </article>
-
-    <article class="card">
-      <h3>5. Copyright Takedown &amp; Support</h3>
-      <p>If you believe any hosted educational material infringes your copyright or contains errors, contact <a href="mailto:echo.cloud76@gmail.com">echo.cloud76@gmail.com</a> with the material title, subject, and details for prompt review and removal.</p>
+    <article class="card reveal" style="--delay: 160ms;">
+      <h3>3. Fair Community Conduct</h3>
+      <p>Accounts must be used responsibly for learning. Misuse of the app may result in restricted access to keep the experience safe for all students.</p>
     </article>
   </main>
 
   <footer class="footer">
     <div class="container footer-inner">
-      <p>&copy; <span id="year"></span> Diploma Study Hub.</p>
+      <p>&copy; <span id="year"></span> Diploma Study Hub</p>
       <div class="footer-links">
-        <a href="index.html">Home</a>
-        <a href="changelog.html">Changelog</a>
-        <a href="status.html">Status</a>
         <a href="privacy.html">Privacy</a>
-        <a href="delete-account.html">Delete Account</a>
-        <a href="mailto:echo.cloud76@gmail.com">Contact</a>
+        <a href="terms.html">Terms</a>
       </div>
     </div>
   </footer>
-  <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
+  <script src="site.js"></script>
+  <script>
+    document.getElementById('year').textContent = new Date().getFullYear();
+    if (window.DSH && window.DSH.initRevealAnimations) window.DSH.initRevealAnimations();
+  </script>
 </body>
 </html>

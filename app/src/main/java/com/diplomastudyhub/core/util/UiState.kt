@@ -48,4 +48,58 @@ object FormatUtils {
             .take(64)
         return if (cleaned.isNotEmpty()) cleaned else "item_${System.currentTimeMillis()}"
     }
+
+    /**
+     * Splits a filename into `(baseName, extensionWithDot)` so users can rename documents cleanly
+     * without accidentally removing or breaking the file extension (e.g. `.pdf`, `.docx`).
+     */
+    fun splitFileName(rawFileName: String): Pair<String, String> {
+        val trimmed = rawFileName.trim().substringAfterLast('/').substringAfterLast('\\')
+        if (trimmed.isEmpty()) return "document" to ".pdf"
+        val lastDot = trimmed.lastIndexOf('.')
+        if (lastDot <= 0 || lastDot == trimmed.lastIndex) {
+            return trimmed to ".pdf"
+        }
+        val base = trimmed.substring(0, lastDot).trim()
+        val ext = trimmed.substring(lastDot).trim().lowercase(Locale.US)
+        val safeExt = if (ext.matches(Regex("^\\.[a-z0-9]{1,8}$"))) ext else ".pdf"
+        return (base.ifBlank { "document" }) to safeExt
+    }
+
+    /**
+     * Builds a sanitized, human-readable filename preserving the original file extension.
+     */
+    fun buildCleanFileName(customBaseName: String, originalFileName: String): String {
+        val (origBase, ext) = splitFileName(originalFileName)
+        var candidate = customBaseName.trim()
+        if (candidate.lowercase(Locale.US).endsWith(ext)) {
+            candidate = candidate.dropLast(ext.length).trim()
+        }
+        val sanitized = candidate
+            .replace(Regex("[/\\\\:*?\"<>|\\p{Cntrl}]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim('.', ' ')
+            .take(240 - ext.length)
+        val finalBase = sanitized.ifBlank { origBase }
+        return "$finalBase$ext"
+    }
+
+    /**
+     * Converts a raw attached filename (e.g. `unit_1-thermodynamics_notes.pdf`) into a clean
+     * suggested title (`Unit 1 Thermodynamics Notes`) for easy editing.
+     */
+    fun suggestReadableTitle(rawFileName: String): String {
+        val (base, _) = splitFileName(rawFileName)
+        return base
+            .replace(Regex("[_\\-]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .split(' ')
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { word ->
+                if (word.length <= 3 && word.all { it.isUpperCase() || it.isDigit() }) word
+                else word.replaceFirstChar { ch -> ch.titlecase(Locale.getDefault()) }
+            }
+            .take(180)
+    }
 }

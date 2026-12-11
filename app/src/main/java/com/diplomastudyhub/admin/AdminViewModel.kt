@@ -18,10 +18,13 @@ import com.diplomastudyhub.core.model.StaffInvite
 import com.diplomastudyhub.core.model.StaffInviteStatus
 import com.diplomastudyhub.core.model.StateEntity
 import com.diplomastudyhub.core.model.StateType
+import com.diplomastudyhub.core.model.StudentInvite
 import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.SubjectEntity
 import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.model.UserRole
+import com.diplomastudyhub.core.util.CatalogSyncResolver
+import com.diplomastudyhub.core.util.FormatUtils
 import com.diplomastudyhub.data.remote.AdminDriveStatusResponse
 import com.diplomastudyhub.data.remote.BackendNetworkClient
 import com.diplomastudyhub.data.remote.CreateStaffRequest
@@ -34,12 +37,14 @@ import com.diplomastudyhub.security.GmailValidationResult
 import com.diplomastudyhub.security.GmailVerifier
 import com.diplomastudyhub.security.unwrapFirestoreErrorOrThrowCancellation
 import com.diplomastudyhub.updater.GitHubReleaseUpdater
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -49,22 +54,13 @@ data class AdminOverviewStats(
     val totalStaff: Int = 0,
     val activeStaff: Int = 0,
     val pendingStaffInvites: Int = 0,
+    val pendingStudentInvites: Int = 0,
     val totalColleges: Int = 0,
     val totalBranches: Int = 0,
     val totalMaterials: Int = 0,
     val pendingUploads: Int = 0,
     val publishedMaterials: Int = 0,
     val recentMaterials: List<StudyMaterial> = emptyList(),
-)
-
-data class AutoSetupState(
-    val isRunning: Boolean = false,
-    val completed: Boolean = false,
-    val cloudStorageReady: Boolean = true,
-    val catalogReady: Boolean = false,
-    val itemsProvisioned: Int = 0,
-    val summary: String = "Checking automatic setup...",
-    val errorMessage: String? = null,
 )
 
 sealed interface StaffGmailVerificationState {
@@ -86,6 +82,7 @@ sealed interface StaffGmailVerificationState {
     ) : StaffGmailVerificationState
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AdminViewModel(
     private val userRepository: UserRepository,
     private val catalogRepository: AcademicCatalogRepository,
@@ -107,102 +104,26 @@ class AdminViewModel(
     private val _driveStatus = MutableStateFlow<AdminDriveStatusResponse?>(null)
     val driveStatus: StateFlow<AdminDriveStatusResponse?> = _driveStatus.asStateFlow()
 
-    private val _autoSetupState = MutableStateFlow(AutoSetupState(isRunning = true))
-    val autoSetupState: StateFlow<AutoSetupState> = _autoSetupState.asStateFlow()
+    private val retryTrigger = MutableStateFlow(0)
 
     init {
-        // Automatic zero-click setup on Super Admin launch:
-        // 1. Clean any legacy seeded colleges
-        // 2. Auto-configure Built-in Cloud Storage (appConfig/global)
-        // 3. Auto-seed starter Branches, Semesters, Subjects, and Categories if missing
-        // 4. Verify live storage status
-        runAutoSetupInternal(manualTrigger = false)
-    }
-
-    fun runAutoSetupNow() {
-        runAutoSetupInternal(manualTrigger = true)
-    }
-
-    private fun runAutoSetupInternal(manualTrigger: Boolean) {
+        // Lightweight config & storage status check only — NEVER auto-seeds or restores branches/subjects.
         viewModelScope.launch {
-            if (manualTrigger) _isBusy.value = true
-            _autoSetupState.value = _autoSetupState.value.copy(
-                isRunning = true,
-                errorMessage = null,
-                summary = "Running automatic cloud & catalog setup...",
-            )
-            try {
-                runCatching { catalogRepository.purgeLegacySeededColleges() }
-
+            runCatching {
                 val configPair = staffAdminRepository.ensureAutoAppConfig().getOrNull()
                 if (configPair != null) {
                     onBackendUrlUpdated(configPair.first.backendBaseUrl.trim())
                 }
-
-                val catalogRes = catalogRepository.ensureStarterCatalogAutoSetup().getOrNull()
-                val addedCount = catalogRes?.totalAdded ?: 0
-
                 val storageStatus = backendClient.fetchAdminDriveStatus().getOrNull()
                 if (storageStatus != null) {
                     _driveStatus.value = storageStatus
                 }
-
-                val configRepaired = configPair?.second == true
-                if (configRepaired || addedCount > 0) {
-                    runCatching {
-                        staffAdminRepository.appendAuditLog(
-                            actorRole = UserRole.SUPER_ADMIN,
-                            action = "AUTO_SETUP_COMPLETED",
-                            targetType = "platform",
-                            targetId = "global",
-                            summary = "Auto-setup completed: cloudStorage=READY, catalogItemsAdded=$addedCount",
-                        )
-                    }
-                }
-
-                val storageMode = if (backendClient.isAppsScriptConfigured()) {
-                    "Personal Google Drive"
-                } else {
-                    "Built-in Cloud Storage"
-                }
-                val summaryMsg = when {
-                    addedCount > 0 ->
-                        "Auto-setup complete: $storageMode ready & seeded $addedCount starter catalog items."
-                    configRepaired ->
-                        "Auto-setup complete: $storageMode auto-configured and ready."
-                    else ->
-                        "$storageMode, branches, semesters, subjects & categories are all ready."
-                }
-                _autoSetupState.value = AutoSetupState(
-                    isRunning = false,
-                    completed = true,
-                    cloudStorageReady = storageStatus?.connected ?: true,
-                    catalogReady = true,
-                    itemsProvisioned = addedCount,
-                    summary = summaryMsg,
-                    errorMessage = null,
-                )
-                if (manualTrigger) {
-                    _isMessageError.value = false
-                    _message.value = summaryMsg
-                }
-            } catch (e: Exception) {
-                val err = e.message ?: "Automatic setup paused. Tap Re-run Auto-Setup to retry."
-                Log.w(TAG, "Auto-setup warning: $err")
-                _autoSetupState.value = _autoSetupState.value.copy(
-                    isRunning = false,
-                    completed = false,
-                    errorMessage = err,
-                    summary = err,
-                )
-                if (manualTrigger) {
-                    _isMessageError.value = true
-                    _message.value = err
-                }
-            } finally {
-                if (manualTrigger) _isBusy.value = false
             }
         }
+    }
+
+    fun refreshCatalog() {
+        retryTrigger.value = retryTrigger.value + 1
     }
 
     fun switchToBuiltInCloudAuto() {
@@ -218,6 +139,8 @@ class AdminViewModel(
                 driveConnected = true,
                 driveRootFolderName = com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER,
                 githubRepo = current.githubRepo,
+                shareInviteEnabled = current.shareInviteEnabled,
+                allowNewUserSignup = current.allowNewUserSignup,
             ).getOrThrow()
             onBackendUrlUpdated("")
             val status = backendClient.fetchAdminDriveStatus().getOrNull()
@@ -231,56 +154,113 @@ class AdminViewModel(
     val gmailVerificationState: StateFlow<StaffGmailVerificationState> =
         _gmailVerificationState.asStateFlow()
 
-    val users: StateFlow<List<UserProfile>> = userRepository.observeAllUsers()
-        .catch { e -> Log.w(TAG, "Users err: ${e.unwrapFirestoreErrorOrThrowCancellation().message}"); emit(emptyList()) }
+    private val _studentGmailVerificationState =
+        MutableStateFlow<StaffGmailVerificationState>(StaffGmailVerificationState.Idle)
+    val studentGmailVerificationState: StateFlow<StaffGmailVerificationState> =
+        _studentGmailVerificationState.asStateFlow()
+
+    val users: StateFlow<List<UserProfile>> = retryTrigger
+        .flatMapLatest {
+            userRepository.observeAllUsers()
+                .catch { e -> Log.w(TAG, "Users err: ${e.unwrapFirestoreErrorOrThrowCancellation().message}"); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val states: StateFlow<List<StateEntity>> = catalogRepository.observeActiveStates()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    val states: StateFlow<List<StateEntity>> = retryTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveStates()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val boards: StateFlow<List<BoardEntity>> = catalogRepository.observeActiveBoards()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    val boards: StateFlow<List<BoardEntity>> = retryTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveBoards()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val colleges: StateFlow<List<CollegeEntity>> = catalogRepository.observeActiveColleges()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    val colleges: StateFlow<List<CollegeEntity>> = retryTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveColleges()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val branches: StateFlow<List<BranchEntity>> = catalogRepository.observeActiveBranches()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    val branches: StateFlow<List<BranchEntity>> = retryTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveBranches()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val semesters: StateFlow<List<SemesterEntity>> = catalogRepository.observeActiveSemesters()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    val semesters: StateFlow<List<SemesterEntity>> = retryTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveSemesters()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val subjects: StateFlow<List<SubjectEntity>> = catalogRepository.observeActiveSubjects()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    val subjects: StateFlow<List<SubjectEntity>> = retryTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveSubjects()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val categories: StateFlow<List<CategoryEntity>> = catalogRepository.observeActiveCategories()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    val categories: StateFlow<List<CategoryEntity>> = retryTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveCategories()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val materials: StateFlow<List<StudyMaterial>> = materialRepository.observeAllMaterialsForAdmin()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    private val rawMaterials: StateFlow<List<StudyMaterial>> = retryTrigger
+        .flatMapLatest {
+            materialRepository.observeAllMaterialsForAdmin()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val staffAssignments: StateFlow<List<StaffAssignment>> = staffAdminRepository.observeAllStaffAssignments()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    val materials: StateFlow<List<StudyMaterial>> = combine(
+        rawMaterials, branches, subjects
+    ) { mats, currentBranches, currentSubjects ->
+        CatalogSyncResolver.applyLiveCatalogNames(mats, currentBranches, currentSubjects)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val staffAssignments: StateFlow<List<StaffAssignment>> = retryTrigger
+        .flatMapLatest {
+            staffAdminRepository.observeAllStaffAssignments()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val staffInvites: StateFlow<List<StaffInvite>> = staffAdminRepository.observeAllStaffInvites()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    val staffInvites: StateFlow<List<StaffInvite>> = retryTrigger
+        .flatMapLatest {
+            staffAdminRepository.observeAllStaffInvites()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val notifications: StateFlow<List<AppNotification>> = staffAdminRepository.observeActiveNotifications()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    val studentInvites: StateFlow<List<StudentInvite>> = retryTrigger
+        .flatMapLatest {
+            staffAdminRepository.observeAllStudentInvites()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val auditLogs: StateFlow<List<AuditLogEntry>> = staffAdminRepository.observeAuditLogs()
-        .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+    val notifications: StateFlow<List<AppNotification>> = retryTrigger
+        .flatMapLatest {
+            staffAdminRepository.observeActiveNotifications()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val auditLogs: StateFlow<List<AuditLogEntry>> = retryTrigger
+        .flatMapLatest {
+            staffAdminRepository.observeAuditLogs()
+                .catch { e -> e.unwrapFirestoreErrorOrThrowCancellation(); emit(emptyList()) }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val appConfig: StateFlow<AppConfig> = staffAdminRepository.observeAppConfig()
@@ -291,13 +271,13 @@ class AdminViewModel(
     ) { allUsers, allColleges, allBranches, allMaterials, allInvites ->
         val students = allUsers.filter { it.parsedRole == UserRole.STUDENT }
         val staff = allUsers.filter { it.parsedRole == UserRole.STAFF }
-        val approvedInvites = allInvites.count { it.parsedStatus == StaffInviteStatus.APPROVED }
+        val approvedStaffInvites = allInvites.count { it.parsedStatus == StaffInviteStatus.APPROVED }
         AdminOverviewStats(
             totalStudents = students.size,
             activeStudents = students.count { it.active },
-            totalStaff = staff.size + approvedInvites,
+            totalStaff = staff.size + approvedStaffInvites,
             activeStaff = staff.count { it.active },
-            pendingStaffInvites = approvedInvites,
+            pendingStaffInvites = approvedStaffInvites,
             totalColleges = allColleges.size,
             totalBranches = allBranches.size,
             totalMaterials = allMaterials.size,
@@ -400,20 +380,6 @@ class AdminViewModel(
         _message.value = statusText
     }
 
-    fun bootstrapIndiaCatalog() {
-        runAction("India academic catalog initialized.") {
-            val count = catalogRepository.bootstrapIndiaAcademicCatalog().getOrThrow()
-            staffAdminRepository.appendAuditLog(
-                actorRole = UserRole.SUPER_ADMIN,
-                action = "BOOTSTRAP_INDIA_CATALOG",
-                targetType = "catalog",
-                targetId = "india_all",
-                summary = "Seeded $count academic catalog records (36 States/UTs, Boards, Colleges, Branches, Semesters, Subjects)",
-            )
-            "Seeded $count Indian academic catalog entries into Firestore."
-        }
-    }
-
     fun toggleUserActive(user: UserProfile) {
         val next = !user.active
         runAction(if (next) "Account reactivated." else "Account disabled.") {
@@ -503,6 +469,7 @@ class AdminViewModel(
         rawEmail: String,
         branchIds: List<String>,
         canUploadAnyBranch: Boolean = false,
+        canPublishDirectly: Boolean = false,
     ) {
         val currentVerification = _gmailVerificationState.value
         val normalizedInput = when (val validation = GmailVerifier.validateGmail(rawEmail)) {
@@ -541,13 +508,14 @@ class AdminViewModel(
                         collegeIds = emptyList(),
                         branchIds = branchIds,
                         canUploadAnyBranch = canUploadAnyBranch,
+                        canPublishDirectly = canPublishDirectly,
                     ).getOrThrow()
                     staffAdminRepository.appendAuditLog(
                         actorRole = UserRole.SUPER_ADMIN,
                         action = "GRANT_VERIFIED_STAFF_ACCESS",
                         targetType = "user",
                         targetId = targetUser.uid,
-                        summary = "Verified Gmail and granted STAFF access to $normalizedInput (anyBranch=$canUploadAnyBranch, branches=${branchIds.joinToString()})",
+                        summary = "Verified Gmail and granted STAFF access to $normalizedInput (anyBranch=$canUploadAnyBranch, directPublish=$canPublishDirectly, branches=${branchIds.joinToString()})",
                     )
                     _gmailVerificationState.value = StaffGmailVerificationState.Idle
                     "Staff access granted to verified account $normalizedInput."
@@ -567,13 +535,14 @@ class AdminViewModel(
                         displayName = resolvedName,
                         branchIds = branchIds,
                         canUploadAnyBranch = canUploadAnyBranch,
+                        canPublishDirectly = canPublishDirectly,
                     ).getOrThrow()
                     staffAdminRepository.appendAuditLog(
                         actorRole = UserRole.SUPER_ADMIN,
                         action = "APPROVE_STAFF_GMAIL_INVITE",
                         targetType = "staffInvite",
                         targetId = normalizedInput.replace(Regex("[^a-zA-Z0-9_\\-]"), "_"),
-                        summary = "Verified and pre-approved Gmail $normalizedInput for STAFF role (anyBranch=$canUploadAnyBranch)",
+                        summary = "Verified and pre-approved Gmail $normalizedInput for STAFF role (anyBranch=$canUploadAnyBranch, directPublish=$canPublishDirectly)",
                     )
                     _gmailVerificationState.value = StaffGmailVerificationState.Idle
                     "Approved $normalizedInput. Staff portal unlocks automatically on Google Sign-In."
@@ -584,6 +553,165 @@ class AdminViewModel(
                 _isMessageError.value = true
                 _message.value = "Verify the candidate's Gmail address before granting Staff access."
             }
+        }
+    }
+
+    // ==================== ADD VERIFIED STUDENT (ADMIN) ====================
+
+    fun resetStudentGmailVerification() {
+        if (_studentGmailVerificationState.value != StaffGmailVerificationState.Idle) {
+            _studentGmailVerificationState.value = StaffGmailVerificationState.Idle
+        }
+    }
+
+    fun verifyStudentCandidateGmail(rawEmail: String) {
+        viewModelScope.launch {
+            _studentGmailVerificationState.value = StaffGmailVerificationState.Verifying
+            when (val validation = GmailVerifier.validateGmail(rawEmail)) {
+                is GmailValidationResult.Invalid -> {
+                    _studentGmailVerificationState.value =
+                        StaffGmailVerificationState.Invalid(validation.reason)
+                    return@launch
+                }
+                is GmailValidationResult.Valid -> {
+                    val normalized = validation.normalizedEmail
+                    if (!GmailVerifier.isGmailDomainReachable()) {
+                        _studentGmailVerificationState.value = StaffGmailVerificationState.Invalid(
+                            "Unable to verify Gmail servers right now. Check your connection and try again."
+                        )
+                        return@launch
+                    }
+                    val matchedUser = users.value.firstOrNull {
+                        GmailVerifier.normalize(it.email) == normalized
+                    }
+                    if (matchedUser != null) {
+                        when (matchedUser.parsedRole) {
+                            UserRole.SUPER_ADMIN -> {
+                                _studentGmailVerificationState.value = StaffGmailVerificationState.AlreadyAuthorized(
+                                    normalizedEmail = normalized,
+                                    roleLabel = "Super Admin",
+                                )
+                            }
+                            UserRole.STAFF -> {
+                                _studentGmailVerificationState.value = StaffGmailVerificationState.AlreadyAuthorized(
+                                    normalizedEmail = normalized,
+                                    roleLabel = "Staff",
+                                )
+                            }
+                            UserRole.STUDENT -> {
+                                _studentGmailVerificationState.value = StaffGmailVerificationState.VerifiedExistingStudent(
+                                    normalizedEmail = normalized,
+                                    user = matchedUser,
+                                )
+                            }
+                        }
+                        return@launch
+                    }
+                    _studentGmailVerificationState.value =
+                        StaffGmailVerificationState.VerifiedNewGmail(normalized)
+                }
+            }
+        }
+    }
+
+    fun grantVerifiedStudentAccess(
+        adminEmail: String,
+        displayName: String,
+        rawEmail: String,
+        branchIds: List<String>,
+        canAccessAllBranches: Boolean,
+    ) {
+        val currentVerification = _studentGmailVerificationState.value
+        val normalizedInput = when (val validation = GmailVerifier.validateGmail(rawEmail)) {
+            is GmailValidationResult.Invalid -> {
+                _studentGmailVerificationState.value = StaffGmailVerificationState.Invalid(validation.reason)
+                _isMessageError.value = true
+                _message.value = validation.reason
+                return
+            }
+            is GmailValidationResult.Valid -> validation.normalizedEmail
+        }
+
+        if (!canAccessAllBranches && branchIds.isEmpty()) {
+            _isMessageError.value = true
+            _message.value = "Select at least 1 branch, or enable 'Allow Access to All Branches'."
+            return
+        }
+
+        when (currentVerification) {
+            is StaffGmailVerificationState.VerifiedExistingStudent -> {
+                if (currentVerification.normalizedEmail != normalizedInput) {
+                    _isMessageError.value = true
+                    _message.value = "Gmail changed. Verify the Gmail address again before updating Student access."
+                    return
+                }
+                val targetUser = currentVerification.user
+                runAction("Updated verified Student branch access.") {
+                    userRepository.updateStudentBranchAccess(
+                        targetUid = targetUser.uid,
+                        allowedBranchIds = if (canAccessAllBranches) emptyList() else branchIds,
+                        canAccessAllBranches = canAccessAllBranches,
+                        primaryBranchId = targetUser.branchId,
+                    ).getOrThrow()
+                    staffAdminRepository.appendAuditLog(
+                        actorRole = UserRole.SUPER_ADMIN,
+                        action = "UPDATE_STUDENT_BRANCH_ACCESS",
+                        targetType = "user",
+                        targetId = targetUser.uid,
+                        summary = "Updated Student access for $normalizedInput (allBranches=$canAccessAllBranches, branches=${branchIds.joinToString()})",
+                    )
+                    _studentGmailVerificationState.value = StaffGmailVerificationState.Idle
+                    "Updated Student access for $normalizedInput."
+                }
+            }
+
+            is StaffGmailVerificationState.VerifiedNewGmail -> {
+                if (currentVerification.normalizedEmail != normalizedInput) {
+                    _isMessageError.value = true
+                    _message.value = "Gmail changed. Verify the Gmail address again before approving Student access."
+                    return
+                }
+                val resolvedName = displayName.trim().ifBlank { normalizedInput.substringBefore("@") }
+                runAction("Verified Student Gmail approved.") {
+                    staffAdminRepository.approveVerifiedGmailStudentInvite(
+                        normalizedGmail = normalizedInput,
+                        displayName = resolvedName,
+                        branchIds = if (canAccessAllBranches) emptyList() else branchIds,
+                        canAccessAllBranches = canAccessAllBranches,
+                        invitedByRole = UserRole.SUPER_ADMIN,
+                        invitedByEmail = adminEmail,
+                    ).getOrThrow()
+                    staffAdminRepository.appendAuditLog(
+                        actorRole = UserRole.SUPER_ADMIN,
+                        action = "APPROVE_STUDENT_GMAIL_INVITE",
+                        targetType = "studentInvite",
+                        targetId = normalizedInput.replace(Regex("[^a-zA-Z0-9_\\-]"), "_"),
+                        summary = "Approved Student Gmail $normalizedInput (allBranches=$canAccessAllBranches, branches=${branchIds.joinToString()})",
+                    )
+                    _studentGmailVerificationState.value = StaffGmailVerificationState.Idle
+                    "Approved $normalizedInput. Student can sign in with Google to access assigned branch(es)."
+                }
+            }
+
+            else -> {
+                _isMessageError.value = true
+                _message.value = "Verify the Student's Gmail address before granting access."
+            }
+        }
+    }
+
+    fun revokeStudentInvite(normalizedGmail: String) {
+        val clean = GmailVerifier.normalize(normalizedGmail)
+        runAction("Student invite revoked.") {
+            staffAdminRepository.revokeStudentInvite(clean).getOrThrow()
+            staffAdminRepository.appendAuditLog(
+                actorRole = UserRole.SUPER_ADMIN,
+                action = "REVOKE_STUDENT_INVITE",
+                targetType = "studentInvite",
+                targetId = clean.replace(Regex("[^a-zA-Z0-9_\\-]"), "_"),
+                summary = "Revoked Student invite for $clean",
+            )
+            null
         }
     }
 
@@ -606,6 +734,7 @@ class AdminViewModel(
         normalizedGmail: String,
         branchIds: List<String>,
         canUploadAnyBranch: Boolean = false,
+        canPublishDirectly: Boolean = false,
     ) {
         if (!canUploadAnyBranch && branchIds.isEmpty()) {
             _isMessageError.value = true
@@ -613,14 +742,19 @@ class AdminViewModel(
             return
         }
         val clean = GmailVerifier.normalize(normalizedGmail)
-        runAction("Updated invited staff branch upload permissions.") {
-            staffAdminRepository.updateStaffInviteBranches(clean, branchIds, canUploadAnyBranch).getOrThrow()
+        runAction("Updated invited staff permissions.") {
+            staffAdminRepository.updateStaffInviteBranches(
+                normalizedGmail = clean,
+                branchIds = branchIds,
+                canUploadAnyBranch = canUploadAnyBranch,
+                canPublishDirectly = canPublishDirectly,
+            ).getOrThrow()
             staffAdminRepository.appendAuditLog(
                 actorRole = UserRole.SUPER_ADMIN,
                 action = "UPDATE_STAFF_INVITE_SCOPE",
                 targetType = "staffInvite",
                 targetId = clean.replace(Regex("[^a-zA-Z0-9_\\-]"), "_"),
-                summary = "Updated branches=${branchIds.joinToString()} anyBranch=$canUploadAnyBranch for invited staff $clean",
+                summary = "Updated branches=${branchIds.joinToString()} anyBranch=$canUploadAnyBranch directPublish=$canPublishDirectly for invited staff $clean",
             )
             null
         }
@@ -640,6 +774,7 @@ class AdminViewModel(
                     collegeIds = existing.collegeIds,
                     branchIds = existing.branchIds,
                     canUploadAnyBranch = false,
+                    canPublishDirectly = false,
                     canEditOwnPending = existing.canEditOwnPending,
                     canReplaceOwn = existing.canReplaceOwn,
                     active = false,
@@ -673,6 +808,7 @@ class AdminViewModel(
                 boardIds = emptyList(),
                 collegeIds = emptyList(),
                 branchIds = branchIds,
+                canPublishDirectly = false,
             ).getOrThrow()
             staffAdminRepository.appendAuditLog(
                 actorRole = UserRole.SUPER_ADMIN,
@@ -726,6 +862,7 @@ class AdminViewModel(
         boardIds: List<String>,
         collegeIds: List<String>,
         canUploadAnyBranch: Boolean,
+        canPublishDirectly: Boolean,
         canEditOwnPending: Boolean,
         canReplaceOwn: Boolean,
         active: Boolean,
@@ -735,7 +872,7 @@ class AdminViewModel(
             _message.value = "Assign at least 1 branch for ${staffUser.displayName}, or enable 'Allow Upload to Any Branch'."
             return
         }
-        runAction("Updated staff branch upload permissions.") {
+        runAction("Updated staff permissions.") {
             staffAdminRepository.saveStaffAssignment(
                 staffUid = staffUser.uid,
                 staffName = staffUser.displayName,
@@ -745,6 +882,7 @@ class AdminViewModel(
                 collegeIds = collegeIds,
                 branchIds = branchIds,
                 canUploadAnyBranch = canUploadAnyBranch,
+                canPublishDirectly = canPublishDirectly,
                 canEditOwnPending = canEditOwnPending,
                 canReplaceOwn = canReplaceOwn,
                 active = active,
@@ -754,14 +892,14 @@ class AdminViewModel(
                 action = "UPDATE_STAFF_PERMISSIONS",
                 targetType = "staffAssignment",
                 targetId = staffUser.uid,
-                summary = "Updated branches=${branchIds.joinToString()} anyBranch=$canUploadAnyBranch active=$active for ${staffUser.email}",
+                summary = "Updated branches=${branchIds.joinToString()} anyBranch=$canUploadAnyBranch directPublish=$canPublishDirectly active=$active for ${staffUser.email}",
             )
             null
         }
     }
 
     fun addState(name: String, code: String, type: StateType) =
-        runAction("State/UT added.") {
+        runAction("State added.") {
             val id = catalogRepository.addState(name, code, type).getOrThrow()
             staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "ADD_STATE", "state", id, "Added $name ($code)")
             null
@@ -810,10 +948,23 @@ class AdminViewModel(
         }
 
     fun addBranch(name: String, shortCode: String, description: String, semesters: Int) =
-        runAction("Branch added.") {
+        runAction("Standard branch added and synced.") {
             val id = catalogRepository.addBranch(name, shortCode, description, semesters).getOrThrow()
             staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "ADD_BRANCH", "branch", id, "Added branch $name ($shortCode)")
             null
+        }
+
+    fun updateBranch(branchId: String, name: String, shortCode: String, description: String, semesters: Int) =
+        runAction("Branch updated & synced to Staff and Students.") {
+            val syncedDocs = catalogRepository.updateBranch(branchId, name, shortCode, description, semesters).getOrThrow()
+            staffAdminRepository.appendAuditLog(
+                UserRole.SUPER_ADMIN,
+                "UPDATE_BRANCH",
+                "branch",
+                branchId,
+                "Updated branch $name ($shortCode, $semesters sems) and synced $syncedDocs material(s)",
+            )
+            if (syncedDocs > 0) "Updated branch '$name' and synced $syncedDocs document(s)." else "Updated branch '$name' for all Staff and Students."
         }
 
     fun deleteBranch(branch: BranchEntity) =
@@ -838,10 +989,32 @@ class AdminViewModel(
         }
 
     fun addSubject(name: String, code: String, branchId: String, semester: Int, boardId: String) =
-        runAction("Subject added.") {
+        runAction("Subject added and synced.") {
             val id = catalogRepository.addSubject(name, code, branchId, semester, boardId).getOrThrow()
             staffAdminRepository.appendAuditLog(UserRole.SUPER_ADMIN, "ADD_SUBJECT", "subject", id, "Added subject $code $name")
             null
+        }
+
+    fun updateSubject(subjectId: String, name: String, code: String, branchId: String, semester: Int, boardId: String) =
+        runAction("Subject updated & synced to Staff and Students.") {
+            val resolvedBranchName = branches.value.firstOrNull { it.id == branchId }?.name.orEmpty()
+            val syncedDocs = catalogRepository.updateSubject(
+                subjectId = subjectId,
+                name = name,
+                code = code,
+                branchId = branchId,
+                branchName = resolvedBranchName,
+                semester = semester,
+                boardId = boardId,
+            ).getOrThrow()
+            staffAdminRepository.appendAuditLog(
+                UserRole.SUPER_ADMIN,
+                "UPDATE_SUBJECT",
+                "subject",
+                subjectId,
+                "Updated subject $code $name (sem $semester) and synced $syncedDocs material(s)",
+            )
+            if (syncedDocs > 0) "Updated subject '$name' and synced $syncedDocs document(s)." else "Updated subject '$name' for all Staff and Students."
         }
 
     fun deleteSubject(subject: SubjectEntity) =
@@ -878,6 +1051,37 @@ class AdminViewModel(
                 targetType = "material",
                 targetId = material.id,
                 summary = "Approved '${material.title}' (${material.branchName} Sem ${material.semester})",
+            )
+            null
+        }
+    }
+
+    fun renameMaterial(
+        material: StudyMaterial,
+        newTitle: String,
+        newFileName: String,
+        newDescription: String,
+    ) {
+        val cleanTitle = newTitle.trim()
+        if (cleanTitle.length < 3) {
+            _isMessageError.value = true
+            _message.value = "Document title must be at least 3 characters."
+            return
+        }
+        val resolvedFileName = FormatUtils.buildCleanFileName(newFileName, material.fileName)
+        runAction("Document renamed to '$cleanTitle'.") {
+            materialRepository.renameMaterial(
+                materialId = material.id,
+                newTitle = cleanTitle,
+                newFileName = resolvedFileName,
+                newDescription = newDescription,
+            ).getOrThrow()
+            staffAdminRepository.appendAuditLog(
+                actorRole = UserRole.SUPER_ADMIN,
+                action = "ADMIN_RENAME_MATERIAL",
+                targetType = "material",
+                targetId = material.id,
+                summary = "Renamed '${material.title}' -> '$cleanTitle' (file: $resolvedFileName)",
             )
             null
         }
@@ -941,7 +1145,6 @@ class AdminViewModel(
                 targetBranchId = targetBranchId,
                 targetSemester = targetSemester,
             ).getOrThrow()
-            // Best-effort push dispatch to backend FCM topic service
             backendClient.dispatchNotificationViaBackend(
                 NotificationDispatchRequest(
                     title = title,
@@ -989,6 +1192,8 @@ class AdminViewModel(
                 driveConnected = status.connected,
                 driveRootFolderName = resolvedRoot,
                 githubRepo = current.githubRepo,
+                shareInviteEnabled = current.shareInviteEnabled,
+                allowNewUserSignup = current.allowNewUserSignup,
             )
             status.message.ifBlank {
                 if (status.connected) {
@@ -1021,6 +1226,8 @@ class AdminViewModel(
 
     fun saveAppSettings(
         maintenanceMode: Boolean,
+        shareInviteEnabled: Boolean,
+        allowNewUserSignup: Boolean,
         minAppVersionCode: Int,
         maxUploadSizeMb: Int,
         backendBaseUrl: String,
@@ -1033,10 +1240,11 @@ class AdminViewModel(
         val cleanBackendUrl = backendBaseUrl.trim()
         val normalizedGithubRepo = githubRepo.trim()
         if (normalizedGithubRepo.isNotBlank() && !GitHubReleaseUpdater.isValidRepoSlug(normalizedGithubRepo)) {
+            _isMessageError.value = true
             _message.value = "GitHub repository must be formatted as owner/repo (e.g., my-org/diploma-study-hub)."
             return
         }
-        runAction("Configuration saved and synced to all users.") {
+        runAction("Configuration saved & synced to App and Download Page.") {
             val current = appConfig.value
             val storageReady = cleanBackendUrl.isBlank() ||
                 com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.isAppsScriptUrl(cleanBackendUrl) ||
@@ -1051,6 +1259,8 @@ class AdminViewModel(
                 driveConnected = storageReady,
                 driveRootFolderName = lockedRootFolder,
                 githubRepo = normalizedGithubRepo,
+                shareInviteEnabled = shareInviteEnabled,
+                allowNewUserSignup = allowNewUserSignup,
             ).getOrThrow()
             onBackendUrlUpdated(cleanBackendUrl)
             staffAdminRepository.appendAuditLog(
@@ -1058,7 +1268,7 @@ class AdminViewModel(
                 action = "UPDATE_APP_CONFIG",
                 targetType = "appConfig",
                 targetId = "global",
-                summary = "Updated config: storage=${if (cleanBackendUrl.isBlank()) "Built-in Cloud" else "Personal Drive"}, githubRepo=$normalizedGithubRepo, maintenance=$maintenanceMode, maxUpload=${maxUploadSizeMb}MB",
+                summary = "Updated config: maintenance=$maintenanceMode, shareInvite=$shareInviteEnabled, allowNewSignup=$allowNewUserSignup, maxUpload=${maxUploadSizeMb}MB",
             )
             null
         }

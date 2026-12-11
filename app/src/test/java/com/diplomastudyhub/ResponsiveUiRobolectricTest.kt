@@ -22,13 +22,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import androidx.compose.ui.test.performClick
+import com.diplomastudyhub.admin.AddVerifiedStudentPanel
 import com.diplomastudyhub.admin.AdminAnalyticsScreen
 import com.diplomastudyhub.admin.AdminAnalyticsSnapshot
+import com.diplomastudyhub.admin.AdminCreateStaffTab
+import com.diplomastudyhub.admin.AdminNavCategory
 import com.diplomastudyhub.admin.AdminSettingsTab
 import com.diplomastudyhub.admin.AdminSubjectsTab
 import com.diplomastudyhub.admin.AdminUsersTab
 import com.diplomastudyhub.admin.DistributionCount
+import com.diplomastudyhub.admin.StaffGmailVerificationState
 import com.diplomastudyhub.authentication.AccountSuspendedScreen
+import com.diplomastudyhub.authentication.ActivationPausedScreen
 import com.diplomastudyhub.authentication.OnboardingScreen
 import com.diplomastudyhub.core.model.AppConfig
 import com.diplomastudyhub.core.model.AppNotification
@@ -473,12 +479,24 @@ class ResponsiveUiRobolectricTest {
                         onConnectAdminDrive = { _, _ -> },
                         onVerifyAdminDrive = { _ -> },
                         onTestBackend = { _ -> },
-                        onSave = { _, _, _, _, _, _, _ -> },
+                        onSave = { _, _, _, _, _, _, _, _, _ -> },
                     )
                 }
             }
         }
         composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("admin_settings_maintenance_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("admin_settings_share_invite_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("admin_settings_new_user_signup_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("admin_link_drive_button")
             .performScrollTo()
@@ -607,6 +625,8 @@ class ResponsiveUiRobolectricTest {
         composeTestRule.onNodeWithTag("branches_sem_3")
             .assertIsDisplayed()
             .assertWithinViewportWidth(320.dp, minHeight = 32.dp)
+        composeTestRule.onNodeWithTag("branches_sem_3").performClick()
+        composeTestRule.waitForIdle()
 
         composeTestRule.onNode(verticalLazyListMatcher())
             .performScrollToNode(hasTestTag("subject_card_sub1"))
@@ -732,5 +752,126 @@ class ResponsiveUiRobolectricTest {
             .assertIsDisplayed()
             .assertWithinViewportWidth(320.dp, minHeight = 48.dp)
     }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun testAdminCategoriesAndDirectPublishSwitch_andVerifiedStudentPanel() {
+        assertEquals(
+            listOf("Home", "Docs", "Users", "Catalog", "Control"),
+            AdminNavCategory.entries.map { it.label },
+        )
+
+        composeTestRule.setContent {
+            DiplomaStudyHubTheme(themePreference = ThemePreference.LIGHT) {
+                AdminCreateStaffTab(
+                    branches = sampleBranches,
+                    staffInvites = emptyList(),
+                    verificationState = StaffGmailVerificationState.Idle,
+                    isBusy = false,
+                    onEmailChanged = {},
+                    onVerifyGmail = {},
+                    onGrantStaffAccess = { _, _, _, _, _ -> },
+                    onRevokeInvite = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("admin_create_staff_direct_publish_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h540dp-port-mdpi")
+    fun testAddVerifiedStudentPanel_andActivationPausedScreen_320dp() {
+        composeTestRule.setContent {
+            DiplomaStudyHubTheme(themePreference = ThemePreference.LIGHT) {
+                AddVerifiedStudentPanel(
+                    availableBranches = sampleBranches,
+                    allBranches = sampleBranches,
+                    studentInvites = emptyList(),
+                    verificationState = StaffGmailVerificationState.VerifiedNewGmail("new.student@gmail.com"),
+                    canGrantAllBranches = true,
+                    isBusy = false,
+                    onEmailChanged = {},
+                    onVerifyGmail = {},
+                    onGrantStudentAccess = { _, _, _, _ -> },
+                    onRevokeInvite = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("add_student_verify_gmail_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertWithinViewportWidth(320.dp, minHeight = 48.dp)
+
+        composeTestRule.onNodeWithTag("add_student_all_branches_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("add_student_grant_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertWithinViewportWidth(320.dp, minHeight = 48.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-port-xhdpi")
+    fun testStudentHomeHidesReferCardWhenShareDisabled_andActivationPausedVisible() {
+        composeTestRule.setContent {
+            DiplomaStudyHubTheme(themePreference = ThemePreference.LIGHT) {
+                StudentHomeScreen(
+                    user = sampleUser.copy(role = UserRole.STUDENT.name),
+                    branches = sampleBranches,
+                    boards = sampleBoards,
+                    colleges = sampleColleges,
+                    materialsState = UiState.Success(listOf(sampleMaterial)),
+                    bookmarkedIds = emptySet(),
+                    notifications = emptyList(),
+                    selectedSemester = null,
+                    searchQuery = "",
+                    onSearchQueryChange = {},
+                    onSearchSubmit = {},
+                    onSelectSemester = {},
+                    onOpenBranch = {},
+                    onOpenAllMaterials = {},
+                    onOpenMaterialPdf = {},
+                    onToggleBookmark = {},
+                    onOpenNotifications = {},
+                    onRetry = {},
+                    shareInviteEnabled = false,
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("Refer Friends").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-port-xhdpi")
+    fun testActivationPausedScreen_rendersCleanly() {
+        composeTestRule.setContent {
+            DiplomaStudyHubTheme(themePreference = ThemePreference.LIGHT) {
+                ActivationPausedScreen(
+                    email = "new.user@gmail.com",
+                    onRetry = {},
+                    onSignOut = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("activation_paused_retry_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("activation_paused_sign_out_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
 }
+
 

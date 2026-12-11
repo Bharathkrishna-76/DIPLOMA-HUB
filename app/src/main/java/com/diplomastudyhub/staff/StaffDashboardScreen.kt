@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Share
@@ -63,6 +64,7 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -112,6 +114,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.diplomastudyhub.admin.AddVerifiedStudentPanel
 import com.diplomastudyhub.authentication.CatalogDropdownSelector
 import com.diplomastudyhub.core.model.CategoryEntity
 import com.diplomastudyhub.core.model.MaterialCategory
@@ -149,6 +152,7 @@ import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ScopePill
 import com.diplomastudyhub.core.ui.SkeletonMaterialList
 import com.diplomastudyhub.core.ui.StatusBadge
+import com.diplomastudyhub.core.util.CatalogSyncResolver
 import com.diplomastudyhub.core.util.FormatUtils
 import com.diplomastudyhub.core.util.UiState
 import com.diplomastudyhub.notifications.NewlyUpdatedDocumentsCard
@@ -164,6 +168,7 @@ enum class StaffSection(val label: String) {
     APPROVED("Approved"),
     REJECTED("Rejected"),
     ACTIVITY("Activity"),
+    ADD_STUDENT("Add Student"),
     PROFILE("Profile"),
 }
 
@@ -196,6 +201,12 @@ enum class StaffNavCategory(
             StaffSection.REJECTED,
             StaffSection.ACTIVITY,
         ),
+    ),
+    STUDENTS(
+        label = "Students",
+        selectedIcon = Icons.Filled.PersonAdd,
+        unselectedIcon = Icons.Outlined.PersonAdd,
+        sections = listOf(StaffSection.ADD_STUDENT),
     ),
     PROFILE(
         label = "Profile",
@@ -239,6 +250,7 @@ fun StaffDashboardScreen(
     onOpenNotifications: () -> Unit = {},
     onMarkDocumentRead: (StudyMaterial) -> Unit = {},
     onMarkAllUpdatesRead: () -> Unit = {},
+    shareInviteEnabled: Boolean = true,
 ) {
     val gradients = LocalDesignGradients.current
     val context = LocalContext.current
@@ -274,6 +286,8 @@ fun StaffDashboardScreen(
     val semesters by viewModel.semesters.collectAsStateWithLifecycle()
     val subjects by viewModel.subjects.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
+    val studentInvites by viewModel.studentInvites.collectAsStateWithLifecycle()
+    val studentVerificationState by viewModel.studentGmailVerificationState.collectAsStateWithLifecycle()
     val isUploading by viewModel.isUploading.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
 
@@ -315,6 +329,8 @@ fun StaffDashboardScreen(
     }
     val canUploadAnyBranch = user.parsedRole == UserRole.SUPER_ADMIN ||
         (assignment?.active == true && assignment?.canUploadAnyBranch == true)
+    val canPublishDirectly = user.parsedRole == UserRole.SUPER_ADMIN ||
+        (assignment?.active == true && assignment?.canPublishDirectly == true)
     val totalApprovedViews = remember(approvedUploads) {
         approvedUploads.sumOf { it.viewCount.coerceAtLeast(0L) }
     }
@@ -549,12 +565,23 @@ fun StaffDashboardScreen(
                                             }
                                         }
                                         Text(
-                                            text = if (canUploadAnyBranch) {
-                                                "Super Admin enabled cross-branch uploads for your account. Submissions still go through Admin review."
-                                            } else if (allowedBranches.isNotEmpty()) {
-                                                "Upload scope: ${allowedBranches.joinToString(", ") { it.shortCode.ifBlank { it.name } }}. Ask Super Admin to update branch access."
-                                            } else {
-                                                "No upload branch is currently assigned to your staff account. Ask Super Admin in Admin → Permissions."
+                                            text = buildString {
+                                                append(
+                                                    if (canUploadAnyBranch) {
+                                                        "Cross-branch uploads enabled."
+                                                    } else if (allowedBranches.isNotEmpty()) {
+                                                        "Upload scope: ${allowedBranches.joinToString(", ") { it.shortCode.ifBlank { it.name } }}."
+                                                    } else {
+                                                        "No upload branch is currently assigned to your staff account."
+                                                    }
+                                                )
+                                                append(
+                                                    if (canPublishDirectly) {
+                                                        " Direct Publish is ON — your documents go live immediately."
+                                                    } else {
+                                                        " Uploads go to Super Admin for approval before Students see them."
+                                                    }
+                                                )
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = Color.White.copy(alpha = 0.88f),
@@ -632,6 +659,9 @@ fun StaffDashboardScreen(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             verticalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
+                                            if (canPublishDirectly) {
+                                                ScopePill("DIRECT PUBLISH ON")
+                                            }
                                             if (canUploadAnyBranch) {
                                                 ScopePill("ANY BRANCH")
                                             } else if (allowedBranches.isEmpty()) {
@@ -648,7 +678,7 @@ fun StaffDashboardScreen(
 
                             item {
                                 Surface(
-                                    color = AmberScale.S500.copy(alpha = 0.14f),
+                                    color = if (canPublishDirectly) EmeraldScale.S500.copy(alpha = 0.14f) else AmberScale.S500.copy(alpha = 0.14f),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
@@ -657,12 +687,16 @@ fun StaffDashboardScreen(
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Text(
-                                            text = "Staff Review Workflow",
+                                            text = if (canPublishDirectly) "Direct Publish Enabled" else "Staff Review Workflow",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
                                         )
                                         Text(
-                                            text = "1. Upload to Cloud Storage → 2. Super Admin Reviews & Approves → 3. Published to All Students",
+                                            text = if (canPublishDirectly) {
+                                                "Super Admin granted Direct Publish permission. Uploaded documents go live to Students immediately."
+                                            } else {
+                                                "1. Upload to Cloud Storage → 2. Super Admin Reviews & Approves → 3. Published to Students"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -673,7 +707,7 @@ fun StaffDashboardScreen(
                             item {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     GradientButton(
-                                        text = "Submit Document for Review",
+                                        text = if (canPublishDirectly) "Publish Document Directly" else "Submit Document for Review",
                                         icon = Icons.Filled.CloudUpload,
                                         onClick = { activeSection = StaffSection.UPLOAD },
                                         modifier = Modifier
@@ -781,8 +815,9 @@ fun StaffDashboardScreen(
                         viewModel = viewModel,
                         totalBranchesCount = branches.size,
                         canUploadAnyBranch = canUploadAnyBranch,
+                        canPublishDirectly = canPublishDirectly,
                         onUploadSubmitted = {
-                            activeSection = if (user.parsedRole == UserRole.SUPER_ADMIN) {
+                            activeSection = if (canPublishDirectly) {
                                 StaffSection.APPROVED
                             } else {
                                 StaffSection.PENDING
@@ -892,6 +927,38 @@ fun StaffDashboardScreen(
                     }
                 }
 
+                StaffSection.ADD_STUDENT -> {
+                    AddVerifiedStudentPanel(
+                        availableBranches = allowedBranches,
+                        allBranches = branches,
+                        studentInvites = studentInvites,
+                        verificationState = studentVerificationState,
+                        canGrantAllBranches = canUploadAnyBranch,
+                        isBusy = isUploading,
+                        onEmailChanged = viewModel::resetStudentGmailVerification,
+                        onVerifyGmail = viewModel::verifyStudentCandidateGmail,
+                        onGrantStudentAccess = { name, email, branchIds, allBranches ->
+                            viewModel.grantVerifiedStudentAccess(
+                                staffUser = user,
+                                displayName = name,
+                                rawEmail = email,
+                                branchIds = branchIds,
+                                canAccessAllBranches = allBranches,
+                            )
+                        },
+                        onRevokeInvite = { email -> viewModel.revokeStudentInvite(user, email) },
+                        canRevokeInvite = { invite ->
+                            user.parsedRole == UserRole.SUPER_ADMIN || invite.invitedBy == user.uid
+                        },
+                        headerTitle = "Add Verified Student",
+                        headerSubtitle = if (canUploadAnyBranch) {
+                            "Verify a student's Gmail and grant access to specific branch(es) or all branches."
+                        } else {
+                            "Verify a student's Gmail and grant access within your assigned branch(es)."
+                        },
+                    )
+                }
+
                 StaffSection.PROFILE -> {
                     val assignedBranchNames = remember(branches, assignment, canUploadAnyBranch) {
                         val ids = assignment?.branchIds.orEmpty()
@@ -960,10 +1027,21 @@ fun StaffDashboardScreen(
                                         }
                                     }
                                     Text(
-                                        text = if (canUploadAnyBranch) {
-                                            "Upload Rule: Super Admin enabled Any-Branch Upload for your account. All uploads still require Super Admin approval before Students can view them."
-                                        } else {
-                                            "Upload Rule: Staff can upload only to their registered/assigned branch(es) unless Super Admin enables Any-Branch Upload. Approved uploads go live to Students."
+                                        text = buildString {
+                                            append(
+                                                if (canUploadAnyBranch) {
+                                                    "Branch Scope: Any-Branch Upload is enabled."
+                                                } else {
+                                                    "Branch Scope: Restricted to your assigned branch(es)."
+                                                }
+                                            )
+                                            append(
+                                                if (canPublishDirectly) {
+                                                    " Publishing: Direct Publish is ON (no Admin approval wait)."
+                                                } else {
+                                                    " Publishing: Requires Super Admin approval before going live."
+                                                }
+                                            )
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -971,12 +1049,14 @@ fun StaffDashboardScreen(
                                 }
                             }
 
-                            ReferFriendsCard(
-                                user = user,
-                                githubRepoSlug = githubRepoSlug,
-                                onOpenFullSheet = { showReferDialog = true },
-                                onFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                            )
+                            if (shareInviteEnabled) {
+                                ReferFriendsCard(
+                                    user = user,
+                                    githubRepoSlug = githubRepoSlug,
+                                    onOpenFullSheet = { showReferDialog = true },
+                                    onFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                                )
+                            }
 
                             GlassSurfaceCard(contentPadding = 16.dp) {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1061,13 +1141,16 @@ fun StaffDashboardScreen(
     }
 
     editingMaterial?.let { mat ->
+        val (origBase, origExt) = remember(mat.id, mat.fileName) { FormatUtils.splitFileName(mat.fileName) }
         var editTitle by remember(mat.id) { mutableStateOf(mat.title) }
+        var editFileBase by remember(mat.id) { mutableStateOf(origBase) }
         var editDesc by remember(mat.id) { mutableStateOf(mat.description) }
         var editCat by remember(mat.id) { mutableStateOf(mat.category.ifBlank { MaterialCategory.NOTES.name }) }
+        val resolvedPreviewFileName = FormatUtils.buildCleanFileName(editFileBase, mat.fileName)
 
         AlertDialog(
             onDismissRequest = { editingMaterial = null },
-            title = { Text("Edit Material") },
+            title = { Text("Edit & Rename Document") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1076,9 +1159,30 @@ fun StaffDashboardScreen(
                     OutlinedTextField(
                         value = editTitle,
                         onValueChange = { editTitle = it },
-                        label = { Text("Title") },
+                        label = { Text("Document Title *") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_edit_title_input"),
+                    )
+                    OutlinedTextField(
+                        value = editFileBase,
+                        onValueChange = { editFileBase = it },
+                        label = { Text("Attached File Name (Rename)") },
+                        suffix = {
+                            Text(
+                                text = origExt,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        supportingText = {
+                            Text("Saved as: $resolvedPreviewFileName")
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_edit_filename_input"),
                     )
                     OutlinedTextField(
                         value = editDesc,
@@ -1099,9 +1203,16 @@ fun StaffDashboardScreen(
             },
             confirmButton = {
                 GradientButton(
-                    text = "Resubmit",
+                    text = "Save & Resubmit",
                     onClick = {
-                        viewModel.resubmitOwnMaterial(user, mat, editTitle, editDesc, editCat)
+                        viewModel.resubmitOwnMaterial(
+                            user = user,
+                            material = mat,
+                            newTitle = editTitle,
+                            newDescription = editDesc,
+                            newCategory = editCat,
+                            newFileName = resolvedPreviewFileName,
+                        )
                         editingMaterial = null
                     },
                 )
@@ -1129,48 +1240,68 @@ fun StaffDashboardScreen(
                 PortalMenuTab("Approved", Icons.Filled.CheckCircle, activeSection == StaffSection.APPROVED) { activeSection = StaffSection.APPROVED },
                 PortalMenuTab("Rejected", Icons.Filled.ReportProblem, activeSection == StaffSection.REJECTED, badgeCount = rejectedUploads.size) { activeSection = StaffSection.REJECTED },
                 PortalMenuTab("Activity", Icons.Filled.History, activeSection == StaffSection.ACTIVITY) { activeSection = StaffSection.ACTIVITY },
+                PortalMenuTab("Add Student", Icons.Filled.PersonAdd, activeSection == StaffSection.ADD_STUDENT) { activeSection = StaffSection.ADD_STUDENT },
                 PortalMenuTab("Profile", Icons.Filled.Person, activeSection == StaffSection.PROFILE) { activeSection = StaffSection.PROFILE },
             ),
-            actions = listOf(
-                PortalMenuAction(
-                    title = "Submit Document for Review",
-                    subtitle = "Upload PDF, Word, PPTX, or Notebook files",
-                    icon = Icons.Filled.CloudUpload,
-                    accentColor = CyanScale.S600,
-                    onClick = { activeSection = StaffSection.UPLOAD },
-                ),
-                PortalMenuAction(
-                    title = "Newly Updated Docs & Alerts",
-                    subtitle = "View newly updated documents & mark read",
-                    icon = Icons.Filled.Notifications,
-                    accentColor = IndigoScale.S600,
-                    badgeText = if (unreadUpdatesCount > 0) "$unreadUpdatesCount New" else null,
-                    onClick = onOpenNotifications,
-                ),
-                PortalMenuAction(
-                    title = "Refer Friends",
-                    subtitle = "Share Diploma Study Hub via WhatsApp or link",
-                    icon = Icons.Filled.Share,
-                    accentColor = EmeraldScale.S600,
-                    testTag = "staff_refer_friends_button",
-                    onClick = { showReferDialog = true },
-                ),
-                PortalMenuAction(
-                    title = "Check for App Updates",
-                    subtitle = "Check Test & Production GitHub Releases",
-                    icon = Icons.Filled.SystemUpdate,
-                    accentColor = VioletScale.S600,
-                    testTag = "staff_check_updates_button",
-                    onClick = onCheckForUpdates,
-                ),
-            ),
+            actions = buildList {
+                add(
+                    PortalMenuAction(
+                        title = if (canPublishDirectly) "Publish Document Directly" else "Submit Document for Review",
+                        subtitle = "Upload PDF, Word, PPTX, or Notebook files",
+                        icon = Icons.Filled.CloudUpload,
+                        accentColor = CyanScale.S600,
+                        onClick = { activeSection = StaffSection.UPLOAD },
+                    )
+                )
+                add(
+                    PortalMenuAction(
+                        title = "Add Verified Student",
+                        subtitle = "Verify student Gmail & grant branch access",
+                        icon = Icons.Filled.PersonAdd,
+                        accentColor = EmeraldScale.S600,
+                        onClick = { activeSection = StaffSection.ADD_STUDENT },
+                    )
+                )
+                add(
+                    PortalMenuAction(
+                        title = "Newly Updated Docs & Alerts",
+                        subtitle = "View newly updated documents & mark read",
+                        icon = Icons.Filled.Notifications,
+                        accentColor = IndigoScale.S600,
+                        badgeText = if (unreadUpdatesCount > 0) "$unreadUpdatesCount New" else null,
+                        onClick = onOpenNotifications,
+                    )
+                )
+                if (shareInviteEnabled) {
+                    add(
+                        PortalMenuAction(
+                            title = "Refer Friends",
+                            subtitle = "Share Diploma Study Hub via WhatsApp or link",
+                            icon = Icons.Filled.Share,
+                            accentColor = EmeraldScale.S600,
+                            testTag = "staff_refer_friends_button",
+                            onClick = { showReferDialog = true },
+                        )
+                    )
+                }
+                add(
+                    PortalMenuAction(
+                        title = "Check for App Updates",
+                        subtitle = "Check Test & Production GitHub Releases",
+                        icon = Icons.Filled.SystemUpdate,
+                        accentColor = VioletScale.S600,
+                        testTag = "staff_check_updates_button",
+                        onClick = onCheckForUpdates,
+                    )
+                )
+            },
             onSignOut = onSignOut,
             signOutTestTag = "staff_topbar_sign_out",
             onDismiss = { showQuickMenu = false },
         )
     }
 
-    if (showReferDialog) {
+    if (showReferDialog && shareInviteEnabled) {
         ReferFriendsDialog(
             user = user,
             githubRepoSlug = githubRepoSlug,
@@ -1196,21 +1327,26 @@ internal fun StaffUploadForm(
     semesters: List<SemesterEntity> = emptyList(),
     totalBranchesCount: Int = allowedBranches.size,
     canUploadAnyBranch: Boolean = user.parsedRole == UserRole.SUPER_ADMIN,
+    canPublishDirectly: Boolean = user.parsedRole == UserRole.SUPER_ADMIN,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
-    val semesterNumbers = remember(semesters) {
-        semesters.map { it.number }.filter { it in 1..8 }.distinct().sorted().ifEmpty { (1..6).toList() }
-    }
 
     var selectedPdf by remember { mutableStateOf<SelectedPdfMeta?>(null) }
+    var customFileBaseName by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var selectedCollegeId by remember { mutableStateOf("") }
     var selectedBranchId by remember { mutableStateOf(allowedBranches.firstOrNull()?.id.orEmpty()) }
-    var selectedSemester by remember(semesterNumbers) {
-        mutableIntStateOf(semesterNumbers.firstOrNull { it == 3 } ?: semesterNumbers.first())
+    val selectedBranchObj = remember(allowedBranches, selectedBranchId) {
+        allowedBranches.firstOrNull { it.id == selectedBranchId }
+    }
+    val semesterNumbers = remember(selectedBranchObj, semesters) {
+        CatalogSyncResolver.resolveSemestersForBranch(selectedBranchObj, semesters)
+    }
+    var selectedSemester by remember {
+        mutableIntStateOf(semesterNumbers.firstOrNull { it == 3 } ?: semesterNumbers.firstOrNull() ?: 1)
     }
     var selectedSubjectId by remember { mutableStateOf("") }
     var customSubjectName by remember { mutableStateOf("") }
@@ -1220,8 +1356,14 @@ internal fun StaffUploadForm(
     var showCreateCategoryDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(allowedBranches) {
-        if (selectedBranchId.isBlank() || allowedBranches.none { it.id == selectedBranchId }) {
-            selectedBranchId = allowedBranches.firstOrNull()?.id.orEmpty()
+        selectedBranchId = CatalogSyncResolver.resolveSelectedId(
+            currentId = selectedBranchId,
+            availableIds = allowedBranches.map { it.id },
+        )
+    }
+    LaunchedEffect(semesterNumbers) {
+        if (selectedSemester !in semesterNumbers && semesterNumbers.isNotEmpty()) {
+            selectedSemester = semesterNumbers.first()
         }
     }
 
@@ -1230,7 +1372,14 @@ internal fun StaffUploadForm(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                selectedPdf = viewModel.inspectSelectedPdf(context, uri)
+                val inspected = viewModel.inspectSelectedPdf(context, uri)
+                selectedPdf = inspected
+                if (inspected != null) {
+                    customFileBaseName = FormatUtils.splitFileName(inspected.fileName).first
+                    if (title.isBlank()) {
+                        title = FormatUtils.suggestReadableTitle(inspected.fileName)
+                    }
+                }
             }
         }
     }
@@ -1266,21 +1415,26 @@ internal fun StaffUploadForm(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val isAdminUploader = user.parsedRole == UserRole.SUPER_ADMIN
+                val isDirectPublish = isAdminUploader || canPublishDirectly
                 Text(
-                    text = if (isAdminUploader) "Direct Publish (Super Admin)" else "Submit Document for Approval",
+                    text = when {
+                        isAdminUploader -> "Direct Publish (Super Admin)"
+                        canPublishDirectly -> "Direct Publish (Approved Staff)"
+                        else -> "Submit Document for Approval"
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                 )
             Surface(
-                color = if (isAdminUploader) EmeraldScale.S500.copy(alpha = 0.16f) else AmberScale.S500.copy(alpha = 0.15f),
+                color = if (isDirectPublish) EmeraldScale.S500.copy(alpha = 0.16f) else AmberScale.S500.copy(alpha = 0.15f),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = if (isAdminUploader) {
-                        "Direct Publish: Saves to ${com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL} → ${com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER} and goes LIVE immediately to all Students (Max ${maxUploadSizeMb} MB)."
-                    } else {
-                        "Staff Submission: Saves to ${com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL} → ${com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER} and awaits Super Admin approval before Students can view (Max ${maxUploadSizeMb} MB)."
+                    text = when {
+                        isAdminUploader -> "Direct Publish: Saves to ${com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL} → ${com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER} and goes LIVE immediately to Students (Max ${maxUploadSizeMb} MB)."
+                        canPublishDirectly -> "Direct Publish Enabled by Admin: Uploads go LIVE immediately to Students without waiting for approval (Max ${maxUploadSizeMb} MB)."
+                        else -> "Staff Submission: Saves to ${com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL} → ${com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER} and awaits Super Admin approval before Students can view (Max ${maxUploadSizeMb} MB)."
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -1290,6 +1444,11 @@ internal fun StaffUploadForm(
 
             GlassSurfaceCard(contentPadding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val attachedMeta = selectedPdf
+                    val resolvedAttachedFileName = attachedMeta?.let {
+                        FormatUtils.buildCleanFileName(customFileBaseName, it.fileName)
+                    }
+
                     OutlinedButton(
                         onClick = { pdfPicker.launch(com.diplomastudyhub.core.model.DocumentFormat.pickerMimeTypes) },
                         enabled = !isUploading,
@@ -1302,19 +1461,91 @@ internal fun StaffUploadForm(
                         Icon(Icons.Filled.AttachFile, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = selectedPdf?.let {
+                            text = attachedMeta?.let {
                                 val fmt = com.diplomastudyhub.core.model.DocumentFormat.fromFileName(it.fileName)?.badge ?: "FILE"
-                                "[$fmt] ${it.fileName} (${FormatUtils.formatFileSize(it.sizeBytes)})"
+                                "[$fmt] ${resolvedAttachedFileName ?: it.fileName} (${FormatUtils.formatFileSize(it.sizeBytes)})"
                             } ?: "Select PDF, Word, PPTX, or Notebook",
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
 
+                    if (attachedMeta != null) {
+                        val (_, lockedExt) = FormatUtils.splitFileName(attachedMeta.fileName)
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Edit,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = "Rename Attached Document",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    if (title.trim().length >= 3) {
+                                        TextButton(
+                                            onClick = { customFileBaseName = title.trim() },
+                                            modifier = Modifier
+                                                .heightIn(min = 40.dp)
+                                                .testTag("staff_match_title_filename_button"),
+                                        ) {
+                                            Text("Use Title")
+                                        }
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = customFileBaseName,
+                                    onValueChange = { customFileBaseName = it },
+                                    label = { Text("New File Name (Easy to understand)") },
+                                    placeholder = { Text("e.g., Unit 1 Thermodynamics Notes") },
+                                    suffix = {
+                                        Text(
+                                            text = lockedExt,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    },
+                                    supportingText = {
+                                        Text("Will be saved as: ${resolvedAttachedFileName ?: attachedMeta.fileName}")
+                                    },
+                                    enabled = !isUploading,
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("staff_rename_attached_file_input"),
+                                )
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
-                        label = { Text("Title *") },
+                        label = { Text("Document Title *") },
+                        placeholder = { Text("e.g., Unit 1 — Thermodynamics Complete Notes") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -1485,7 +1716,11 @@ internal fun StaffUploadForm(
 
                 val livePercent = (uploadProgress.progress * 100f).toInt().coerceIn(0, 100)
                 GradientButton(
-                    text = if (user.parsedRole == UserRole.SUPER_ADMIN) "Publish Document" else "Submit Document",
+                    text = when {
+                        user.parsedRole == UserRole.SUPER_ADMIN -> "Publish Document"
+                        canPublishDirectly -> "Publish Document Directly"
+                        else -> "Submit Document"
+                    },
                     icon = Icons.Filled.CloudUpload,
                     isLoading = isUploading,
                     loadingText = if (uploadProgress.active) {
@@ -1498,9 +1733,12 @@ internal fun StaffUploadForm(
                         val collegeObj = colleges.firstOrNull { it.id == selectedCollegeId }
                         val branchObj = allowedBranches.firstOrNull { it.id == selectedBranchId }
                         val subjectObj = if (needsCustomSubject) null else filteredSubjects.firstOrNull { it.id == selectedSubjectId }
+                        val renamedPdf = selectedPdf?.let { meta ->
+                            meta.copy(fileName = FormatUtils.buildCleanFileName(customFileBaseName, meta.fileName))
+                        }
                         viewModel.submitMaterialUpload(
                             user = user,
-                            selectedPdf = selectedPdf,
+                            selectedPdf = renamedPdf,
                             title = title,
                             description = description,
                             stateId = "",
@@ -1521,6 +1759,7 @@ internal fun StaffUploadForm(
                             maxUploadSizeMb = maxUploadSizeMb,
                             onComplete = {
                                 selectedPdf = null
+                                customFileBaseName = ""
                                 title = ""
                                 description = ""
                                 customSubjectName = ""

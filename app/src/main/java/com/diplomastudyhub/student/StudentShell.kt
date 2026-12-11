@@ -94,6 +94,7 @@ import com.diplomastudyhub.core.ui.PortalQuickMenuSheet
 import com.diplomastudyhub.core.ui.ReferFriendsDialog
 import com.diplomastudyhub.data.local.StudyCompanionStore
 import com.diplomastudyhub.data.local.StudyInsights
+import com.diplomastudyhub.security.RoleGuard
 import com.diplomastudyhub.updater.GitHubReleaseInfo
 import com.example.BuildConfig
 
@@ -134,6 +135,7 @@ fun StudentShell(
     unreadUpdatesCount: Int = 0,
     onMarkDocumentRead: (StudyMaterial) -> Unit = {},
     onMarkAllUpdatesRead: () -> Unit = {},
+    shareInviteEnabled: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -199,7 +201,19 @@ fun StudentShell(
         ?: kotlinx.coroutines.flow.flowOf(StudyInsights()))
         .collectAsStateWithLifecycle(initialValue = StudyInsights())
 
-    val filteredMaterialsFlow = remember(user.uid, user.stateId, user.boardId, user.collegeId, user.role) {
+    val visibleBranches = remember(user, branches) {
+        RoleGuard.allowedBranchesForStudent(user, branches)
+    }
+
+    val filteredMaterialsFlow = remember(
+        user.uid,
+        user.stateId,
+        user.boardId,
+        user.collegeId,
+        user.role,
+        user.allowedBranchIds,
+        user.canAccessAllBranches,
+    ) {
         viewModel.filteredMaterials(user)
     }
     val filteredMaterialsState by filteredMaterialsFlow.collectAsStateWithLifecycle()
@@ -293,7 +307,7 @@ fun StudentShell(
                     when (activeTab) {
                         StudentTab.HOME -> StudentHomeScreen(
                             user = user,
-                            branches = branches,
+                            branches = visibleBranches,
                             boards = boards,
                             colleges = colleges,
                             semesters = semesters,
@@ -340,9 +354,12 @@ fun StudentShell(
                             onOpenMaterialPdf = onOpenMaterialPdf,
                             onToggleBookmark = viewModel::toggleBookmark,
                             onOpenNotifications = onOpenNotifications,
-                            onRetry = viewModel::clearFilters,
+                            onRetry = {
+                                viewModel.clearFilters()
+                                viewModel.refreshCatalogAndMaterials()
+                            },
                             githubRepoSlug = githubRepoSlug,
-                            onOpenReferFriends = { showReferDialog = true },
+                            onOpenReferFriends = { if (shareInviteEnabled) showReferDialog = true },
                             onOpenQuickMenu = { showQuickMenu = true },
                             onShareFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                             newlyUpdatedMaterials = newlyUpdatedMaterials,
@@ -350,10 +367,11 @@ fun StudentShell(
                             unreadUpdatesCount = unreadUpdatesCount,
                             onMarkDocumentRead = onMarkDocumentRead,
                             onMarkAllUpdatesRead = onMarkAllUpdatesRead,
+                            shareInviteEnabled = shareInviteEnabled,
                         )
 
                         StudentTab.BRANCHES -> StudentBranchesScreen(
-                            branches = branches,
+                            branches = visibleBranches,
                             subjects = subjects,
                             semesters = semesters,
                             onSelectSubjectMaterials = { branchId, sem, subId ->
@@ -372,7 +390,7 @@ fun StudentShell(
                         StudentTab.MATERIALS -> StudentMaterialsScreen(
                             materialsState = filteredMaterialsState,
                             filterState = filterState,
-                            branches = branches,
+                            branches = visibleBranches,
                             subjects = subjects,
                             boards = boards,
                             colleges = colleges,
@@ -390,7 +408,10 @@ fun StudentShell(
                             onClearFilters = viewModel::clearFilters,
                             onOpenMaterialPdf = onOpenMaterialPdf,
                             onToggleBookmark = viewModel::toggleBookmark,
-                            onRetry = viewModel::clearFilters,
+                            onRetry = {
+                                viewModel.clearFilters()
+                                viewModel.refreshCatalogAndMaterials()
+                            },
                         )
 
                         StudentTab.BOOKMARKS -> StudentBookmarksScreen(
@@ -426,7 +447,7 @@ fun StudentShell(
                             states = states,
                             boards = boards,
                             colleges = colleges,
-                            branches = branches,
+                            branches = visibleBranches,
                             semesters = semesters,
                             themePreference = themePreference,
                             accentPalette = accentPalette,
@@ -464,8 +485,9 @@ fun StudentShell(
                             onOpenAdminPortal = onOpenAdminPortal,
                             onSignOut = onSignOut,
                             githubRepoSlug = githubRepoSlug,
-                            onOpenReferFriends = { showReferDialog = true },
+                            onOpenReferFriends = { if (shareInviteEnabled) showReferDialog = true },
                             onShareFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                            shareInviteEnabled = shareInviteEnabled,
                         )
                     }
                 }
@@ -488,41 +510,49 @@ fun StudentShell(
                     onClick = { navigateToTab(tab) },
                 )
             },
-            actions = listOf(
-                PortalMenuAction(
-                    title = "Newly Updated Docs & Alerts",
-                    subtitle = "See newly added study notes & mark read",
-                    icon = Icons.Filled.Notifications,
-                    accentColor = IndigoScale.S600,
-                    badgeText = if (unreadUpdatesCount > 0) "$unreadUpdatesCount New" else null,
-                    onClick = onOpenNotifications,
-                ),
-                PortalMenuAction(
-                    title = "Refer Friends",
-                    subtitle = "Invite classmates via WhatsApp, Telegram or link",
-                    icon = Icons.Filled.Share,
-                    accentColor = EmeraldScale.S600,
-                    testTag = "home_refer_friends_button",
-                    onClick = { showReferDialog = true },
-                ),
-                PortalMenuAction(
-                    title = "Check for App Updates",
-                    subtitle = "Check for the latest verified APK release",
-                    icon = Icons.Filled.SystemUpdate,
-                    accentColor = CyanScale.S600,
-                    onClick = onCheckForUpdates,
-                ),
-            ),
+            actions = buildList {
+                add(
+                    PortalMenuAction(
+                        title = "Newly Updated Docs & Alerts",
+                        subtitle = "See newly added study notes & mark read",
+                        icon = Icons.Filled.Notifications,
+                        accentColor = IndigoScale.S600,
+                        badgeText = if (unreadUpdatesCount > 0) "$unreadUpdatesCount New" else null,
+                        onClick = onOpenNotifications,
+                    )
+                )
+                if (shareInviteEnabled) {
+                    add(
+                        PortalMenuAction(
+                            title = "Refer Friends",
+                            subtitle = "Invite classmates via WhatsApp, Telegram or link",
+                            icon = Icons.Filled.Share,
+                            accentColor = EmeraldScale.S600,
+                            testTag = "home_refer_friends_button",
+                            onClick = { showReferDialog = true },
+                        )
+                    )
+                }
+                add(
+                    PortalMenuAction(
+                        title = "Check for App Updates",
+                        subtitle = "Check for the latest verified APK release",
+                        icon = Icons.Filled.SystemUpdate,
+                        accentColor = CyanScale.S600,
+                        onClick = onCheckForUpdates,
+                    )
+                )
+            },
             onSignOut = onSignOut,
             signOutTestTag = "student_menu_sign_out",
             onDismiss = { showQuickMenu = false },
         )
     }
 
-    if (showReferDialog) {
-        val branchLabel = remember(branches, user.branchId, user.courseName) {
+    if (showReferDialog && shareInviteEnabled) {
+        val branchLabel = remember(visibleBranches, user.branchId, user.courseName) {
             user.courseName.takeIf { it.isNotBlank() }
-                ?: branches.firstOrNull { it.id == user.branchId }?.name.orEmpty()
+                ?: visibleBranches.firstOrNull { it.id == user.branchId }?.name.orEmpty()
         }
         ReferFriendsDialog(
             user = user,

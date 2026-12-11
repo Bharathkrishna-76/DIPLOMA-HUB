@@ -48,11 +48,54 @@ service cloud.firestore {
       );
     }
 
+    function isMaintenanceModeActive() {
+      return exists(/databases/$(database)/documents/appConfig/global) &&
+             'maintenanceMode' in get(/databases/$(database)/documents/appConfig/global).data &&
+             get(/databases/$(database)/documents/appConfig/global).data.maintenanceMode == true;
+    }
+
+    // Hard server-side lockout for ALL non-admin clients (including older installed APKs)
+    // whenever Maintenance Mode is enabled by Super Admin.
+    function isAppOperationalOrAdmin() {
+      return isSuperAdmin() || !isMaintenanceModeActive();
+    }
+
+    function isNewUserSignupAllowed() {
+      return !exists(/databases/$(database)/documents/appConfig/global) ||
+             !('allowNewUserSignup' in get(/databases/$(database)/documents/appConfig/global).data) ||
+             get(/databases/$(database)/documents/appConfig/global).data.allowNewUserSignup == true;
+    }
+
+    // Active non-suspended account check (prevents suspended accounts from reading data on old APKs)
+    function isActiveAccountOrAdmin() {
+      return isSuperAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
+      );
+    }
+
     function isActiveStaff() {
       return isSignedIn() &&
              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'STAFF' &&
              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true;
+    }
+
+    // Server-side Student branch-scope check (enforces Admin/Staff assigned branch access)
+    function canUserAccessBranch(branchId) {
+      return isSuperAdmin() ||
+             isActiveStaff() ||
+             !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+             (
+               get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true && (
+                 !('canAccessAllBranches' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+                 get(/databases/$(database)/documents/users/$(request.auth.uid)).data.canAccessAllBranches == true ||
+                 !('allowedBranchIds' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+                 get(/databases/$(database)/documents/users/$(request.auth.uid)).data.allowedBranchIds.size() == 0 ||
+                 branchId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.allowedBranchIds
+               )
+             );
     }
 
     function hasStaffBranchScope(branchId) {
@@ -64,6 +107,34 @@ service cloud.firestore {
                  get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.canUploadAnyBranch == true
                ) ||
                branchId in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.branchIds
+             );
+    }
+
+    function canStaffPublishDirectly() {
+      return exists(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.active == true &&
+             'canPublishDirectly' in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data &&
+             get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.canPublishDirectly == true;
+    }
+
+    function hasStaffStudentInviteScope(data) {
+      return exists(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.active == true && (
+               (
+                 data.canAccessAllBranches == true &&
+                 'canUploadAnyBranch' in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data &&
+                 get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.canUploadAnyBranch == true
+               ) ||
+               (
+                 data.canAccessAllBranches == false &&
+                 data.branchIds.size() >= 1 && (
+                   (
+                     'canUploadAnyBranch' in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data &&
+                     get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.canUploadAnyBranch == true
+                   ) ||
+                   data.branchIds.hasOnly(get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.branchIds)
+                 )
+               )
              );
     }
 
@@ -90,6 +161,26 @@ service cloud.firestore {
              get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.email == request.auth.token.email.lower();
     }
 
+    function hasApprovedStudentInviteForSelf() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string &&
+             isValidGmailAddress(request.auth.token.email.lower()) &&
+             exists(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())) &&
+             get(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())).data.status == 'APPROVED' &&
+             get(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())).data.gmailVerified == true &&
+             get(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())).data.email == request.auth.token.email.lower();
+    }
+
+    function matchesApprovedStudentInviteScope(data) {
+      return hasApprovedStudentInviteForSelf() &&
+             'allowedBranchIds' in data &&
+             'canAccessAllBranches' in data &&
+             data.allowedBranchIds == get(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())).data.branchIds &&
+             data.canAccessAllBranches == get(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())).data.canAccessAllBranches;
+    }
+
     // ==================== VALIDATION BLUEPRINTS ====================
 
     function isValidUser(data) {
@@ -101,7 +192,8 @@ service cloud.firestore {
               data.keys().hasOnly([
                 'uid', 'displayName', 'email', 'photoUrl', 'role', 'active',
                 'stateId', 'boardId', 'collegeId', 'collegeName', 'courseName',
-                'mobileNumber', 'branchId', 'semester', 'onboardingCompleted',
+                'mobileNumber', 'branchId', 'allowedBranchIds', 'canAccessAllBranches',
+                'semester', 'onboardingCompleted',
                 'fcmToken', 'totalActiveMinutes', 'totalReadingMinutes',
                 'documentsReadCount', 'lastActiveAt', 'lastReadAt', 'lastReadTitle',
                 'createdAt', 'updatedAt'
@@ -119,6 +211,8 @@ service cloud.firestore {
               (!('courseName' in data) || (data.courseName is string && data.courseName.size() <= 120)) &&
               (!('mobileNumber' in data) || (data.mobileNumber is string && data.mobileNumber.size() <= 20)) &&
               isValidOptionalId(data.branchId) &&
+              (!('allowedBranchIds' in data) || isBoundedStringList(data.allowedBranchIds, 30)) &&
+              (!('canAccessAllBranches' in data) || data.canAccessAllBranches is bool) &&
               data.semester is int && data.semester >= 1 && data.semester <= 8 &&
               data.onboardingCompleted is bool &&
               (!('fcmToken' in data) || data.fcmToken == null || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
@@ -284,8 +378,8 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'staffUid', 'staffName', 'staffEmail', 'stateIds', 'boardIds',
-               'collegeIds', 'branchIds', 'canUploadAnyBranch', 'canEditOwnPending',
-               'canReplaceOwn', 'active', 'assignedBy', 'createdAt', 'updatedAt'
+               'collegeIds', 'branchIds', 'canUploadAnyBranch', 'canPublishDirectly',
+               'canEditOwnPending', 'canReplaceOwn', 'active', 'assignedBy', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.staffUid) &&
              data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
@@ -295,6 +389,7 @@ service cloud.firestore {
              isBoundedStringList(data.collegeIds, 100) &&
              isBoundedStringList(data.branchIds, 30) &&
              (!('canUploadAnyBranch' in data) || data.canUploadAnyBranch is bool) &&
+             (!('canPublishDirectly' in data) || data.canPublishDirectly is bool) &&
              data.canEditOwnPending is bool &&
              data.canReplaceOwn is bool &&
              data.active is bool &&
@@ -309,16 +404,42 @@ service cloud.firestore {
                'status', 'invitedBy', 'claimedByUid', 'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'email', 'displayName', 'branchIds', 'canUploadAnyBranch', 'gmailVerified',
-               'status', 'invitedBy', 'claimedByUid', 'createdAt', 'updatedAt'
+               'email', 'displayName', 'branchIds', 'canUploadAnyBranch', 'canPublishDirectly',
+               'gmailVerified', 'status', 'invitedBy', 'claimedByUid', 'createdAt', 'updatedAt'
              ]) &&
              isValidGmailAddress(data.email) &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
              isBoundedStringList(data.branchIds, 30) &&
              (!('canUploadAnyBranch' in data) || data.canUploadAnyBranch is bool) &&
+             (!('canPublishDirectly' in data) || data.canPublishDirectly is bool) &&
              data.gmailVerified is bool &&
              data.status in ['APPROVED', 'CLAIMED', 'REVOKED'] &&
              isValidId(data.invitedBy) &&
+             isValidOptionalId(data.claimedByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStudentInvite(data) {
+      return data.keys().hasAll([
+               'email', 'displayName', 'branchIds', 'canAccessAllBranches',
+               'gmailVerified', 'status', 'invitedBy', 'invitedByRole',
+               'invitedByEmail', 'claimedByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'email', 'displayName', 'branchIds', 'canAccessAllBranches',
+               'gmailVerified', 'status', 'invitedBy', 'invitedByRole',
+               'invitedByEmail', 'claimedByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidGmailAddress(data.email) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             isBoundedStringList(data.branchIds, 30) &&
+             data.canAccessAllBranches is bool &&
+             data.gmailVerified is bool &&
+             data.status in ['APPROVED', 'CLAIMED', 'REVOKED'] &&
+             isValidId(data.invitedBy) &&
+             data.invitedByRole in ['STAFF', 'SUPER_ADMIN'] &&
+             data.invitedByEmail is string && data.invitedByEmail.size() <= 200 &&
              isValidOptionalId(data.claimedByUid) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -389,12 +510,15 @@ service cloud.firestore {
                'backendBaseUrl', 'announcementsEnabled', 'updatedBy', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'maintenanceMode', 'minAppVersionCode', 'maxUploadSizeMb',
+               'maintenanceMode', 'shareInviteEnabled', 'allowNewUserSignup',
+               'minAppVersionCode', 'maxUploadSizeMb',
                'backendBaseUrl', 'announcementsEnabled',
                'adminDriveEmail', 'driveConnected', 'driveRootFolderName',
                'githubRepo', 'updatedBy', 'updatedAt'
              ]) &&
              data.maintenanceMode is bool &&
+             (!('shareInviteEnabled' in data) || data.shareInviteEnabled is bool) &&
+             (!('allowNewUserSignup' in data) || data.allowNewUserSignup is bool) &&
              data.minAppVersionCode is int && data.minAppVersionCode >= 1 && data.minAppVersionCode <= 2147483647 &&
              data.maxUploadSizeMb is int && data.maxUploadSizeMb >= 1 && data.maxUploadSizeMb <= 100 &&
              data.backendBaseUrl is string && data.backendBaseUrl.size() <= 300 &&
@@ -404,6 +528,14 @@ service cloud.firestore {
              (!('driveRootFolderName' in data) || (data.driveRootFolderName is string && data.driveRootFolderName.size() <= 120)) &&
              (!('githubRepo' in data) || (data.githubRepo is string && data.githubRepo.size() <= 160)) &&
              isValidId(data.updatedBy) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPublicAppConfig(data) {
+      return data.keys().hasAll(['shareInviteEnabled', 'maintenanceMode', 'updatedAt']) &&
+             data.keys().hasOnly(['shareInviteEnabled', 'maintenanceMode', 'updatedAt']) &&
+             data.shareInviteEnabled is bool &&
+             data.maintenanceMode is bool &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -419,36 +551,57 @@ service cloud.firestore {
 
     // ==================== COLLECTIONS ====================
 
-    // 1. Users (Strict PII isolation & anti-privilege-escalation)
+    // 1. Users (Strict PII isolation, anti-privilege-escalation, signup gate & maintenance lockout)
     match /users/{userId} {
+      // Allow self-read so client can resolve role and render Maintenance / Suspended screen cleanly
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isSuperAdmin());
-      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && resource.data.uid == request.auth.uid;
       allow list: if isSuperAdmin();
 
       allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
-        // Self-registration strictly locked to STUDENT + active=true (unless bootstrapped Super Admin or Super-Admin-verified Gmail Staff invite)
+        // Super Admin creating Staff or managed accounts
+        (isSuperAdmin() && incoming().uid == userId) ||
+        // Bootstrapped Super Admin first sign-in (always allowed even during maintenance)
         (
           request.auth.uid == userId &&
           incoming().uid == request.auth.uid &&
           incoming().active == true &&
-          (
-            incoming().role == 'STUDENT' ||
-            (incoming().role == 'SUPER_ADMIN' && isBootstrappedAdmin()) ||
-            (incoming().role == 'STAFF' && hasApprovedStaffInviteForSelf())
-          )
+          incoming().role == 'SUPER_ADMIN' &&
+          isBootstrappedAdmin()
         ) ||
-        // Super Admin creating Staff or managed accounts
-        (isSuperAdmin() && incoming().uid == userId)
+        // Self-registration while app is operational (blocked during maintenance mode)
+        (
+          isAppOperationalOrAdmin() &&
+          request.auth.uid == userId &&
+          incoming().uid == request.auth.uid &&
+          incoming().active == true && (
+            // Pre-approved verified Gmail Staff invite
+            (incoming().role == 'STAFF' && hasApprovedStaffInviteForSelf()) ||
+            // Pre-approved verified Gmail Student invite (allowed even when allowNewUserSignup == false)
+            (incoming().role == 'STUDENT' && matchesApprovedStudentInviteScope(incoming())) ||
+            // Open Student self-registration ONLY when Admin enabled allowNewUserSignup
+            (
+              incoming().role == 'STUDENT' &&
+              isNewUserSignupAllowed() &&
+              !hasApprovedStudentInviteForSelf() &&
+              (!('allowedBranchIds' in incoming()) || incoming().allowedBranchIds.size() == 0) &&
+              (!('canAccessAllBranches' in incoming()) || incoming().canAccessAllBranches == true)
+            )
+          )
+        )
       );
 
       allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) &&
                        incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt && (
-        // Action 1: Super Admin user governance (role, active suspension, profile)
+        // Action 1: Super Admin user governance (role, active suspension, branch access, profile)
         isSuperAdmin() ||
-        // Action 2: User updating own academic preferences only (cannot change role, active, email)
+        // Action 2: Active user updating own academic preferences only while operational
+        // (NEVER allowed to self-modify role, active, email, allowedBranchIds, or canAccessAllBranches)
         (
+          isAppOperationalOrAdmin() &&
           request.auth.uid == userId &&
+          existing().active == true &&
           incoming().role == existing().role &&
           incoming().active == existing().active &&
           incoming().email == existing().email &&
@@ -462,6 +615,7 @@ service cloud.firestore {
         ) ||
         // Action 3: Verified Gmail Student claiming a Super-Admin-approved Staff invite
         (
+          isAppOperationalOrAdmin() &&
           request.auth.uid == userId &&
           existing().role == 'STUDENT' &&
           existing().active == true &&
@@ -470,6 +624,20 @@ service cloud.firestore {
           incoming().email == existing().email &&
           hasApprovedStaffInviteForSelf() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['role', 'onboardingCompleted', 'updatedAt'])
+        ) ||
+        // Action 4: Verified Gmail Student claiming an Admin/Staff-approved Student branch invite
+        (
+          isAppOperationalOrAdmin() &&
+          request.auth.uid == userId &&
+          existing().role == 'STUDENT' &&
+          existing().active == true &&
+          incoming().role == 'STUDENT' &&
+          incoming().active == true &&
+          incoming().email == existing().email &&
+          matchesApprovedStudentInviteScope(incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'allowedBranchIds', 'canAccessAllBranches', 'branchId', 'updatedAt'
+          ])
         )
       );
 
@@ -487,8 +655,8 @@ service cloud.firestore {
 
     // 3. States & Union Territories
     match /states/{stateId} {
-      allow get: if isSignedIn() && isValidId(stateId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && resource.data.active == true;
+      allow get: if isSignedIn() && isValidId(stateId) && (isSuperAdmin() || (isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && existing().active == true));
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && resource.data.active == true;
       allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(stateId) && isValidState(incoming());
       allow update: if isSuperAdmin() && isValidId(stateId) && isValidState(incoming()) && incoming().createdAt == existing().createdAt;
@@ -497,8 +665,8 @@ service cloud.firestore {
 
     // 4. Diploma Education Boards
     match /boards/{boardId} {
-      allow get: if isSignedIn() && isValidId(boardId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && resource.data.active == true;
+      allow get: if isSignedIn() && isValidId(boardId) && (isSuperAdmin() || (isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && existing().active == true));
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && resource.data.active == true;
       allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(boardId) && isValidBoard(incoming());
       allow update: if isSuperAdmin() && isValidId(boardId) && isValidBoard(incoming()) && incoming().createdAt == existing().createdAt;
@@ -507,18 +675,18 @@ service cloud.firestore {
 
     // 5. Colleges
     match /colleges/{collegeId} {
-      allow get: if isSignedIn() && isValidId(collegeId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && resource.data.active == true;
+      allow get: if isSignedIn() && isValidId(collegeId) && (isSuperAdmin() || (isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && existing().active == true));
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && resource.data.active == true;
       allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(collegeId) && isValidCollege(incoming());
       allow update: if isSuperAdmin() && isValidId(collegeId) && isValidCollege(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isSuperAdmin() && isValidId(collegeId);
     }
 
-    // 6. Branches
+    // 6. Branches (Only Super Admin creates/updates/deletes standard branches)
     match /branches/{branchId} {
-      allow get: if isSignedIn() && isValidId(branchId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && resource.data.active == true;
+      allow get: if isSignedIn() && isValidId(branchId) && (isSuperAdmin() || (isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && existing().active == true));
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && resource.data.active == true;
       allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(branchId) && isValidBranch(incoming());
       allow update: if isSuperAdmin() && isValidId(branchId) && isValidBranch(incoming()) && incoming().createdAt == existing().createdAt;
@@ -527,69 +695,90 @@ service cloud.firestore {
 
     // 7. Semesters
     match /semesters/{semesterId} {
-      allow get: if isSignedIn() && isValidId(semesterId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && resource.data.active == true;
+      allow get: if isSignedIn() && isValidId(semesterId) && (isSuperAdmin() || (isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && existing().active == true));
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && resource.data.active == true;
       allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(semesterId) && isValidSemester(incoming());
       allow update: if isSuperAdmin() && isValidId(semesterId) && isValidSemester(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isSuperAdmin() && isValidId(semesterId);
     }
 
-    // 8. Subjects
+    // 8. Subjects (Only Super Admin creates/updates/deletes standard subjects)
     match /subjects/{subjectId} {
-      allow get: if isSignedIn() && isValidId(subjectId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && resource.data.active == true;
+      allow get: if isSignedIn() && isValidId(subjectId) && (isSuperAdmin() || (isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && existing().active == true));
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && resource.data.active == true;
       allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(subjectId) && isValidSubject(incoming());
       allow update: if isSuperAdmin() && isValidId(subjectId) && isValidSubject(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isSuperAdmin() && isValidId(subjectId);
     }
 
-    // 8b. Categories (Admin & Active Staff can create categories; Students read active categories)
+    // 8b. Categories (Admin & Active Staff while operational; Active users read)
     match /categories/{categoryId} {
-      allow get: if isSignedIn() && isValidId(categoryId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && resource.data.active == true;
+      allow get: if isSignedIn() && isValidId(categoryId) && (isSuperAdmin() || (isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && existing().active == true));
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && resource.data.active == true;
       allow list: if isSuperAdmin();
       allow create: if isSignedIn() && isValidId(categoryId) && isValidCategory(incoming()) &&
-                       incoming().createdBy == request.auth.uid && (isSuperAdmin() || isActiveStaff());
+                       incoming().createdBy == request.auth.uid && (
+                         isSuperAdmin() ||
+                         (isAppOperationalOrAdmin() && isActiveStaff())
+                       );
       allow update: if isSuperAdmin() && isValidId(categoryId) && isValidCategory(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isSuperAdmin() && isValidId(categoryId);
     }
 
-    // 9. Educational Materials (Strict role, publication status & no-self-approval enforcement)
+    // 9. Educational Materials (Strict role, maintenance lockout, active check, branch scope & no-self-approval)
     match /materials/{materialId} {
       allow get: if isSignedIn() && isValidId(materialId) && (
-        existing().status == 'PUBLISHED' ||
-        existing().uploadedBy == request.auth.uid ||
-        isSuperAdmin()
+        isSuperAdmin() ||
+        (
+          isAppOperationalOrAdmin() &&
+          isActiveAccountOrAdmin() && (
+            (existing().status == 'PUBLISHED' && canUserAccessBranch(existing().branchId)) ||
+            existing().uploadedBy == request.auth.uid
+          )
+        )
       );
 
-      allow list: if isSignedIn() && resource.data.status == 'PUBLISHED';
-      allow list: if isSignedIn() && resource.data.uploadedBy == request.auth.uid;
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && resource.data.status == 'PUBLISHED';
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && resource.data.uploadedBy == request.auth.uid;
       allow list: if isSuperAdmin();
 
       allow create: if isSignedIn() && isValidId(materialId) && isValidMaterial(incoming()) &&
                        incoming().uploadedBy == request.auth.uid && (
         // Super Admin can publish or queue directly
         isSuperAdmin() ||
-        // Active Staff can only submit PENDING materials within assigned branch scope
+        // Active Staff (while operational) can submit PENDING within assigned branch scope,
+        // OR publish directly ONLY if Super Admin explicitly enabled `canPublishDirectly`.
         (
+          isAppOperationalOrAdmin() &&
           isActiveStaff() &&
-          incoming().status == 'PENDING' &&
-          incoming().approvedBy == '' &&
-          (!('approvedAt' in incoming()) || incoming().approvedAt == null) &&
           incoming().viewCount == 0 &&
-          hasStaffBranchScope(incoming().branchId)
+          hasStaffBranchScope(incoming().branchId) && (
+            (
+              incoming().status == 'PENDING' &&
+              incoming().approvedBy == '' &&
+              (!('approvedAt' in incoming()) || incoming().approvedAt == null)
+            ) ||
+            (
+              canStaffPublishDirectly() &&
+              incoming().status == 'PUBLISHED' &&
+              incoming().approvedBy == request.auth.uid &&
+              'approvedAt' in incoming() &&
+              isValidTimestamp(incoming().approvedAt)
+            )
+          )
         )
       );
 
       allow update: if isSignedIn() && isValidId(materialId) && isValidMaterial(incoming()) &&
                        incoming().uploadedBy == existing().uploadedBy &&
                        incoming().uploadedAt == existing().uploadedAt && (
-        // Action 1: Super Admin approval, rejection, replacement, archival
+        // Action 1: Super Admin approval, rejection, replacement, archival, catalog cascade
         isSuperAdmin() ||
-        // Action 2: Staff editing/resubmitting their own PENDING or REJECTED material (NEVER self-approving)
+        // Action 2: Staff editing/resubmitting their own PENDING or REJECTED material while operational
         (
+          isAppOperationalOrAdmin() &&
           isActiveStaff() &&
           existing().uploadedBy == request.auth.uid &&
           existing().status in ['PENDING', 'REJECTED'] &&
@@ -608,23 +797,39 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidId(materialId) && (
         isSuperAdmin() ||
-        (isActiveStaff() && existing().uploadedBy == request.auth.uid && existing().status == 'PENDING')
+        (isAppOperationalOrAdmin() && isActiveStaff() && existing().uploadedBy == request.auth.uid && existing().status == 'PENDING')
       );
 
-      // 9b. Built-in Cloud Vault Binary Chunks (strictly inheriting parent material RBAC)
+      // 9b. Built-in Cloud Vault Binary Chunks (strictly inheriting parent material RBAC, branch scope & maintenance lockout)
       match /chunks/{chunkId} {
         allow get: if isSignedIn() && isValidId(materialId) && isValidId(chunkId) &&
                       exists(/databases/$(database)/documents/materials/$(materialId)) && (
-          get(/databases/$(database)/documents/materials/$(materialId)).data.status == 'PUBLISHED' ||
-          get(/databases/$(database)/documents/materials/$(materialId)).data.uploadedBy == request.auth.uid ||
-          isSuperAdmin()
+          isSuperAdmin() ||
+          (
+            isAppOperationalOrAdmin() &&
+            isActiveAccountOrAdmin() && (
+              (
+                get(/databases/$(database)/documents/materials/$(materialId)).data.status == 'PUBLISHED' &&
+                canUserAccessBranch(get(/databases/$(database)/documents/materials/$(materialId)).data.branchId)
+              ) ||
+              get(/databases/$(database)/documents/materials/$(materialId)).data.uploadedBy == request.auth.uid
+            )
+          )
         );
 
         allow list: if isSignedIn() && isValidId(materialId) &&
                        exists(/databases/$(database)/documents/materials/$(materialId)) && (
-          get(/databases/$(database)/documents/materials/$(materialId)).data.status == 'PUBLISHED' ||
-          get(/databases/$(database)/documents/materials/$(materialId)).data.uploadedBy == request.auth.uid ||
-          isSuperAdmin()
+          isSuperAdmin() ||
+          (
+            isAppOperationalOrAdmin() &&
+            isActiveAccountOrAdmin() && (
+              (
+                get(/databases/$(database)/documents/materials/$(materialId)).data.status == 'PUBLISHED' &&
+                canUserAccessBranch(get(/databases/$(database)/documents/materials/$(materialId)).data.branchId)
+              ) ||
+              get(/databases/$(database)/documents/materials/$(materialId)).data.uploadedBy == request.auth.uid
+            )
+          )
         );
 
         allow create, update: if isSignedIn() && isValidId(materialId) && isValidId(chunkId) &&
@@ -633,9 +838,16 @@ service cloud.firestore {
                                  exists(/databases/$(database)/documents/materials/$(materialId)) && (
           isSuperAdmin() ||
           (
+            isAppOperationalOrAdmin() &&
             isActiveStaff() &&
             get(/databases/$(database)/documents/materials/$(materialId)).data.uploadedBy == request.auth.uid &&
-            get(/databases/$(database)/documents/materials/$(materialId)).data.status == 'PENDING' &&
+            (
+              get(/databases/$(database)/documents/materials/$(materialId)).data.status == 'PENDING' ||
+              (
+                get(/databases/$(database)/documents/materials/$(materialId)).data.status == 'PUBLISHED' &&
+                canStaffPublishDirectly()
+              )
+            ) &&
             hasStaffBranchScope(get(/databases/$(database)/documents/materials/$(materialId)).data.branchId)
           )
         );
@@ -643,6 +855,7 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(materialId) && isValidId(chunkId) && (
           isSuperAdmin() ||
           (
+            isAppOperationalOrAdmin() &&
             isActiveStaff() &&
             exists(/databases/$(database)/documents/materials/$(materialId)) &&
             get(/databases/$(database)/documents/materials/$(materialId)).data.uploadedBy == request.auth.uid &&
@@ -655,11 +868,12 @@ service cloud.firestore {
     // 10. Staff Scope Assignments (Admin-managed; newly claiming verified Staff may create own initial scope from invite)
     match /staffAssignments/{assignmentId} {
       allow get: if isSignedIn() && isValidId(assignmentId) && (request.auth.uid == assignmentId || isSuperAdmin());
-      allow list: if isSignedIn() && resource.data.staffUid == request.auth.uid;
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && resource.data.staffUid == request.auth.uid;
       allow list: if isSuperAdmin();
       allow create: if isSignedIn() && isValidId(assignmentId) && isValidStaffAssignment(incoming()) && incoming().staffUid == assignmentId && (
         isSuperAdmin() ||
         (
+          isAppOperationalOrAdmin() &&
           request.auth.uid == assignmentId &&
           hasApprovedStaffInviteForSelf() &&
           incoming().staffEmail.lower() == request.auth.token.email.lower() &&
@@ -679,6 +893,21 @@ service cloud.firestore {
               get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.canUploadAnyBranch == true
             )
           ) &&
+          (
+            !('canPublishDirectly' in incoming()) ||
+            (
+              incoming().canPublishDirectly == false &&
+              (
+                !('canPublishDirectly' in get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data) ||
+                get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.canPublishDirectly == false
+              )
+            ) ||
+            (
+              incoming().canPublishDirectly == true &&
+              'canPublishDirectly' in get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data &&
+              get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.canPublishDirectly == true
+            )
+          ) &&
           incoming().assignedBy == get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.invitedBy &&
           incoming().active == true
         )
@@ -694,6 +923,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidGmailAddress(inviteEmail) && (
         isSuperAdmin() ||
         (
+          isAppOperationalOrAdmin() &&
           request.auth.token.email_verified == true &&
           request.auth.token.email is string &&
           request.auth.token.email.lower() == inviteEmail
@@ -716,6 +946,7 @@ service cloud.firestore {
         isSuperAdmin() ||
         // Action 2: Invited user with verified Gmail marking their own APPROVED invite as CLAIMED
         (
+          isAppOperationalOrAdmin() &&
           request.auth.token.email_verified == true &&
           request.auth.token.email is string &&
           request.auth.token.email.lower() == inviteEmail &&
@@ -728,22 +959,84 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() && isValidGmailAddress(inviteEmail);
     }
 
-    // 11. Bookmarks (Strictly student-owned isolation)
+    // 10c. Verified Gmail Student Invites (Super Admin & scoped Active Staff approve verified Gmail with branch access)
+    match /studentInvites/{inviteEmail} {
+      allow get: if isSignedIn() && isValidGmailAddress(inviteEmail) && (
+        isSuperAdmin() ||
+        (isAppOperationalOrAdmin() && isActiveStaff()) ||
+        (
+          isAppOperationalOrAdmin() &&
+          request.auth.token.email_verified == true &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == inviteEmail
+        )
+      );
+      allow list: if isSuperAdmin() || (isAppOperationalOrAdmin() && isActiveStaff());
+      allow create: if isSignedIn() &&
+                       isValidGmailAddress(inviteEmail) &&
+                       isValidStudentInvite(incoming()) &&
+                       incoming().email == inviteEmail &&
+                       incoming().gmailVerified == true &&
+                       incoming().status == 'APPROVED' &&
+                       incoming().invitedBy == request.auth.uid && (
+                         (isSuperAdmin() && incoming().invitedByRole == 'SUPER_ADMIN') ||
+                         (
+                           isAppOperationalOrAdmin() &&
+                           isActiveStaff() &&
+                           incoming().invitedByRole == 'STAFF' &&
+                           hasStaffStudentInviteScope(incoming())
+                         )
+                       );
+      allow update: if isSignedIn() &&
+                       isValidGmailAddress(inviteEmail) &&
+                       isValidStudentInvite(incoming()) &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt && (
+        // Action 1: Super Admin full control over student invites
+        isSuperAdmin() ||
+        // Action 2: Active Staff updating/revoking their OWN student invites within their branch scope
+        (
+          isAppOperationalOrAdmin() &&
+          isActiveStaff() &&
+          existing().invitedBy == request.auth.uid &&
+          incoming().invitedBy == request.auth.uid &&
+          incoming().invitedByRole == 'STAFF' && (
+            (incoming().status == 'REVOKED' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            (incoming().status == 'APPROVED' && hasStaffStudentInviteScope(incoming()))
+          )
+        ) ||
+        // Action 3: Invited Student with verified Gmail marking their own APPROVED invite as CLAIMED
+        (
+          isAppOperationalOrAdmin() &&
+          request.auth.token.email_verified == true &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == inviteEmail &&
+          existing().status == 'APPROVED' &&
+          incoming().status == 'CLAIMED' &&
+          incoming().claimedByUid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'updatedAt'])
+        )
+      );
+      allow delete: if isSuperAdmin() && isValidGmailAddress(inviteEmail);
+    }
+
+    // 11. Bookmarks (Strictly student-owned isolation + operational & branch enforcement)
     match /bookmarks/{bookmarkId} {
-      allow get: if isSignedIn() && isValidId(bookmarkId) && existing().userId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow create: if isSignedIn() && isValidId(bookmarkId) &&
+      allow get: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && isValidId(bookmarkId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && isValidId(bookmarkId) &&
                        incoming().userId == request.auth.uid &&
                        isValidBookmark(incoming()) &&
-                       exists(/databases/$(database)/documents/materials/$(incoming().materialId));
+                       exists(/databases/$(database)/documents/materials/$(incoming().materialId)) &&
+                       canUserAccessBranch(get(/databases/$(database)/documents/materials/$(incoming().materialId)).data.branchId);
       allow update: if false;
-      allow delete: if isSignedIn() && isValidId(bookmarkId) && existing().userId == request.auth.uid;
+      allow delete: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && isValidId(bookmarkId) && existing().userId == request.auth.uid;
     }
 
     // 12. Notifications
     match /notifications/{notificationId} {
-      allow get: if isSignedIn() && isValidId(notificationId) && (existing().active == true || isSuperAdmin());
-      allow list: if isSignedIn() && resource.data.active == true;
+      allow get: if isSignedIn() && isValidId(notificationId) && (isSuperAdmin() || (isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && existing().active == true));
+      allow list: if isSignedIn() && isAppOperationalOrAdmin() && isActiveAccountOrAdmin() && resource.data.active == true;
       allow list: if isSuperAdmin();
       allow create: if isSuperAdmin() && isValidId(notificationId) && isValidNotification(incoming()) && incoming().createdBy == request.auth.uid;
       allow update: if isSuperAdmin() && isValidId(notificationId) && isValidNotification(incoming()) && incoming().createdAt == existing().createdAt;
@@ -757,18 +1050,26 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(logId) && isValidAuditLog(incoming()) &&
                        incoming().actorUid == request.auth.uid && (
         (isSuperAdmin() && incoming().actorRole == 'SUPER_ADMIN') ||
-        (isActiveStaff() && incoming().actorRole == 'STAFF')
+        (isAppOperationalOrAdmin() && isActiveStaff() && incoming().actorRole == 'STAFF')
       );
       allow update: if false;
       allow delete: if false;
     }
 
     // 14. App Configuration
+    // - `global`: signed-in readable (so app detects maintenanceMode/minVersion/shareInviteEnabled cleanly)
+    // - `public`: publicly gettable ONLY for 3 safe booleans/timestamp so GitHub Pages mirrors Share & Maintenance switches
     match /appConfig/{configId} {
-      allow get: if isSignedIn() && configId == 'global';
+      allow get: if (isSignedIn() && configId == 'global') || configId == 'public';
       allow list: if isSuperAdmin();
-      allow create: if isSuperAdmin() && isValidId(configId) && isValidAppConfig(incoming());
-      allow update: if isSuperAdmin() && isValidId(configId) && isValidAppConfig(incoming());
+      allow create: if isSuperAdmin() && (
+        (configId == 'global' && isValidAppConfig(incoming())) ||
+        (configId == 'public' && isValidPublicAppConfig(incoming()))
+      );
+      allow update: if isSuperAdmin() && (
+        (configId == 'global' && isValidAppConfig(incoming())) ||
+        (configId == 'public' && isValidPublicAppConfig(incoming()))
+      );
       allow delete: if false;
     }
   }

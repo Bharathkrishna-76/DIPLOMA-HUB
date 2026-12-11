@@ -424,3 +424,74 @@ fun AccountSuspendedScreen(
         }
     }
 }
+
+@Composable
+fun ActivationPausedScreen(
+    email: String,
+    onRetry: () -> Unit,
+    onSignOut: () -> Unit,
+) {
+    Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp)
+                    .testTag("activation_paused_screen"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Block,
+                        contentDescription = "New user activation paused",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(44.dp),
+                    )
+                    Text(
+                        text = "New User Activation Paused",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = "Open sign-ups are currently disabled by the Administrator. Ask your Admin or Staff to pre-approve $email for your branch, then tap Check Again.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    GradientButton(
+                        text = "Check Again",
+                        onClick = onRetry,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("activation_paused_retry_button"),
+                    )
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("activation_paused_sign_out_button"),
+                    ) {
+                        Text(stringResource(R.string.sign_out), textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+}
+

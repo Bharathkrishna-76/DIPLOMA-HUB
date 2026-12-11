@@ -3,55 +3,95 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Diploma Study Hub — India Polytechnic Digital Learning Platform</title>
-  <meta name="description" content="Centralized branch-wise, semester-wise, and subject-wise educational resources for Diploma students across all 28 Indian States and 8 Union Territories." />
+  <title>Diploma Study Hub — Study Smarter Every Semester</title>
+  <meta name="description" content="Diploma Study Hub brings your branch-wise notes, previous question papers, lab manuals, and exam revision guides together in one clean Android app." />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="hero">
-    <nav class="nav container">
-      <a class="brand" href="index.html">
+    <div class="hero-grid-pattern" aria-hidden="true"></div>
+    <div class="hero-orb-accent" aria-hidden="true"></div>
+
+    <nav class="nav container" aria-label="Main">
+      <a class="brand" href="#top">
         <span class="brand-mark">DSH</span>
         <span class="brand-name">Diploma Study Hub</span>
       </a>
-      <div class="nav-links">
-        <a href="index.html" class="active">Home</a>
-        <a href="changelog.html">Changelog</a>
-        <a href="status.html">Status</a>
-        <a href="privacy.html">Privacy</a>
-        <a href="terms.html">Terms</a>
-      </div>
+      <a id="nav-download-btn" class="btn btn-secondary btn-sm" href="#benefits">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+        <span>Get App</span>
+      </a>
     </nav>
 
-    <div class="hero-grid container">
+    <div id="top" class="hero-grid container">
       <div>
-        <p id="referral-banner" class="badge badge-stable" style="display: none; margin-bottom: 12px;"></p>
-        <p class="eyebrow">All 28 States &amp; 8 Union Territories • Multi-Board Polytechnic Catalog</p>
-        <h1>Every Diploma Note, Question Paper &amp; Lab Manual in One Place.</h1>
-        <p class="lead">
-          Built for polytechnic students across India with state, board, college, branch, semester,
-          and subject-level organization—paired with secure in-app PDF reading and verified faculty moderation.
-        </p>
-        <div class="cta-row">
-          <a id="download-apk-btn" class="btn btn-primary" href="#releases">Download Latest APK</a>
-          <a class="btn btn-secondary" href="changelog.html">Changelog &amp; Test Builds</a>
+        <div id="referral-banner" class="referral-pill" role="status"></div>
+        <div class="hero-pill">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span>Free Android App for Diploma Students</span>
         </div>
-        <p id="release-meta" class="release-meta">Checking latest GitHub Release…</p>
+
+        <h1>
+          Study Smarter.
+          <span class="gradient-text">Score Higher</span>
+          Every Semester.
+        </h1>
+
+        <p class="lead">
+          All your diploma notes, previous year question papers, and lab guides organized cleanly in one fast, easy-to-use app.
+        </p>
+
+        <div id="status-notice-banner" class="referral-pill" role="alert" style="display:none; background: rgba(245, 158, 11, 0.2); border-color: rgba(251, 191, 36, 0.55); color: #fef3c7;"></div>
+
+        <div id="hero-cta-row" class="cta-row">
+          <a id="download-apk-btn" class="btn btn-primary" href="#benefits">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span id="download-apk-label">Download Android App</span>
+          </a>
+          <a class="btn btn-secondary" href="#benefits">
+            <span>See Benefits</span>
+          </a>
+        </div>
+
+        <p id="release-meta" class="release-meta">Ready for Android • Free Download</p>
+
+        <div class="hero-highlights">
+          <span class="hero-highlight-item">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
+            Zero clutter
+          </span>
+          <span class="hero-highlight-item">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
+            Fast exam revision
+          </span>
+          <span class="hero-highlight-item">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg>
+            Free for students
+          </span>
+        </div>
       </div>
 
-      <aside class="qr-card" aria-label="Scan QR Code to Download">
-        <div class="qr-card-title">Scan to Install on Android</div>
-        <div class="qr-card-sub">Share in classrooms or student WhatsApp groups</div>
-        <div class="qr-toggle" role="tablist" aria-label="QR Link Target">
-          <button id="qr-mode-apk" type="button" class="active" role="tab" aria-selected="true">Direct APK</button>
-          <button id="qr-mode-page" type="button" role="tab" aria-selected="false">Website</button>
+      <aside id="qr-card" class="qr-card" aria-label="Scan QR Code to Download">
+        <div class="qr-card-title">Scan to Install</div>
+        <div class="qr-card-sub">Point your phone camera to get the app</div>
+        <div class="qr-toggle" role="tablist" aria-label="QR Target">
+          <button id="qr-mode-apk" type="button" class="active" role="tab" aria-selected="true">Direct App</button>
+          <button id="qr-mode-page" type="button" role="tab" aria-selected="false">Share Page</button>
         </div>
         <div id="qr-container" class="qr-frame" aria-live="polite">
           <span>Generating QR…</span>
         </div>
         <div class="qr-actions">
           <button id="copy-link-btn" type="button" class="btn btn-outline btn-sm">Copy Link</button>
-          <button id="download-qr-btn" type="button" class="btn btn-primary btn-sm">Save QR SVG</button>
+          <button id="download-qr-btn" type="button" class="btn btn-primary btn-sm">Save QR</button>
         </div>
         <div id="qr-caption" class="qr-caption"></div>
       </aside>
@@ -59,66 +99,110 @@
   </header>
 
   <main>
-    <section id="features" class="section container">
-      <h2>Designed for Indian Diploma Education</h2>
-      <div class="grid">
-        <article class="card">
-          <h3>National to College Hierarchy</h3>
-          <p>Browse India &gt; State/UT &gt; Education Board &gt; College &gt; Branch &gt; Semester &gt; Subject &gt; Material without waiting for app updates.</p>
+    <section id="benefits" class="section container">
+      <div class="section-header reveal">
+        <span class="section-kicker">Why Students Love It</span>
+        <h2>Everything You Need to Stay Exam-Ready</h2>
+        <p class="section-lead">Simple, organized, and built to save your study time every single day.</p>
+      </div>
+
+      <div class="benefits-grid">
+        <article class="benefit-card accent-violet reveal" style="--delay: 40ms;">
+          <div class="benefit-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+            </svg>
+          </div>
+          <h3>Semester-Wise Organization</h3>
+          <p>Reach your exact branch, semester, and subject notes in seconds instead of searching through messy chats and folders.</p>
         </article>
-        <article class="card">
-          <h3>Verified Study Resources</h3>
-          <p>Access Study Notes, Previous Question Papers, Important Questions, Model Papers, Lab Manuals, and Assignments vetted through Staff and Super Admin moderation.</p>
+
+        <article class="benefit-card accent-sky reveal" style="--delay: 100ms;">
+          <div class="benefit-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="16" y1="13" x2="8" y2="13" />
+              <line x1="16" y1="17" x2="8" y2="17" />
+            </svg>
+          </div>
+          <h3>Notes, Papers &amp; Lab Guides</h3>
+          <p>Study notes, previous question papers, important questions, model papers, and lab manuals neatly grouped in one place.</p>
         </article>
-        <article class="card">
-          <h3>Protected In-App PDF Reader</h3>
-          <p>Stream published PDFs directly inside the app via authenticated endpoints with zoom, page jump, and offline bookmark metadata caching.</p>
+
+        <article class="benefit-card accent-emerald reveal" style="--delay: 160ms;">
+          <div class="benefit-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+            </svg>
+          </div>
+          <h3>Comfortable Reading Experience</h3>
+          <p>Enjoy crisp zoom, smooth scrolling, and eye-friendly reading comfort designed for long exam preparation sessions.</p>
         </article>
-        <article class="card">
-          <h3>Role-Based Academic Governance</h3>
-          <p>Strict zero-trust isolation between Student, Staff, and Super Admin roles backed by Firebase Authentication, App Check, and Cloud Firestore rules.</p>
+
+        <article class="benefit-card accent-amber reveal" style="--delay: 220ms;">
+          <div class="benefit-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+            </svg>
+          </div>
+          <h3>Save Favorites for Quick Revision</h3>
+          <p>Keep your most important chapters and exam papers one tap away so last-minute revision feels calm and focused.</p>
+        </article>
+
+        <article class="benefit-card accent-rose reveal" style="--delay: 280ms;">
+          <div class="benefit-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+          </div>
+          <h3>Fresh Material Alerts</h3>
+          <p>Spot newly uploaded notes and question papers right away so you are always studying with the latest resources.</p>
+        </article>
+
+        <article id="benefit-share-card" class="benefit-card accent-indigo reveal" style="--delay: 340ms;">
+          <div class="benefit-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="18" cy="5" r="3" />
+              <circle cx="6" cy="12" r="3" />
+              <circle cx="18" cy="19" r="3" />
+              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+            </svg>
+          </div>
+          <h3>Easy to Share with Friends</h3>
+          <p>Share the app link or QR code with classmates in one tap so your whole study group prepares together effortlessly.</p>
         </article>
       </div>
     </section>
 
-    <section id="releases" class="section section-alt">
-      <div class="container">
-        <h2>Latest Android Release</h2>
-        <div class="release-card">
-          <div class="release-header">
-            <div>
-              <div class="badge-row">
-                <span id="release-tag" class="badge">v1.0.0</span>
-                <span id="release-channel" class="badge badge-stable">Stable</span>
-              </div>
-              <h3 id="release-title">Diploma Study Hub for Android</h3>
-            </div>
-            <div class="release-actions">
-              <a id="release-sha-link" class="btn btn-outline btn-sm" href="changelog.html" style="display: none;">SHA-256 Checksum</a>
-              <a id="release-page-link" class="btn btn-primary btn-sm" href="https://github.com" target="_blank" rel="noopener noreferrer">Open GitHub Releases</a>
-            </div>
-          </div>
-          <div id="release-notes" class="release-notes">
-            Signed Android APKs and SHA-256 verification checksums are automatically published via GitHub Actions on approved release tags.
-          </div>
-          <p class="checksum-note">
-            Verify your download integrity using the accompanying <code>.sha256</code> file before installing. Looking for earlier versions or the latest 7 Admin &amp; Staff test builds? Visit the <a href="changelog.html">Changelog &amp; Test Track</a>.
-          </p>
+    <section id="bottom-cta-section" class="section container" style="padding-top: 12px;">
+      <div class="cta-banner reveal">
+        <div>
+          <h2>Ready to Make Studying Easier?</h2>
+          <p>Download Diploma Study Hub on your Android phone and keep all your semester materials right in your pocket.</p>
         </div>
+        <a id="bottom-download-btn" class="btn btn-primary" href="#top">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span id="bottom-download-label">Download Android App</span>
+        </a>
       </div>
     </section>
   </main>
 
   <footer class="footer">
     <div class="container footer-inner">
-      <p>&copy; <span id="year"></span> Diploma Study Hub. Educational platform for Indian polytechnic students.</p>
+      <p>&copy; <span id="year"></span> Diploma Study Hub</p>
       <div class="footer-links">
-        <a href="changelog.html">Changelog</a>
-        <a href="status.html">Status</a>
         <a href="privacy.html">Privacy</a>
         <a href="terms.html">Terms</a>
-        <a href="delete-account.html">Delete Account</a>
-        <a href="mailto:echo.cloud76@gmail.com">Contact</a>
       </div>
     </div>
   </footer>
@@ -127,6 +211,9 @@
   <script src="site.js"></script>
   <script>
     document.getElementById('year').textContent = new Date().getFullYear();
+    if (window.DSH && window.DSH.initRevealAnimations) {
+      window.DSH.initRevealAnimations();
+    }
 
     (function showReferralBanner() {
       try {
@@ -134,8 +221,8 @@
         const ref = (params.get('ref') || '').trim();
         if (/^[A-Za-z0-9_-]{3,24}$/.test(ref)) {
           const banner = document.getElementById('referral-banner');
-          banner.textContent = `Invited by a friend • Invite Code: ${ref}`;
-          banner.style.display = 'inline-block';
+          banner.textContent = `Invited by a friend • Code: ${ref}`;
+          banner.style.display = 'inline-flex';
         }
       } catch {}
     })();
@@ -154,17 +241,16 @@
       const caption = document.getElementById('qr-caption');
       container.replaceChildren();
       try {
-        // Keep payload within QR capacity; fall back to website URL if download URL is unusually long.
         const qrPayload = targetUrl.length <= 250 ? targetUrl : websiteUrl;
-        currentQrSvg = window.DSH.buildQrSvgElement(qrPayload, '#0b2545');
+        currentQrSvg = window.DSH.buildQrSvgElement(qrPayload, '#1e1b4b');
         container.appendChild(currentQrSvg);
-        caption.textContent = label || qrPayload;
-      } catch (err) {
+        caption.textContent = label || '';
+      } catch {
         currentQrSvg = null;
         const msg = document.createElement('span');
-        msg.textContent = 'Open link below to download';
+        msg.textContent = 'Use the download button to install';
         container.appendChild(msg);
-        caption.textContent = targetUrl;
+        caption.textContent = '';
       }
     }
 
@@ -178,9 +264,9 @@
       pageBtn.setAttribute('aria-selected', String(mode === 'page'));
 
       if (mode === 'apk' && latestApkUrl) {
-        renderQr(latestApkUrl, 'Direct signed APK link');
+        renderQr(latestApkUrl, 'Direct Android app download');
       } else {
-        renderQr(websiteUrl, websiteUrl);
+        renderQr(websiteUrl, 'Shareable download page');
       }
     }
 
@@ -196,21 +282,19 @@
     async function loadLatestRelease() {
       const metaEl = document.getElementById('release-meta');
       const downloadBtn = document.getElementById('download-apk-btn');
-      const releasePageLink = document.getElementById('release-page-link');
-      const shaLink = document.getElementById('release-sha-link');
-      const channelBadge = document.getElementById('release-channel');
+      const downloadLabel = document.getElementById('download-apk-label');
+      const navBtn = document.getElementById('nav-download-btn');
+      const bottomBtn = document.getElementById('bottom-download-btn');
+      const bottomLabel = document.getElementById('bottom-download-label');
       const repo = window.DSH.resolveGitHubRepo();
 
-      renderQr(websiteUrl, websiteUrl);
-
-      if (!repo) {
-        metaEl.textContent = 'Host via GitHub Pages (Actions) to load the live APK download and QR code.';
-        return;
-      }
+      renderQr(websiteUrl, 'Shareable download page');
+      if (!repo) return;
 
       const releasesUrl = `https://github.com/${repo}/releases`;
-      releasePageLink.href = releasesUrl;
       downloadBtn.href = releasesUrl;
+      navBtn.href = releasesUrl;
+      bottomBtn.href = releasesUrl;
       latestApkUrl = releasesUrl;
 
       try {
@@ -219,51 +303,97 @@
         const data = stable || releases.find((r) => (r.assets || []).some((a) => a.name.endsWith('.apk'))) || releases[0] || null;
 
         if (!data) {
-          downloadBtn.textContent = 'Open GitHub Releases';
-          metaEl.textContent = 'Open GitHub Releases to download the APK (sign in if repository is private).';
-          renderQr(releasesUrl, 'GitHub Releases page');
+          renderQr(releasesUrl, 'App download page');
           return;
         }
 
         const apkAsset = (data.assets || []).find((a) => a.name.endsWith('.apk'));
-        const shaAsset = (data.assets || []).find((a) => a.name.endsWith('.sha256'));
-        const channelLabel = data.prerelease ? 'Test Pre-Release' : 'Latest Stable';
-
-        document.getElementById('release-tag').textContent = data.tag_name || channelLabel;
-        channelBadge.textContent = channelLabel;
-        channelBadge.className = data.prerelease ? 'badge badge-test' : 'badge badge-stable';
-        document.getElementById('release-title').textContent = data.name || 'Diploma Study Hub';
-
-        if (data.html_url && window.DSH.isTrustedGitHubUrl(data.html_url)) {
-          releasePageLink.href = data.html_url;
-        }
-        document.getElementById('release-notes').textContent =
-          data.body || 'Bug fixes, academic catalog updates, and performance improvements.';
-
-        if (shaAsset && window.DSH.isTrustedGitHubUrl(shaAsset.browser_download_url)) {
-          shaLink.href = shaAsset.browser_download_url;
-          shaLink.style.display = 'inline-flex';
-        }
-
         if (apkAsset && window.DSH.isTrustedGitHubUrl(apkAsset.browser_download_url)) {
           downloadBtn.href = apkAsset.browser_download_url;
-          downloadBtn.textContent = `Download ${data.tag_name} APK`;
+          navBtn.href = apkAsset.browser_download_url;
+          bottomBtn.href = apkAsset.browser_download_url;
+          downloadLabel.textContent = `Download ${data.tag_name}`;
+          bottomLabel.textContent = `Download ${data.tag_name}`;
           latestApkUrl = apkAsset.browser_download_url;
-          metaEl.textContent = `${channelLabel} ${data.tag_name} • ${window.DSH.formatBytes(apkAsset.size)} • ${window.DSH.formatDate(data.published_at)} • Android 7.0+`;
+          metaEl.textContent = `Version ${data.tag_name} • ${window.DSH.formatBytes(apkAsset.size)} • Android 7.0+`;
           setQrMode(currentQrMode);
-        } else {
-          downloadBtn.textContent = `Open ${data.tag_name} on GitHub`;
-          metaEl.textContent = `${channelLabel} ${data.tag_name} available on GitHub Releases.`;
-          latestApkUrl = releasePageLink.href;
+        } else if (data.html_url && window.DSH.isTrustedGitHubUrl(data.html_url)) {
+          downloadBtn.href = data.html_url;
+          navBtn.href = data.html_url;
+          bottomBtn.href = data.html_url;
+          latestApkUrl = data.html_url;
+          metaEl.textContent = `Version ${data.tag_name} • Free Android App`;
           setQrMode(currentQrMode);
         }
       } catch {
-        downloadBtn.textContent = 'Open GitHub Releases';
-        metaEl.textContent = 'Open GitHub Releases to download the signed Android APK.';
+        // Keep clean default download state
       }
     }
 
-    loadLatestRelease();
+    function applyPublicAccessStatus(status) {
+      if (!status) return false;
+      const isMaintenance = Boolean(status.maintenanceMode);
+      const isShareDisabled = status.shareInviteEnabled === false;
+      if (!isMaintenance && !isShareDisabled) return false;
+
+      const noticeEl = document.getElementById('status-notice-banner');
+      const refBanner = document.getElementById('referral-banner');
+      const navBtn = document.getElementById('nav-download-btn');
+      const downloadBtn = document.getElementById('download-apk-btn');
+      const bottomCta = document.getElementById('bottom-cta-section');
+      const qrCard = document.getElementById('qr-card');
+      const metaEl = document.getElementById('release-meta');
+      const shareBenefit = document.getElementById('benefit-share-card');
+
+      const noticeText = isMaintenance
+        ? 'App Temporarily Under Maintenance — Download & access will resume shortly.'
+        : 'App Sharing & Download Links Are Currently Paused by the Administrator.';
+
+      if (noticeEl) {
+        noticeEl.textContent = noticeText;
+        noticeEl.style.display = 'inline-flex';
+      }
+      if (refBanner) refBanner.style.display = 'none';
+      if (navBtn) navBtn.style.display = 'none';
+      if (downloadBtn) {
+        downloadBtn.style.display = 'none';
+        downloadBtn.removeAttribute('href');
+      }
+      if (bottomCta) bottomCta.style.display = 'none';
+      if (shareBenefit && isShareDisabled) shareBenefit.style.display = 'none';
+      if (metaEl) {
+        metaEl.textContent = isMaintenance
+          ? 'Maintenance in progress • Please check back soon'
+          : 'Download link disabled • Contact your administrator for access';
+      }
+      if (qrCard) {
+        qrCard.innerHTML = '';
+        const title = document.createElement('div');
+        title.className = 'qr-card-title';
+        title.textContent = isMaintenance ? 'Under Maintenance' : 'Links Paused';
+        const sub = document.createElement('div');
+        sub.className = 'qr-card-sub';
+        sub.style.marginTop = '8px';
+        sub.textContent = isMaintenance
+          ? 'Diploma Study Hub is undergoing scheduled maintenance. Downloads and invites will return once maintenance completes.'
+          : 'Public app sharing and install links are currently disabled by the Administrator.';
+        qrCard.appendChild(title);
+        qrCard.appendChild(sub);
+      }
+      return true;
+    }
+
+    async function initPage() {
+      const status = window.DSH && window.DSH.fetchPublicAppStatus
+        ? await window.DSH.fetchPublicAppStatus()
+        : { shareInviteEnabled: true, maintenanceMode: false };
+      if (applyPublicAccessStatus(status)) {
+        return;
+      }
+      await loadLatestRelease();
+    }
+
+    initPage();
   </script>
 </body>
 </html>

@@ -92,6 +92,8 @@ data class UserProfile(
     val collegeId: String = "",
     val collegeName: String = "",
     val branchId: String = "",
+    val allowedBranchIds: List<String> = emptyList(),
+    val canAccessAllBranches: Boolean = true,
     val courseName: String = "",
     val mobileNumber: String = "",
     val semester: Int = 1,
@@ -121,6 +123,7 @@ data class StaffAssignment(
     val collegeIds: List<String> = emptyList(),
     val branchIds: List<String> = emptyList(),
     val canUploadAnyBranch: Boolean = false,
+    val canPublishDirectly: Boolean = false,
     val canEditOwnPending: Boolean = true,
     val canReplaceOwn: Boolean = true,
     val active: Boolean = true,
@@ -148,9 +151,30 @@ data class StaffInvite(
     val displayName: String = "",
     val branchIds: List<String> = emptyList(),
     val canUploadAnyBranch: Boolean = false,
+    val canPublishDirectly: Boolean = false,
     val gmailVerified: Boolean = true,
     val status: String = StaffInviteStatus.APPROVED.name,
     val invitedBy: String = "",
+    val claimedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val parsedStatus: StaffInviteStatus get() = StaffInviteStatus.fromRaw(status)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class StudentInvite(
+    @DocumentId val id: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val branchIds: List<String> = emptyList(),
+    val canAccessAllBranches: Boolean = false,
+    val gmailVerified: Boolean = true,
+    val status: String = StaffInviteStatus.APPROVED.name,
+    val invitedBy: String = "",
+    val invitedByRole: String = UserRole.SUPER_ADMIN.name,
+    val invitedByEmail: String = "",
     val claimedByUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -177,6 +201,8 @@ data class AuditLogEntry(
 data class AppConfig(
     @DocumentId val id: String = "global",
     val maintenanceMode: Boolean = false,
+    val shareInviteEnabled: Boolean = true,
+    val allowNewUserSignup: Boolean = true,
     val minAppVersionCode: Int = 1,
     val maxUploadSizeMb: Int = 25,
     val backendBaseUrl: String = "",

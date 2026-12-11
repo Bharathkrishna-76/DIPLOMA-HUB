@@ -26,11 +26,13 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -181,6 +183,19 @@ fun AdminUsersTab(
                                         )
                                     }
                                     if (showStudentTelemetry) {
+                                        val accessLabel = if (user.canAccessAllBranches || user.allowedBranchIds.isEmpty()) {
+                                            "Branch Access: All Branches"
+                                        } else {
+                                            val codes = user.allowedBranchIds.mapNotNull { id ->
+                                                branches.firstOrNull { it.id == id }?.shortCode
+                                            }.joinToString(", ")
+                                            "Branch Access: ${codes.ifBlank { "${user.allowedBranchIds.size} Branch(es)" }}"
+                                        }
+                                        Text(
+                                            text = accessLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = EmeraldScale.S600,
+                                        )
                                         val engagementLine = buildString {
                                             append("Enrolled: ${FormatUtils.formatDate(user.createdAt)}")
                                             append(" • Active: ${AdminReportExporter.formatDurationMinutes(user.totalActiveMinutes)}")
@@ -201,7 +216,7 @@ fun AdminUsersTab(
                                         }
                                     } else if (staffAssign != null) {
                                         val branchSummary = if (staffAssign.canUploadAnyBranch) {
-                                            "Upload Rule: Any Branch Enabled (Admin Override)"
+                                            "Upload Rule: Any Branch Enabled"
                                         } else {
                                             val codes = staffAssign.branchIds.mapNotNull { id ->
                                                 branches.firstOrNull { it.id == id }?.shortCode
@@ -209,10 +224,15 @@ fun AdminUsersTab(
                                             if (codes.isNotBlank()) "Upload Rule: Assigned Only ($codes)"
                                             else "Upload Rule: No Branch Assigned"
                                         }
+                                        val publishRule = if (staffAssign.canPublishDirectly) {
+                                            " • Direct Publish ON"
+                                        } else {
+                                            " • Admin Approval Required"
+                                        }
                                         Text(
-                                            text = branchSummary,
+                                            text = branchSummary + publishRule,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (staffAssign.canUploadAnyBranch) EmeraldScale.S600 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (staffAssign.canPublishDirectly || staffAssign.canUploadAnyBranch) EmeraldScale.S600 else MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -314,13 +334,14 @@ fun AdminCreateStaffTab(
     isBusy: Boolean,
     onEmailChanged: () -> Unit,
     onVerifyGmail: (String) -> Unit,
-    onGrantStaffAccess: (String, String, List<String>, Boolean) -> Unit,
+    onGrantStaffAccess: (String, String, List<String>, Boolean, Boolean) -> Unit,
     onRevokeInvite: (String) -> Unit,
 ) {
     var displayName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var selectedBranches by remember { mutableStateOf<Set<String>>(emptySet()) }
     var allowUploadAnyBranch by remember { mutableStateOf(false) }
+    var allowDirectPublish by remember { mutableStateOf(false) }
 
     val canGrantAccess = verificationState is StaffGmailVerificationState.VerifiedExistingStudent ||
         verificationState is StaffGmailVerificationState.VerifiedNewGmail
@@ -397,7 +418,6 @@ fun AdminCreateStaffTab(
 
                     HorizontalDivider()
 
-                    // Per-Staff Branch Upload Rule Toggle
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -424,6 +444,35 @@ fun AdminCreateStaffTab(
                             checked = allowUploadAnyBranch,
                             onCheckedChange = { allowUploadAnyBranch = it },
                             modifier = Modifier.testTag("admin_create_staff_any_branch_switch"),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Direct Publish Without Approval",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (allowDirectPublish) {
+                                    "Enabled: Staff uploads go LIVE to Students immediately without waiting for Admin approval."
+                                } else {
+                                    "Default: Staff uploads require Super Admin review and approval first."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Switch(
+                            checked = allowDirectPublish,
+                            onCheckedChange = { allowDirectPublish = it },
+                            modifier = Modifier.testTag("admin_create_staff_direct_publish_switch"),
                         )
                     }
 
@@ -462,11 +511,13 @@ fun AdminCreateStaffTab(
                         email,
                         selectedBranches.toList(),
                         allowUploadAnyBranch,
+                        allowDirectPublish,
                     )
                     displayName = ""
                     email = ""
                     selectedBranches = emptySet()
                     allowUploadAnyBranch = false
+                    allowDirectPublish = false
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -646,9 +697,9 @@ fun AdminStaffPermissionsTab(
     staffUsers: List<UserProfile>,
     assignments: List<StaffAssignment>,
     branches: List<BranchEntity>,
-    onSavePermissions: (UserProfile, List<String>, List<String>, List<String>, List<String>, Boolean, Boolean, Boolean, Boolean) -> Unit,
+    onSavePermissions: (UserProfile, List<String>, List<String>, List<String>, List<String>, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
     pendingStaffInvites: List<StaffInvite> = emptyList(),
-    onUpdateInviteBranches: ((String, List<String>, Boolean) -> Unit)? = null,
+    onUpdateInviteBranches: ((String, List<String>, Boolean, Boolean) -> Unit)? = null,
 ) {
     ResponsiveScreenContainer(maxContentWidth = 880.dp) { metrics ->
         LazyColumn(
@@ -663,16 +714,16 @@ fun AdminStaffPermissionsTab(
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Staff Branch Upload Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Staff Upload & Publish Permissions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Rule: By default, Staff can only upload to their registered/assigned branch(es). Enable the toggle for selected Staff to allow uploading to any branch.",
+                        text = "Control each Staff member's assigned branches, Any-Branch access, and whether they can publish documents directly without waiting for Admin approval.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             if (staffUsers.isEmpty() && pendingStaffInvites.isEmpty()) {
-                item { EmptyStateCard("No Staff", "Create or promote a staff account first.") }
+                item { EmptyStateCard("No Staff", "Add or promote a staff account first.") }
             } else {
                 items(staffUsers, key = { it.uid }) { staff ->
                     val current = assignments.firstOrNull { it.staffUid == staff.uid }
@@ -681,6 +732,9 @@ fun AdminStaffPermissionsTab(
                     }
                     var canUploadAnyBranch by remember(staff.uid, current) {
                         mutableStateOf(current?.canUploadAnyBranch ?: false)
+                    }
+                    var canPublishDirectly by remember(staff.uid, current) {
+                        mutableStateOf(current?.canPublishDirectly ?: false)
                     }
                     var active by remember(staff.uid, current) { mutableStateOf(current?.active ?: true) }
 
@@ -698,7 +752,10 @@ fun AdminStaffPermissionsTab(
                                     modifier = Modifier.weight(1f),
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                ScopePill(if (canUploadAnyBranch) "ANY BRANCH" else "ASSIGNED ONLY")
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    ScopePill(if (canUploadAnyBranch) "ANY BRANCH" else "ASSIGNED")
+                                    if (canPublishDirectly) ScopePill("DIRECT PUBLISH")
+                                }
                             }
 
                             Row(
@@ -716,7 +773,7 @@ fun AdminStaffPermissionsTab(
                                         text = if (canUploadAnyBranch) {
                                             "Enabled — can upload across all active branches"
                                         } else {
-                                            "Disabled — strictly restricted to selected branch(es)"
+                                            "Disabled — restricted to selected branch(es)"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -727,6 +784,35 @@ fun AdminStaffPermissionsTab(
                                     checked = canUploadAnyBranch,
                                     onCheckedChange = { canUploadAnyBranch = it },
                                     modifier = Modifier.testTag("admin_perm_any_branch_switch_${staff.uid}"),
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Direct Publish Without Approval",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        text = if (canPublishDirectly) {
+                                            "Enabled — uploads publish immediately without Admin review"
+                                        } else {
+                                            "Disabled — uploads wait for Super Admin approval"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Switch(
+                                    checked = canPublishDirectly,
+                                    onCheckedChange = { canPublishDirectly = it },
+                                    modifier = Modifier.testTag("admin_perm_direct_publish_switch_${staff.uid}"),
                                 )
                             }
 
@@ -770,6 +856,7 @@ fun AdminStaffPermissionsTab(
                                         current?.boardIds.orEmpty(),
                                         current?.collegeIds.orEmpty(),
                                         canUploadAnyBranch,
+                                        canPublishDirectly,
                                         true,
                                         true,
                                         active,
@@ -796,6 +883,9 @@ fun AdminStaffPermissionsTab(
                         var inviteAnyBranch by remember(invite.email, invite.canUploadAnyBranch) {
                             mutableStateOf(invite.canUploadAnyBranch)
                         }
+                        var inviteDirectPublish by remember(invite.email, invite.canPublishDirectly) {
+                            mutableStateOf(invite.canPublishDirectly)
+                        }
                         GlassSurfaceCard(contentPadding = 14.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
@@ -810,7 +900,10 @@ fun AdminStaffPermissionsTab(
                                         modifier = Modifier.weight(1f),
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    ScopePill(if (inviteAnyBranch) "ANY BRANCH" else "INVITED")
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        ScopePill(if (inviteAnyBranch) "ANY BRANCH" else "INVITED")
+                                        if (inviteDirectPublish) ScopePill("DIRECT PUBLISH")
+                                    }
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -829,6 +922,24 @@ fun AdminStaffPermissionsTab(
                                         onCheckedChange = { inviteAnyBranch = it },
                                     )
                                 }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Direct Publish Without Approval",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Switch(
+                                        checked = inviteDirectPublish,
+                                        onCheckedChange = { inviteDirectPublish = it },
+                                        modifier = Modifier.testTag("admin_perm_invite_direct_publish_switch_${invite.email}"),
+                                    )
+                                }
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     branches.forEach { branch ->
                                         val selected = branch.id in chosenBranches
@@ -844,7 +955,14 @@ fun AdminStaffPermissionsTab(
                                 if (onUpdateInviteBranches != null) {
                                     GradientButton(
                                         text = "Save Invite Permissions",
-                                        onClick = { onUpdateInviteBranches(invite.email, chosenBranches.toList(), inviteAnyBranch) },
+                                        onClick = {
+                                            onUpdateInviteBranches(
+                                                invite.email,
+                                                chosenBranches.toList(),
+                                                inviteAnyBranch,
+                                                inviteDirectPublish,
+                                            )
+                                        },
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
@@ -1094,6 +1212,7 @@ fun AdminCollegesTab(
 fun AdminBranchesTab(
     branches: List<BranchEntity>,
     onAddBranch: (String, String, String, Int) -> Unit,
+    onUpdateBranch: ((String, String, String, String, Int) -> Unit)? = null,
     onDeleteBranch: ((BranchEntity) -> Unit)? = null,
 ) {
     var name by remember { mutableStateOf("") }
@@ -1101,6 +1220,7 @@ fun AdminBranchesTab(
     var desc by remember { mutableStateOf("") }
     var sems by remember { mutableIntStateOf(6) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var editingBranch by remember { mutableStateOf<BranchEntity?>(null) }
 
     ResponsiveScreenContainer(maxContentWidth = 760.dp) { metrics ->
         LazyColumn(
@@ -1116,9 +1236,14 @@ fun AdminBranchesTab(
             item {
                 GlassSurfaceCard(contentPadding = 16.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Add Branch", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        OutlinedTextField(value = name, onValueChange = { name = it; errorMsg = null }, label = { Text("Name *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = code, onValueChange = { code = it; errorMsg = null }, label = { Text("Code (e.g., AI-ML) *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        Text("Create Standard Branch", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Only Admin creates standard branch names. Any change syncs immediately to Staff and Students.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(value = name, onValueChange = { name = it; errorMsg = null }, label = { Text("Name *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().testTag("admin_branch_name_input"))
+                        OutlinedTextField(value = code, onValueChange = { code = it; errorMsg = null }, label = { Text("Code (e.g., AI-ML) *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().testTag("admin_branch_code_input"))
                         OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                         Text(
                             text = "Total Semesters ($sems selected)",
@@ -1152,19 +1277,101 @@ fun AdminBranchesTab(
                                     errorMsg = null
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_add_branch_button"),
                         )
                     }
                 }
             }
-            items(branches, key = { it.id }) { br ->
-                CatalogSimpleRow(
-                    title = "${br.shortCode} — ${br.name}",
-                    subtitle = "${br.totalSemesters} Semesters",
-                    onDelete = onDeleteBranch?.let { fn -> { fn(br) } },
-                )
+            if (branches.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = "No Standard Branches Yet",
+                        subtitle = "Create your first branch above. No branches are auto-restored.",
+                    )
+                }
+            } else {
+                items(branches, key = { it.id }) { br ->
+                    CatalogSimpleRow(
+                        title = "${br.shortCode} — ${br.name}",
+                        subtitle = "${br.totalSemesters} Semesters",
+                        onEdit = onUpdateBranch?.let { { editingBranch = br } },
+                        editTestTag = "admin_edit_branch_${br.id}",
+                        onDelete = onDeleteBranch?.let { fn -> { fn(br) } },
+                    )
+                }
             }
         }
+    }
+
+    editingBranch?.let { target ->
+        var editName by remember(target.id) { mutableStateOf(target.name) }
+        var editCode by remember(target.id) { mutableStateOf(target.shortCode) }
+        var editDesc by remember(target.id) { mutableStateOf(target.description) }
+        var editSems by remember(target.id) { mutableIntStateOf(target.totalSemesters.coerceIn(1, 8)) }
+        var editErr by remember(target.id) { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { editingBranch = null },
+            title = { Text("Edit Standard Branch") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { editName = it; editErr = null },
+                        label = { Text("Branch Name *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_edit_branch_name_input"),
+                    )
+                    OutlinedTextField(
+                        value = editCode,
+                        onValueChange = { editCode = it; editErr = null },
+                        label = { Text("Short Code *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_edit_branch_code_input"),
+                    )
+                    OutlinedTextField(
+                        value = editDesc,
+                        onValueChange = { editDesc = it },
+                        label = { Text("Description") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        (1..8).forEach { count ->
+                            FilterChip(
+                                selected = editSems == count,
+                                onClick = { editSems = count },
+                                label = { Text("$count Sems") },
+                            )
+                        }
+                    }
+                    editErr?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                GradientButton(
+                    text = "Save & Sync",
+                    onClick = {
+                        if (editName.trim().length < 2 || editCode.trim().length < 2) {
+                            editErr = "Enter both branch name and code (at least 2 characters)."
+                        } else {
+                            onUpdateBranch?.invoke(target.id, editName, editCode, editDesc, editSems)
+                            editingBranch = null
+                        }
+                    },
+                    modifier = Modifier.testTag("admin_save_branch_edit_button"),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { editingBranch = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 
@@ -1247,20 +1454,29 @@ fun AdminSubjectsTab(
     subjects: List<SubjectEntity>,
     onAddSubject: (String, String, String, Int, String) -> Unit,
     semesters: List<SemesterEntity> = emptyList(),
+    onUpdateSubject: ((String, String, String, String, Int, String) -> Unit)? = null,
     onDeleteSubject: ((SubjectEntity) -> Unit)? = null,
 ) {
-    val semesterNumbers = remember(semesters) {
-        semesters.map { it.number }.filter { it in 1..8 }.distinct().sorted().ifEmpty { (1..6).toList() }
-    }
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var branchId by remember { mutableStateOf(branches.firstOrNull()?.id.orEmpty()) }
+    val selectedBranch = remember(branches, branchId) { branches.firstOrNull { it.id == branchId } }
+    val semesterNumbers = remember(selectedBranch, semesters) {
+        com.diplomastudyhub.core.util.CatalogSyncResolver.resolveSemestersForBranch(selectedBranch, semesters)
+    }
     var sem by remember { mutableIntStateOf(semesterNumbers.firstOrNull { it == 3 } ?: semesterNumbers.first()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var editingSubject by remember { mutableStateOf<SubjectEntity?>(null) }
 
     LaunchedEffect(branches) {
-        if (branchId.isBlank() && branches.isNotEmpty()) {
-            branchId = branches.first().id
+        branchId = com.diplomastudyhub.core.util.CatalogSyncResolver.resolveSelectedId(
+            branchId,
+            branches.map { it.id },
+        )
+    }
+    LaunchedEffect(semesterNumbers) {
+        if (sem !in semesterNumbers && semesterNumbers.isNotEmpty()) {
+            sem = semesterNumbers.first()
         }
     }
 
@@ -1278,9 +1494,14 @@ fun AdminSubjectsTab(
             item {
                 GlassSurfaceCard(contentPadding = 16.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Add Subject", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        OutlinedTextField(value = name, onValueChange = { name = it; errorMsg = null }, label = { Text("Name *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = code, onValueChange = { code = it; errorMsg = null }, label = { Text("Code (e.g., CS304) *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        Text("Create Standard Subject", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Subjects sync live to Staff upload forms and Student browsers.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(value = name, onValueChange = { name = it; errorMsg = null }, label = { Text("Name *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().testTag("admin_subject_name_input"))
+                        OutlinedTextField(value = code, onValueChange = { code = it; errorMsg = null }, label = { Text("Code (e.g., CS304) *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().testTag("admin_subject_code_input"))
                         CatalogDropdownSelector("Branch", branches.firstOrNull { it.id == branchId }?.name ?: "Select Branch", branches.map { it.id to "${it.shortCode} — ${it.name}" }, { branchId = it; errorMsg = null }, "admin_sub_branch")
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1304,7 +1525,7 @@ fun AdminSubjectsTab(
                                 when {
                                     name.trim().length < 2 -> errorMsg = "Enter a subject name (at least 2 characters)."
                                     code.trim().length < 2 -> errorMsg = "Enter a subject code (at least 2 characters)."
-                                    branchId.isBlank() -> errorMsg = "Select a branch first."
+                                    branchId.isBlank() -> errorMsg = "Create & select a branch first."
                                     else -> {
                                         onAddSubject(name, code, branchId, sem, "")
                                         name = ""
@@ -1320,15 +1541,99 @@ fun AdminSubjectsTab(
                     }
                 }
             }
-            items(subjects, key = { it.id }) { sub ->
-                val branchLabel = branches.firstOrNull { it.id == sub.branchId }?.shortCode ?: sub.branchId
-                CatalogSimpleRow(
-                    title = "${sub.code} — ${sub.name}",
-                    subtitle = "Branch: $branchLabel • Sem ${sub.semester}",
-                    onDelete = onDeleteSubject?.let { fn -> { fn(sub) } },
-                )
+            if (subjects.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = "No Subjects Added",
+                        subtitle = "Create subjects above after adding standard branches.",
+                    )
+                }
+            } else {
+                items(subjects, key = { it.id }) { sub ->
+                    val branchLabel = branches.firstOrNull { it.id == sub.branchId }?.shortCode ?: sub.branchId
+                    CatalogSimpleRow(
+                        title = "${sub.code} — ${sub.name}",
+                        subtitle = "Branch: $branchLabel • Sem ${sub.semester}",
+                        onEdit = onUpdateSubject?.let { { editingSubject = sub } },
+                        editTestTag = "admin_edit_subject_${sub.id}",
+                        onDelete = onDeleteSubject?.let { fn -> { fn(sub) } },
+                    )
+                }
             }
         }
+    }
+
+    editingSubject?.let { target ->
+        var editName by remember(target.id) { mutableStateOf(target.name) }
+        var editCode by remember(target.id) { mutableStateOf(target.code) }
+        var editBranchId by remember(target.id) { mutableStateOf(target.branchId) }
+        var editSem by remember(target.id) { mutableIntStateOf(target.semester.coerceIn(1, 8)) }
+        var editErr by remember(target.id) { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { editingSubject = null },
+            title = { Text("Edit Subject") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { editName = it; editErr = null },
+                        label = { Text("Subject Name *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_edit_subject_name_input"),
+                    )
+                    OutlinedTextField(
+                        value = editCode,
+                        onValueChange = { editCode = it; editErr = null },
+                        label = { Text("Subject Code *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_edit_subject_code_input"),
+                    )
+                    CatalogDropdownSelector(
+                        label = "Branch",
+                        selectedLabel = branches.firstOrNull { it.id == editBranchId }?.name ?: "Select Branch",
+                        options = branches.map { it.id to "${it.shortCode} — ${it.name}" },
+                        onSelect = { editBranchId = it },
+                        testTag = "admin_edit_sub_branch",
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        (1..8).forEach { s ->
+                            FilterChip(
+                                selected = editSem == s,
+                                onClick = { editSem = s },
+                                label = { Text("S$s") },
+                            )
+                        }
+                    }
+                    editErr?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                GradientButton(
+                    text = "Save & Sync",
+                    onClick = {
+                        when {
+                            editName.trim().length < 2 -> editErr = "Enter a subject name."
+                            editCode.trim().length < 2 -> editErr = "Enter a subject code."
+                            editBranchId.isBlank() -> editErr = "Select a branch."
+                            else -> {
+                                onUpdateSubject?.invoke(target.id, editName, editCode, editBranchId, editSem, target.boardId)
+                                editingSubject = null
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("admin_save_subject_edit_button"),
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { editingSubject = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 
@@ -1442,9 +1747,8 @@ fun AdminSettingsTab(
     onConnectAdminDrive: (String, String) -> Unit,
     onVerifyAdminDrive: (String) -> Unit,
     onTestBackend: (String) -> Unit = {},
-    onRunAutoSetup: () -> Unit = {},
     onSwitchToBuiltInCloud: () -> Unit = {},
-    onSave: (Boolean, Int, Int, String, Boolean, String, String) -> Unit,
+    onSave: (Boolean, Boolean, Boolean, Int, Int, String, Boolean, String, String) -> Unit,
     themePreference: ThemePreference = ThemePreference.SYSTEM,
     accentPalette: AccentPalette = AccentPalette.AURORA,
     onThemeChange: (ThemePreference) -> Unit = {},
@@ -1452,6 +1756,8 @@ fun AdminSettingsTab(
     onSignOut: () -> Unit = {},
 ) {
     var maintenance by remember(config) { mutableStateOf(config.maintenanceMode) }
+    var shareInviteEnabled by remember(config) { mutableStateOf(config.shareInviteEnabled) }
+    var allowNewUserSignup by remember(config) { mutableStateOf(config.allowNewUserSignup) }
     var announcements by remember(config) { mutableStateOf(config.announcementsEnabled) }
     var maxUploadMb by remember(config) { mutableStateOf(config.maxUploadSizeMb.toString()) }
     var minVersion by remember(config) { mutableStateOf(config.minAppVersionCode.toString()) }
@@ -1492,8 +1798,153 @@ fun AdminSettingsTab(
                 ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Cloud Document Storage", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Access & Security Controls", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            GlassSurfaceCard(contentPadding = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Maintenance Mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "Locks out all Students, Staff, and older app versions immediately at the server level while keeping Super Admin active.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = maintenance,
+                            onCheckedChange = { maintenance = it },
+                            modifier = Modifier.testTag("admin_settings_maintenance_switch"),
+                        )
+                    }
 
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Share & Invite Option (App + Web)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (shareInviteEnabled) {
+                                    "Enabled: Staff & Students see Share/Invite options and the download webpage link is active."
+                                } else {
+                                    "Disabled: Share/Invite options are hidden for Staff & Students and the download webpage link is disabled."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = shareInviteEnabled,
+                            onCheckedChange = { shareInviteEnabled = it },
+                            modifier = Modifier.testTag("admin_settings_share_invite_switch"),
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Allow New User Activation", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (allowNewUserSignup) {
+                                    "Open: Any new Google user can sign in and activate automatically."
+                                } else {
+                                    "Invite Only: New users cannot activate unless Admin or Staff pre-approves their Gmail address."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = allowNewUserSignup,
+                            onCheckedChange = { allowNewUserSignup = it },
+                            modifier = Modifier.testTag("admin_settings_new_user_signup_switch"),
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Announcements", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = announcements,
+                            onCheckedChange = { announcements = it },
+                            modifier = Modifier.testTag("admin_settings_announcements_switch"),
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = githubRepo,
+                        onValueChange = { githubRepo = it },
+                        label = { Text("GitHub Repo (owner/repo)") },
+                        placeholder = { Text("owner/repo") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_github_repo_input"),
+                    )
+                    OutlinedTextField(
+                        value = maxUploadMb,
+                        onValueChange = { maxUploadMb = it.filter(Char::isDigit) },
+                        label = { Text("Max Document Size (MB)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = minVersion,
+                        onValueChange = { minVersion = it.filter(Char::isDigit) },
+                        label = { Text("Min App Version Code") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            GradientButton(
+                text = "Save Controls & Sync",
+                enabled = !isBusy,
+                isLoading = isBusy,
+                onClick = {
+                    onSave(
+                        maintenance,
+                        shareInviteEnabled,
+                        allowNewUserSignup,
+                        minVersion.toIntOrNull() ?: 1,
+                        maxUploadMb.toIntOrNull() ?: 25,
+                        backendUrl,
+                        announcements,
+                        lockedDriveEmail,
+                        githubRepo,
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_save_config_button"),
+            )
+
+            Text("Cloud Document Storage", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             GlassSurfaceCard(contentPadding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -1523,9 +1974,9 @@ fun AdminSettingsTab(
                     ) {
                         Text(
                             text = if (isAppsScriptLinked) {
-                                "Personal Google Drive ($lockedDriveEmail) is active. Every Staff & Admin upload saves structure-wise under $rootFolderName/ — 100% free, no developer console required."
+                                "Personal Google Drive ($lockedDriveEmail) is active. Every Staff & Admin upload saves structure-wise under $rootFolderName/."
                             } else {
-                                "Zero Setup Required: Staff uploads (PDF, Word, PPTX, Notebook) and in-app reading work immediately using Built-in Cloud Storage. Optionally link $lockedDriveEmail's personal Google Drive below for free."
+                                "Built-in Cloud Storage is active for all PDF, Word, PPTX, and Notebook uploads. Optionally link $lockedDriveEmail's personal Drive below."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -1561,7 +2012,7 @@ fun AdminSettingsTab(
                         onValueChange = { backendUrl = it },
                         label = { Text("Optional Free Personal Drive URL") },
                         placeholder = { Text("https://script.google.com/macros/s/.../exec") },
-                        supportingText = { Text("Leave blank to use Built-in Cloud Storage immediately (recommended).") },
+                        supportingText = { Text("Leave blank to use Built-in Cloud Storage immediately.") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -1584,24 +2035,6 @@ fun AdminSettingsTab(
                         ) {
                             Text("Switch to Built-in Cloud (Zero Setup)", textAlign = TextAlign.Center)
                         }
-                    }
-
-                    OutlinedButton(
-                        onClick = onRunAutoSetup,
-                        enabled = !isBusy,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("admin_settings_auto_setup_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Run Full Auto-Setup (Cloud + Catalog)", textAlign = TextAlign.Center)
                     }
 
                     OutlinedButton(
@@ -1643,7 +2076,7 @@ fun AdminSettingsTab(
                     ) {
                         Text(
                             if (showPersonalDriveGuide) "Hide Free Personal Drive Steps"
-                            else "Optional: Link Personal Drive (Free — 3 Steps)",
+                            else "Optional: Link Personal Drive (3 Steps)",
                         )
                     }
                     if (showPersonalDriveGuide) {
@@ -1657,7 +2090,7 @@ fun AdminSettingsTab(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    text = "Link Personal Google Drive ($lockedDriveEmail) — 100% Free:",
+                                    text = "Link Personal Google Drive ($lockedDriveEmail):",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -1672,7 +2105,7 @@ fun AdminSettingsTab(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = "3. Paste the Web app URL (https://script.google.com/macros/s/.../exec) above, tap Save, then tap Verify Storage. All uploads save structure-wise inside '$rootFolderName/'.",
+                                    text = "3. Paste the Web app URL above, tap Save Controls & Sync, then Verify Storage.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1691,18 +2124,13 @@ fun AdminSettingsTab(
                                     text = if (isAppsScriptLinked) "Open Apps Script" else "Link Personal Drive",
                                     enabled = !isBusy,
                                     onClick = { onConnectAdminDrive(lockedDriveEmail, backendUrl) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("admin_link_drive_button"),
+                                    modifier = Modifier.fillMaxWidth().testTag("admin_link_drive_button"),
                                 )
                                 OutlinedButton(
                                     onClick = { onVerifyAdminDrive(backendUrl) },
                                     enabled = !isBusy,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("admin_verify_drive_button"),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_verify_drive_button"),
                                 ) {
                                     Text("Verify Storage", textAlign = TextAlign.Center)
                                 }
@@ -1710,10 +2138,7 @@ fun AdminSettingsTab(
                                     onClick = { onTestBackend(backendUrl) },
                                     enabled = !isBusy,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("admin_test_backend_button"),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_test_backend_button"),
                                 ) {
                                     Text("Test Connection", textAlign = TextAlign.Center)
                                 }
@@ -1728,18 +2153,13 @@ fun AdminSettingsTab(
                                         text = if (isAppsScriptLinked) "Open Apps Script" else "Link Personal Drive",
                                         enabled = !isBusy,
                                         onClick = { onConnectAdminDrive(lockedDriveEmail, backendUrl) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("admin_link_drive_button"),
+                                        modifier = Modifier.weight(1f).testTag("admin_link_drive_button"),
                                     )
                                     OutlinedButton(
                                         onClick = { onVerifyAdminDrive(backendUrl) },
                                         enabled = !isBusy,
                                         shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("admin_verify_drive_button"),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("admin_verify_drive_button"),
                                     ) {
                                         Text("Verify Storage", textAlign = TextAlign.Center)
                                     }
@@ -1748,10 +2168,7 @@ fun AdminSettingsTab(
                                     onClick = { onTestBackend(backendUrl) },
                                     enabled = !isBusy,
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("admin_test_backend_button"),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_test_backend_button"),
                                 ) {
                                     Text("Test Storage Connection", textAlign = TextAlign.Center)
                                 }
@@ -1760,76 +2177,6 @@ fun AdminSettingsTab(
                     }
                 }
             }
-
-            Text("Configuration", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            GlassSurfaceCard(contentPadding = 16.dp) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Maintenance Mode", modifier = Modifier.weight(1f))
-                        Spacer(Modifier.width(8.dp))
-                        Switch(checked = maintenance, onCheckedChange = { maintenance = it })
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Announcements", modifier = Modifier.weight(1f))
-                        Spacer(Modifier.width(8.dp))
-                        Switch(checked = announcements, onCheckedChange = { announcements = it })
-                    }
-                    OutlinedTextField(
-                        value = githubRepo,
-                        onValueChange = { githubRepo = it },
-                        label = { Text("GitHub Repo (owner/repo)") },
-                        placeholder = { Text("owner/repo") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_github_repo_input"),
-                    )
-                    OutlinedTextField(
-                        value = maxUploadMb,
-                        onValueChange = { maxUploadMb = it.filter(Char::isDigit) },
-                        label = { Text("Max Document Size (MB)") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = minVersion,
-                        onValueChange = { minVersion = it.filter(Char::isDigit) },
-                        label = { Text("Min App Version Code") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            GradientButton(
-                text = "Save",
-                enabled = !isBusy,
-                isLoading = isBusy,
-                onClick = {
-                    onSave(
-                        maintenance,
-                        minVersion.toIntOrNull() ?: 1,
-                        maxUploadMb.toIntOrNull() ?: 25,
-                        backendUrl,
-                        announcements,
-                        lockedDriveEmail,
-                        githubRepo,
-                    )
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("admin_save_config_button"),
-            )
 
             Text("Appearance & Account", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             GlassSurfaceCard(contentPadding = 16.dp) {
@@ -1897,6 +2244,8 @@ fun AdminSettingsTab(
 private fun CatalogSimpleRow(
     title: String,
     subtitle: String,
+    onEdit: (() -> Unit)? = null,
+    editTestTag: String? = null,
     onDelete: (() -> Unit)? = null,
 ) {
     GlassSurfaceCard(contentPadding = 14.dp) {
@@ -1912,13 +2261,27 @@ private fun CatalogSimpleRow(
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (onDelete != null) {
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = "Remove $title",
-                        tint = MaterialTheme.colorScheme.error,
-                    )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onEdit != null) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = if (editTestTag != null) Modifier.testTag(editTestTag) else Modifier,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "Edit $title",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                if (onDelete != null) {
+                    IconButton(onClick = onDelete) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = "Remove $title",
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
             }
         }

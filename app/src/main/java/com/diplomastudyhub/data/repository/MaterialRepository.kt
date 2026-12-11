@@ -244,6 +244,39 @@ class MaterialRepository(
         }
     }
 
+    /** Super Admin renaming a document's title, attached file name, and optional description. */
+    suspend fun renameMaterial(
+        materialId: String,
+        newTitle: String,
+        newFileName: String,
+        newDescription: String? = null,
+    ): Result<Unit> {
+        val path = "materials/$materialId"
+        return try {
+            requireUserId()
+            val cleanTitle = newTitle.trim().take(200)
+            if (cleanTitle.length < 3) {
+                return Result.failure(IllegalArgumentException("Document title must be at least 3 characters."))
+            }
+            val cleanFileName = newFileName.trim().take(255).ifBlank { "document.pdf" }
+            val updates = mutableMapOf<String, Any>(
+                "title" to cleanTitle,
+                "fileName" to cleanFileName,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (newDescription != null) {
+                updates["description"] = newDescription.trim().take(2000)
+            }
+            db.collection("materials").document(materialId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun approveMaterial(materialId: String): Result<Unit> {
         val path = "materials/$materialId"
         return try {

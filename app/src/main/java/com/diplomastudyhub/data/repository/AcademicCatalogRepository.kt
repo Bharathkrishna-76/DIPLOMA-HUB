@@ -9,7 +9,6 @@ import com.diplomastudyhub.core.model.StateEntity
 import com.diplomastudyhub.core.model.StateType
 import com.diplomastudyhub.core.model.SubjectEntity
 import com.diplomastudyhub.core.util.FormatUtils
-import com.diplomastudyhub.core.util.IndiaAcademicCatalogSeed
 import com.diplomastudyhub.security.OperationType
 import com.diplomastudyhub.security.handleFirestoreError
 import com.google.firebase.Firebase
@@ -66,8 +65,9 @@ class AcademicCatalogRepository(
                     .firstOrNull()
                 if (firestoreError == null && cause is CancellationException) {
                     false
-                } else if (auth.currentUser != null && attempt < 4) {
-                    delay(1_200L * (attempt + 1))
+                } else if (auth.currentUser != null) {
+                    val backoffMs = ((attempt + 1) * 1_500L).coerceAtMost(10_000L)
+                    delay(backoffMs)
                     true
                 } else {
                     false
@@ -282,18 +282,20 @@ class AcademicCatalogRepository(
     }
 
     suspend fun addBranch(name: String, shortCode: String, description: String, totalSemesters: Int = 6): Result<String> {
-        val id = FormatUtils.toSafeId(shortCode.ifBlank { name })
+        val cleanName = name.trim()
+        val cleanCode = shortCode.trim().uppercase()
+        val id = FormatUtils.toSafeId(cleanCode.ifBlank { cleanName })
         val path = "branches/$id"
         return try {
             requireUserId()
-            require(name.trim().length in 2..120) { "Branch name must be 2–120 characters." }
-            require(shortCode.trim().length in 2..16) { "Branch code must be 2–16 characters." }
+            require(cleanName.length in 2..120) { "Branch name must be 2–120 characters." }
+            require(cleanCode.length in 2..16) { "Branch code must be 2–16 characters." }
             val docRef = db.collection("branches").document(id)
             val createdAt = resolveCreatedAt(docRef)
             docRef.set(
                 mapOf(
-                    "name" to name.trim(),
-                    "shortCode" to shortCode.trim().uppercase(),
+                    "name" to cleanName,
+                    "shortCode" to cleanCode,
                     "description" to description.trim().take(500),
                     "totalSemesters" to totalSemesters.coerceIn(1, 8),
                     "active" to true,
@@ -301,11 +303,55 @@ class AcademicCatalogRepository(
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
+            runCatching { syncBranchNameToMaterials(id, cleanName) }
             Result.success(id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Updates an existing standard branch in-place (preserving its document ID so Staff assignments,
+     * Subjects, and Materials stay linked) and cascades the updated branch name to existing materials.
+     */
+    suspend fun updateBranch(
+        branchId: String,
+        name: String,
+        shortCode: String,
+        description: String,
+        totalSemesters: Int,
+    ): Result<Int> {
+        val cleanId = branchId.trim()
+        val cleanName = name.trim()
+        val cleanCode = shortCode.trim().uppercase()
+        val path = "branches/$cleanId"
+        return try {
+            requireUserId()
+            require(cleanId.isNotBlank()) { "Branch ID is required." }
+            require(cleanName.length in 2..120) { "Branch name must be 2–120 characters." }
+            require(cleanCode.length in 2..16) { "Branch code must be 2–16 characters." }
+            val docRef = db.collection("branches").document(cleanId)
+            val createdAt = resolveCreatedAt(docRef)
+            docRef.set(
+                mapOf(
+                    "name" to cleanName,
+                    "shortCode" to cleanCode,
+                    "description" to description.trim().take(500),
+                    "totalSemesters" to totalSemesters.coerceIn(1, 8),
+                    "active" to true,
+                    "createdAt" to createdAt,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            val syncedMaterials = runCatching { syncBranchNameToMaterials(cleanId, cleanName) }.getOrDefault(0)
+            Result.success(syncedMaterials)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -337,27 +383,31 @@ class AcademicCatalogRepository(
     }
 
     suspend fun addSubject(name: String, code: String, branchId: String, semester: Int, boardId: String = ""): Result<String> {
-        val id = FormatUtils.toSafeId("${branchId}_${code}_${semester}")
+        val cleanName = name.trim()
+        val cleanCode = code.trim().uppercase()
+        val safeSem = semester.coerceIn(1, 8)
+        val id = FormatUtils.toSafeId("${branchId}_${cleanCode}_${safeSem}")
         val path = "subjects/$id"
         return try {
             requireUserId()
-            require(name.trim().length in 2..140) { "Subject name must be 2–140 characters." }
-            require(code.trim().length in 2..32) { "Subject code must be 2–32 characters." }
+            require(cleanName.length in 2..140) { "Subject name must be 2–140 characters." }
+            require(cleanCode.length in 2..32) { "Subject code must be 2–32 characters." }
             require(branchId.isNotBlank()) { "Select a branch." }
             val docRef = db.collection("subjects").document(id)
             val createdAt = resolveCreatedAt(docRef)
             docRef.set(
                 mapOf(
-                    "name" to name.trim(),
-                    "code" to code.trim().uppercase(),
+                    "name" to cleanName,
+                    "code" to cleanCode,
                     "branchId" to branchId,
-                    "semester" to semester.coerceIn(1, 8),
+                    "semester" to safeSem,
                     "boardId" to boardId,
                     "active" to true,
                     "createdAt" to createdAt,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
+            runCatching { syncSubjectDetailsToMaterials(id, cleanName, cleanCode, branchId, null, safeSem) }
             Result.success(id)
         } catch (e: CancellationException) {
             throw e
@@ -365,6 +415,128 @@ class AcademicCatalogRepository(
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Updates an existing subject in-place (preserving its document ID) and cascades
+     * updated subject name, code, branch, and semester to matching materials in Firestore.
+     */
+    suspend fun updateSubject(
+        subjectId: String,
+        name: String,
+        code: String,
+        branchId: String,
+        branchName: String,
+        semester: Int,
+        boardId: String = "",
+    ): Result<Int> {
+        val cleanId = subjectId.trim()
+        val cleanName = name.trim()
+        val cleanCode = code.trim().uppercase()
+        val safeSem = semester.coerceIn(1, 8)
+        val path = "subjects/$cleanId"
+        return try {
+            requireUserId()
+            require(cleanId.isNotBlank()) { "Subject ID is required." }
+            require(cleanName.length in 2..140) { "Subject name must be 2–140 characters." }
+            require(cleanCode.length in 2..32) { "Subject code must be 2–32 characters." }
+            require(branchId.isNotBlank()) { "Select a branch." }
+            val docRef = db.collection("subjects").document(cleanId)
+            val createdAt = resolveCreatedAt(docRef)
+            docRef.set(
+                mapOf(
+                    "name" to cleanName,
+                    "code" to cleanCode,
+                    "branchId" to branchId,
+                    "semester" to safeSem,
+                    "boardId" to boardId,
+                    "active" to true,
+                    "createdAt" to createdAt,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            val syncedMaterials = runCatching {
+                syncSubjectDetailsToMaterials(
+                    subjectId = cleanId,
+                    newSubjectName = cleanName,
+                    newSubjectCode = cleanCode,
+                    newBranchId = branchId,
+                    newBranchName = branchName.trim().takeIf { it.length >= 2 },
+                    newSemester = safeSem,
+                )
+            }.getOrDefault(0)
+            Result.success(syncedMaterials)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun syncBranchNameToMaterials(branchId: String, newBranchName: String): Int {
+        if (branchId.isBlank() || newBranchName.length < 2) return 0
+        val snapshot = db.collection("materials")
+            .whereEqualTo("branchId", branchId)
+            .get()
+            .await()
+        val staleDocs = snapshot.documents.filter { it.getString("branchName") != newBranchName }
+        if (staleDocs.isEmpty()) return 0
+        staleDocs.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { doc ->
+                batch.update(
+                    doc.reference,
+                    mapOf(
+                        "branchName" to newBranchName,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+            batch.commit().await()
+        }
+        return staleDocs.size
+    }
+
+    private suspend fun syncSubjectDetailsToMaterials(
+        subjectId: String,
+        newSubjectName: String,
+        newSubjectCode: String,
+        newBranchId: String,
+        newBranchName: String?,
+        newSemester: Int,
+    ): Int {
+        if (subjectId.isBlank() || newSubjectName.length < 2) return 0
+        val snapshot = db.collection("materials")
+            .whereEqualTo("subjectId", subjectId)
+            .get()
+            .await()
+        val staleDocs = snapshot.documents.filter { doc ->
+            doc.getString("subjectName") != newSubjectName ||
+                doc.getString("subjectCode") != newSubjectCode ||
+                doc.getString("branchId") != newBranchId ||
+                (newBranchName != null && doc.getString("branchName") != newBranchName) ||
+                doc.getLong("semester")?.toInt() != newSemester
+        }
+        if (staleDocs.isEmpty()) return 0
+        staleDocs.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { doc ->
+                val updates = mutableMapOf<String, Any>(
+                    "subjectName" to newSubjectName,
+                    "subjectCode" to newSubjectCode,
+                    "branchId" to newBranchId,
+                    "semester" to newSemester,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (newBranchName != null) {
+                    updates["branchName"] = newBranchName
+                }
+                batch.update(doc.reference, updates)
+            }
+            batch.commit().await()
+        }
+        return staleDocs.size
     }
 
     suspend fun deleteCatalogItem(collection: String, docId: String): Result<Unit> {
@@ -380,137 +552,4 @@ class AcademicCatalogRepository(
             Result.failure(e)
         }
     }
-
-    data class AutoSetupCatalogResult(
-        val branchesAdded: Int = 0,
-        val semestersAdded: Int = 0,
-        val subjectsAdded: Int = 0,
-        val categoriesAdded: Int = 0,
-    ) {
-        val totalAdded: Int get() = branchesAdded + semestersAdded + subjectsAdded + categoriesAdded
-    }
-
-    /**
-     * Idempotent automatic setup for Super Admin: creates any missing starter Branches,
-     * Semesters 1–6, foundational Subjects, and core study Categories without overwriting
-     * existing entries or seeding default colleges/institutes.
-     */
-    suspend fun ensureStarterCatalogAutoSetup(): Result<AutoSetupCatalogResult> {
-        return try {
-            val uid = requireUserId()
-            val existingBranchIds = db.collection("branches").get().await().documents.map { it.id }.toSet()
-            val existingSemesterIds = db.collection("semesters").get().await().documents.map { it.id }.toSet()
-            val existingSubjectIds = db.collection("subjects").get().await().documents.map { it.id }.toSet()
-            val existingCategoryIds = db.collection("categories").get().await().documents.map { it.id }.toSet()
-
-            var branchesAdded = 0
-            var semestersAdded = 0
-            var subjectsAdded = 0
-            var categoriesAdded = 0
-
-            val batch = db.batch()
-
-            if (existingBranchIds.isEmpty()) {
-                IndiaAcademicCatalogSeed.initialBranches.forEach { branch ->
-                    batch.set(
-                        db.collection("branches").document(branch.id),
-                        mapOf(
-                            "name" to branch.name,
-                            "shortCode" to branch.shortCode,
-                            "description" to branch.description,
-                            "totalSemesters" to branch.totalSemesters,
-                            "active" to true,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        )
-                    )
-                    branchesAdded++
-                }
-            }
-
-            if (existingSemesterIds.isEmpty()) {
-                for (sem in 1..6) {
-                    batch.set(
-                        db.collection("semesters").document("sem_$sem"),
-                        mapOf(
-                            "number" to sem,
-                            "label" to "Semester $sem",
-                            "active" to true,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        )
-                    )
-                    semestersAdded++
-                }
-            }
-
-            if (existingSubjectIds.isEmpty()) {
-                IndiaAcademicCatalogSeed.initialSubjects.forEach { sub ->
-                    batch.set(
-                        db.collection("subjects").document(sub.id),
-                        mapOf(
-                            "name" to sub.name,
-                            "code" to sub.code,
-                            "branchId" to sub.branchId,
-                            "semester" to sub.semester,
-                            "boardId" to sub.boardId,
-                            "active" to true,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        )
-                    )
-                    subjectsAdded++
-                }
-            }
-
-            if (existingCategoryIds.isEmpty()) {
-                val starterCategories = listOf(
-                    Triple("study_notes", "Study Notes", "Unit-wise lecture notes and concise summaries"),
-                    Triple("previous_papers", "Previous Year Papers", "Past diploma board exam question papers"),
-                    Triple("syllabus", "Syllabus", "Official branch and semester curriculum copies"),
-                    Triple("lab_manuals", "Lab Manuals", "Practical experiments and viva preparation"),
-                    Triple("question_banks", "Question Banks", "Important exam questions and model answers"),
-                    Triple("lecture_slides", "Lecture Slides", "Classroom presentations and notebooks"),
-                )
-                starterCategories.forEach { (id, name, desc) ->
-                    batch.set(
-                        db.collection("categories").document(id),
-                        mapOf(
-                            "name" to name,
-                            "code" to id.uppercase(),
-                            "description" to desc,
-                            "createdBy" to uid,
-                            "active" to true,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        )
-                    )
-                    categoriesAdded++
-                }
-            }
-
-            val result = AutoSetupCatalogResult(
-                branchesAdded = branchesAdded,
-                semestersAdded = semestersAdded,
-                subjectsAdded = subjectsAdded,
-                categoriesAdded = categoriesAdded,
-            )
-            if (result.totalAdded > 0) {
-                batch.commit().await()
-            }
-            Result.success(result)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "catalog_auto_setup")
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * Super Admin one-tap starter catalog setup for Branches, Semesters, foundational Subjects,
-     * and Categories. Deliberately does NOT seed default colleges/institutes.
-     */
-    suspend fun bootstrapIndiaAcademicCatalog(): Result<Int> =
-        ensureStarterCatalogAutoSetup().map { it.totalAdded }
 }

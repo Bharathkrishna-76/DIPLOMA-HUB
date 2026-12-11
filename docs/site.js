@@ -2,8 +2,6 @@
 (function () {
   'use strict';
 
-  const SUPPORT_EMAIL = 'echo.cloud76@gmail.com';
-
   function resolveGitHubRepo() {
     const configured = typeof window.DSH_GITHUB_REPO === 'string' ? window.DSH_GITHUB_REPO.trim() : '';
     if (/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(configured)) {
@@ -498,8 +496,57 @@
     URL.revokeObjectURL(url);
   }
 
+  function initRevealAnimations() {
+    const els = document.querySelectorAll('.reveal');
+    if (!els.length) return;
+    if (typeof IntersectionObserver === 'undefined' ||
+        (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+      els.forEach((el) => el.classList.add('is-visible'));
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.12, rootMargin: '0px 0px -30px 0px' }
+    );
+    els.forEach((el) => observer.observe(el));
+  }
+
+  const PUBLIC_STATUS_ENDPOINT =
+    'https://firestore.googleapis.com/v1/projects/gen-lang-client-0916654373/databases/ai-studio-android-diplomas-8fd53a9a-c50e-481a-ba53-680facfdb5fd/documents/appConfig/public';
+
+  async function fetchPublicAppStatus() {
+    const fallback = { shareInviteEnabled: true, maintenanceMode: false };
+    try {
+      const res = await fetch(PUBLIC_STATUS_ENDPOINT, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      if (!res.ok) return fallback;
+      const payload = await res.json();
+      const fields = payload && payload.fields ? payload.fields : null;
+      if (!fields) return fallback;
+      const shareInviteEnabled =
+        fields.shareInviteEnabled && typeof fields.shareInviteEnabled.booleanValue === 'boolean'
+          ? fields.shareInviteEnabled.booleanValue
+          : true;
+      const maintenanceMode =
+        fields.maintenanceMode && typeof fields.maintenanceMode.booleanValue === 'boolean'
+          ? fields.maintenanceMode.booleanValue
+          : false;
+      return { shareInviteEnabled, maintenanceMode };
+    } catch {
+      return fallback;
+    }
+  }
+
   window.DSH = {
-    SUPPORT_EMAIL,
     resolveGitHubRepo,
     isTrustedGitHubUrl,
     formatBytes,
@@ -507,9 +554,11 @@
     getPreloadedReleases,
     getPagesUpdatedAt,
     fetchReleases,
+    fetchPublicAppStatus,
     copyText,
     makeQrMatrix,
     buildQrSvgElement,
-    downloadSvg
+    downloadSvg,
+    initRevealAnimations
   };
 })();

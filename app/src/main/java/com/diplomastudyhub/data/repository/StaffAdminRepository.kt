@@ -75,6 +75,7 @@ class StaffAdminRepository(
         collegeIds: List<String>,
         branchIds: List<String>,
         canUploadAnyBranch: Boolean = false,
+        canPublishDirectly: Boolean = false,
         canEditOwnPending: Boolean = true,
         canReplaceOwn: Boolean = true,
         active: Boolean = true,
@@ -99,6 +100,7 @@ class StaffAdminRepository(
                     "collegeIds" to collegeIds.take(100),
                     "branchIds" to branchIds.take(30),
                     "canUploadAnyBranch" to canUploadAnyBranch,
+                    "canPublishDirectly" to canPublishDirectly,
                     "canEditOwnPending" to canEditOwnPending,
                     "canReplaceOwn" to canReplaceOwn,
                     "active" to active,
@@ -141,6 +143,7 @@ class StaffAdminRepository(
         displayName: String,
         branchIds: List<String>,
         canUploadAnyBranch: Boolean = false,
+        canPublishDirectly: Boolean = false,
     ): Result<Unit> {
         val path = "staffInvites/$normalizedGmail"
         return try {
@@ -160,6 +163,7 @@ class StaffAdminRepository(
                     },
                     "branchIds" to branchIds.take(30),
                     "canUploadAnyBranch" to canUploadAnyBranch,
+                    "canPublishDirectly" to canPublishDirectly,
                     "gmailVerified" to true,
                     "status" to com.diplomastudyhub.core.model.StaffInviteStatus.APPROVED.name,
                     "invitedBy" to adminUid,
@@ -200,6 +204,7 @@ class StaffAdminRepository(
         normalizedGmail: String,
         branchIds: List<String>,
         canUploadAnyBranch: Boolean = false,
+        canPublishDirectly: Boolean = false,
     ): Result<Unit> {
         val path = "staffInvites/$normalizedGmail"
         return try {
@@ -208,6 +213,92 @@ class StaffAdminRepository(
                 mapOf(
                     "branchIds" to branchIds.take(30),
                     "canUploadAnyBranch" to canUploadAnyBranch,
+                    "canPublishDirectly" to canPublishDirectly,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeAllStudentInvites(): Flow<List<com.diplomastudyhub.core.model.StudentInvite>> =
+        db.collection("studentInvites")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    com.diplomastudyhub.core.model.StudentInvite::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                ).sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+            }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                if (auth.currentUser != null) {
+                    handleFirestoreError(firestoreError ?: error, OperationType.LIST, "studentInvites")
+                }
+                throw error
+            }
+
+    suspend fun approveVerifiedGmailStudentInvite(
+        normalizedGmail: String,
+        displayName: String,
+        branchIds: List<String>,
+        canAccessAllBranches: Boolean,
+        invitedByRole: UserRole,
+        invitedByEmail: String,
+    ): Result<Unit> {
+        val path = "studentInvites/$normalizedGmail"
+        return try {
+            val inviterUid = requireUserId()
+            val docRef = db.collection("studentInvites").document(normalizedGmail)
+            val existing = docRef.get().await()
+            val createdAtValue = if (existing.exists()) {
+                existing.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()
+            } else {
+                FieldValue.serverTimestamp()
+            }
+            val safeRole = if (invitedByRole == UserRole.SUPER_ADMIN) UserRole.SUPER_ADMIN.name else UserRole.STAFF.name
+            docRef.set(
+                mapOf(
+                    "email" to normalizedGmail,
+                    "displayName" to displayName.trim().take(100).ifBlank {
+                        normalizedGmail.substringBefore("@")
+                    },
+                    "branchIds" to branchIds.distinct().take(30),
+                    "canAccessAllBranches" to canAccessAllBranches,
+                    "gmailVerified" to true,
+                    "status" to com.diplomastudyhub.core.model.StaffInviteStatus.APPROVED.name,
+                    "invitedBy" to inviterUid,
+                    "invitedByRole" to safeRole,
+                    "invitedByEmail" to invitedByEmail.trim().lowercase().take(200),
+                    "claimedByUid" to "",
+                    "createdAt" to createdAtValue,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeStudentInvite(normalizedGmail: String): Result<Unit> {
+        val path = "studentInvites/$normalizedGmail"
+        return try {
+            requireUserId()
+            db.collection("studentInvites").document(normalizedGmail).update(
+                mapOf(
+                    "status" to com.diplomastudyhub.core.model.StaffInviteStatus.REVOKED.name,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -372,13 +463,20 @@ class StaffAdminRepository(
         driveConnected: Boolean = false,
         driveRootFolderName: String = com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER,
         githubRepo: String = "",
+        shareInviteEnabled: Boolean = true,
+        allowNewUserSignup: Boolean = true,
     ): Result<Unit> {
         val path = "appConfig/global"
         return try {
             val adminUid = requireUserId()
-            db.collection("appConfig").document("global").set(
+            val batch = db.batch()
+            val globalRef = db.collection("appConfig").document("global")
+            batch.set(
+                globalRef,
                 mapOf(
                     "maintenanceMode" to maintenanceMode,
+                    "shareInviteEnabled" to shareInviteEnabled,
+                    "allowNewUserSignup" to allowNewUserSignup,
                     "minAppVersionCode" to minAppVersionCode.coerceIn(1, Int.MAX_VALUE),
                     "maxUploadSizeMb" to maxUploadSizeMb.coerceIn(1, 100),
                     "backendBaseUrl" to backendBaseUrl.trim().take(300),
@@ -392,7 +490,19 @@ class StaffAdminRepository(
                     "updatedBy" to adminUid,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-            ).await()
+            )
+            // Mirror ONLY non-sensitive public status booleans to `appConfig/public`
+            // so the GitHub Pages download page automatically mirrors Share & Maintenance toggles.
+            val publicRef = db.collection("appConfig").document("public")
+            batch.set(
+                publicRef,
+                mapOf(
+                    "shareInviteEnabled" to shareInviteEnabled,
+                    "maintenanceMode" to maintenanceMode,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -403,8 +513,8 @@ class StaffAdminRepository(
     }
 
     /**
-     * Automatically initializes `appConfig/global` for Super Admin if missing, or repairs stale
-     * placeholder URLs (`example.com` / `your-cloud-run`) so Built-in Cloud Storage works out of the box.
+     * Automatically initializes `appConfig/global` & `appConfig/public` for Super Admin if missing,
+     * or repairs stale placeholder URLs (`example.com` / `your-cloud-run`). Never touches branches/subjects.
      */
     suspend fun ensureAutoAppConfig(): Result<Pair<AppConfig, Boolean>> {
         val path = "appConfig/global"
@@ -417,11 +527,13 @@ class StaffAdminRepository(
             } else {
                 null
             }
+            val publicSnap = runCatching { db.collection("appConfig").document("public").get().await() }.getOrNull()
             val rawUrl = current?.backendBaseUrl.orEmpty().trim()
             val lowerUrl = rawUrl.lowercase()
             val isStalePlaceholder = lowerUrl.contains("example.com") || lowerUrl.contains("your-cloud-run")
             val cleanUrl = if (isStalePlaceholder) "" else rawUrl
             val needsWrite = current == null ||
+                publicSnap?.exists() != true ||
                 isStalePlaceholder ||
                 (!current.driveConnected && cleanUrl.isBlank()) ||
                 current.adminDriveEmail != com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL
@@ -440,6 +552,8 @@ class StaffAdminRepository(
                         com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER
                     },
                     githubRepo = base.githubRepo,
+                    shareInviteEnabled = base.shareInviteEnabled,
+                    allowNewUserSignup = base.allowNewUserSignup,
                 ).getOrThrow()
                 val updated = base.copy(
                     backendBaseUrl = cleanUrl,

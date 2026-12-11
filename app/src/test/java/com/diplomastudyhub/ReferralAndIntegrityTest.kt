@@ -155,4 +155,30 @@ class ReferralAndIntegrityTest {
         val editedKey = edited.updateMarkerKey()
         assertNotEquals(initialKey, editedKey)
     }
+
+    @Test
+    fun documentRenameHelpers_preserveExtensionAndSanitizeFileName() {
+        assertEquals(
+            "IMG_20261211" to ".pdf",
+            com.diplomastudyhub.core.util.FormatUtils.splitFileName("IMG_20261211.PDF"),
+        )
+        assertEquals(
+            "Unit 1 Thermodynamics Notes.pdf",
+            com.diplomastudyhub.core.util.FormatUtils.buildCleanFileName(
+                customBaseName = "Unit 1: Thermodynamics/Notes.pdf",
+                originalFileName = "WA0042.pdf",
+            ),
+        )
+        assertEquals(
+            "Lab Manual Sem 3.docx",
+            com.diplomastudyhub.core.util.FormatUtils.buildCleanFileName(
+                customBaseName = "Lab Manual Sem 3",
+                originalFileName = "doc_final.docx",
+            ),
+        )
+        assertEquals(
+            "Unit 1 Thermodynamics Notes",
+            com.diplomastudyhub.core.util.FormatUtils.suggestReadableTitle("unit_1-thermodynamics_notes.pdf"),
+        )
+    }
 }

@@ -439,19 +439,138 @@ class SecurityAndCatalogUnitTest {
     }
 
     @Test
-    fun autoSetupDefaultsAndResultCountersAreReadyOutOfTheBox() {
+    fun appConfigGovernanceDefaultsAndNewModelsAreSafeOutOfTheBox() {
         val defaultConfig = com.diplomastudyhub.core.model.AppConfig()
         assertTrue(defaultConfig.driveConnected)
+        assertTrue(defaultConfig.shareInviteEnabled)
+        assertTrue(defaultConfig.allowNewUserSignup)
+        assertFalse(defaultConfig.maintenanceMode)
         assertEquals("echo.cloud76@gmail.com", defaultConfig.adminDriveEmail)
         assertEquals("Diploma Study Hub", defaultConfig.driveRootFolderName)
         assertEquals("", defaultConfig.backendBaseUrl)
 
-        val result = com.diplomastudyhub.data.repository.AcademicCatalogRepository.AutoSetupCatalogResult(
-            branchesAdded = 10,
-            semestersAdded = 6,
-            subjectsAdded = 20,
-            categoriesAdded = 6,
+        val assignment = com.diplomastudyhub.core.model.StaffAssignment(
+            staffUid = "staff_1",
+            branchIds = listOf("cse"),
+            canPublishDirectly = true,
+            active = true,
         )
-        assertEquals(42, result.totalAdded)
+        assertTrue(assignment.canPublishDirectly)
+
+        val invite = com.diplomastudyhub.core.model.StudentInvite(
+            email = "student@gmail.com",
+            branchIds = listOf("cse", "ece"),
+            canAccessAllBranches = false,
+            status = com.diplomastudyhub.core.model.StaffInviteStatus.APPROVED.name,
+        )
+        assertEquals(com.diplomastudyhub.core.model.StaffInviteStatus.APPROVED, invite.parsedStatus)
+        assertFalse(invite.canAccessAllBranches)
+        assertEquals(listOf("cse", "ece"), invite.branchIds)
+    }
+
+    @Test
+    fun catalogSyncResolverOverlaysRenamedBranchesAndSubjectsLive() {
+        val liveBranches = listOf(
+            com.diplomastudyhub.core.model.BranchEntity(
+                id = "cse",
+                name = "Computer Engineering (Standard)",
+                shortCode = "COMP",
+                totalSemesters = 6,
+            ),
+        )
+        val liveSubjects = listOf(
+            com.diplomastudyhub.core.model.SubjectEntity(
+                id = "sub_ds",
+                name = "Algorithms & Data Structures",
+                code = "CO301",
+                branchId = "cse",
+                semester = 3,
+            ),
+        )
+        val staleMaterial = com.diplomastudyhub.core.model.StudyMaterial(
+            id = "m1",
+            title = "Unit 1 Notes",
+            branchId = "cse",
+            branchName = "Old CSE Name",
+            semester = 3,
+            subjectId = "sub_ds",
+            subjectName = "Old DS Name",
+            subjectCode = "CS100",
+        )
+
+        val synced = com.diplomastudyhub.core.util.CatalogSyncResolver.applyLiveCatalogNames(
+            materials = listOf(staleMaterial),
+            branches = liveBranches,
+            subjects = liveSubjects,
+        )
+        assertEquals("Computer Engineering (Standard)", synced.first().branchName)
+        assertEquals("Algorithms & Data Structures", synced.first().subjectName)
+        assertEquals("CO301", synced.first().subjectCode)
+
+        assertEquals(
+            "cse",
+            com.diplomastudyhub.core.util.CatalogSyncResolver.resolveSelectedId("cse", listOf("cse", "mech")),
+        )
+        assertEquals(
+            "mech",
+            com.diplomastudyhub.core.util.CatalogSyncResolver.resolveSelectedId("deleted", listOf("mech")),
+        )
+        assertEquals(
+            listOf(1, 2, 3, 4, 5, 6),
+            com.diplomastudyhub.core.util.CatalogSyncResolver.resolveSemestersForBranch(liveBranches.first(), emptyList()),
+        )
+    }
+
+    @Test
+    fun roleGuardEnforcesStudentBranchScopeAndStaffStudentInviteScope() {
+        val branches = listOf(
+            com.diplomastudyhub.core.model.BranchEntity(id = "cse", name = "CSE", shortCode = "CSE"),
+            com.diplomastudyhub.core.model.BranchEntity(id = "mech", name = "Mechanical", shortCode = "MECH"),
+        )
+        val cseMaterial = com.diplomastudyhub.core.model.StudyMaterial(
+            id = "m_cse",
+            branchId = "cse",
+            status = com.diplomastudyhub.core.model.MaterialStatus.PUBLISHED.name,
+            visibilityScope = com.diplomastudyhub.core.model.VisibilityScope.NATIONAL.name,
+        )
+        val mechMaterial = com.diplomastudyhub.core.model.StudyMaterial(
+            id = "m_mech",
+            branchId = "mech",
+            status = com.diplomastudyhub.core.model.MaterialStatus.PUBLISHED.name,
+            visibilityScope = com.diplomastudyhub.core.model.VisibilityScope.NATIONAL.name,
+        )
+
+        val scopedStudent = com.diplomastudyhub.core.model.UserProfile(
+            uid = "stu1",
+            role = com.diplomastudyhub.core.model.UserRole.STUDENT.name,
+            active = true,
+            canAccessAllBranches = false,
+            allowedBranchIds = listOf("cse"),
+        )
+        assertTrue(com.diplomastudyhub.security.RoleGuard.canStudentAccessBranch(scopedStudent, "cse"))
+        assertFalse(com.diplomastudyhub.security.RoleGuard.canStudentAccessBranch(scopedStudent, "mech"))
+        assertEquals(listOf("cse"), com.diplomastudyhub.security.RoleGuard.allowedBranchesForStudent(scopedStudent, branches).map { it.id })
+        assertTrue(com.diplomastudyhub.security.RoleGuard.canReadMaterial(scopedStudent, cseMaterial))
+        assertFalse(com.diplomastudyhub.security.RoleGuard.canReadMaterial(scopedStudent, mechMaterial))
+
+        val allBranchStudent = scopedStudent.copy(canAccessAllBranches = true, allowedBranchIds = emptyList())
+        assertTrue(com.diplomastudyhub.security.RoleGuard.canReadMaterial(allBranchStudent, cseMaterial))
+        assertTrue(com.diplomastudyhub.security.RoleGuard.canReadMaterial(allBranchStudent, mechMaterial))
+        assertEquals(2, com.diplomastudyhub.security.RoleGuard.allowedBranchesForStudent(allBranchStudent, branches).size)
+
+        val scopedStaff = com.diplomastudyhub.core.model.StaffAssignment(
+            staffUid = "staff_cse",
+            branchIds = listOf("cse"),
+            canUploadAnyBranch = false,
+            active = true,
+        )
+        assertTrue(com.diplomastudyhub.security.RoleGuard.canStaffGrantStudentBranchScope(scopedStaff, listOf("cse"), false))
+        assertFalse(com.diplomastudyhub.security.RoleGuard.canStaffGrantStudentBranchScope(scopedStaff, listOf("mech"), false))
+        assertFalse(com.diplomastudyhub.security.RoleGuard.canStaffGrantStudentBranchScope(scopedStaff, emptyList(), true))
+
+        val anyBranchStaff = scopedStaff.copy(canUploadAnyBranch = true)
+        assertTrue(com.diplomastudyhub.security.RoleGuard.canStaffGrantStudentBranchScope(anyBranchStaff, emptyList(), true))
+        assertTrue(com.diplomastudyhub.security.RoleGuard.canStaffGrantStudentBranchScope(anyBranchStaff, listOf("mech"), false))
     }
 }
+

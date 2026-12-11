@@ -76,7 +76,6 @@ import com.diplomastudyhub.core.ui.BrandLogoMark
 import com.diplomastudyhub.core.ui.GlassSurfaceCard
 import com.diplomastudyhub.core.ui.GradientButton
 import com.diplomastudyhub.core.ui.GradientHeroCard
-import com.diplomastudyhub.core.util.IndiaAcademicCatalogSeed
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -130,8 +129,7 @@ fun OnboardingScreen(
     }
 
     val branchOptions = remember(branches) {
-        if (branches.isNotEmpty()) branches.map { it.id to "${it.shortCode} — ${it.name}" }
-        else IndiaAcademicCatalogSeed.initialBranches.map { it.id to "${it.shortCode} — ${it.name}" }
+        branches.map { it.id to "${it.shortCode} — ${it.name}" }
     }
     val institutionOptions = remember(colleges) {
         listOf("" to "None / Enter manually") + colleges.map { it.id to it.name }
@@ -304,18 +302,17 @@ fun OnboardingScreen(
                         CatalogDropdownSelector(
                             label = "Course / Branch",
                             selectedLabel = branchOptions.firstOrNull { it.first == selectedBranchId }?.second
-                                ?: "Select Course / Branch",
+                                ?: if (branchOptions.isEmpty()) "Branches will appear once added by Admin" else "Select Course / Branch",
                             options = branchOptions,
                             onSelect = { pickedId ->
                                 selectedBranchId = pickedId
-                                val matchedName = branches.firstOrNull { it.id == pickedId }?.name
-                                    ?: IndiaAcademicCatalogSeed.initialBranches.firstOrNull { it.id == pickedId }?.name
-                                    ?: ""
+                                val matchedName = branches.firstOrNull { it.id == pickedId }?.name.orEmpty()
                                 if (matchedName.isNotBlank()) {
                                     courseName = matchedName
                                 }
                             },
                             testTag = "onboarding_branch_dropdown",
+                            emptyPlaceholder = "No branches created by Admin yet",
                         )
 
                         OutlinedTextField(

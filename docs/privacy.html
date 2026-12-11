@@ -4,71 +4,55 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Privacy Policy — Diploma Study Hub</title>
-  <meta name="description" content="Privacy Policy and least-privilege data practices for Diploma Study Hub." />
+  <meta name="description" content="Simple privacy policy for Diploma Study Hub." />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="hero hero-compact">
-    <nav class="nav container">
+    <div class="hero-grid-pattern" aria-hidden="true"></div>
+    <nav class="nav container" aria-label="Main">
       <a class="brand" href="index.html">
         <span class="brand-mark">DSH</span>
         <span class="brand-name">Diploma Study Hub</span>
       </a>
-      <div class="nav-links">
-        <a href="index.html">Home</a>
-        <a href="changelog.html">Changelog</a>
-        <a href="status.html">Status</a>
-        <a href="privacy.html" class="active">Privacy</a>
-        <a href="terms.html">Terms</a>
-      </div>
+      <a class="btn btn-secondary btn-sm" href="index.html">Back to App</a>
     </nav>
     <div class="hero-body container">
-      <p class="eyebrow">Least-Privilege Data Governance</p>
       <h1>Privacy Policy</h1>
-      <p class="lead">Transparent data collection, security, and deletion practices for Diploma Study Hub users.</p>
+      <p class="lead">Simple, respectful privacy practices built for diploma students.</p>
     </div>
   </header>
 
   <main class="section container">
-    <article class="card">
-      <h3>1. Account &amp; Academic Profile Data</h3>
-      <p>When you sign in with Google, we store your display name, email address, user identifier, role (Student, Staff, or Super Admin), and your chosen Indian State/UT, Diploma Education Board, College, Branch, and Semester in Cloud Firestore to personalize your study materials.</p>
+    <article class="card reveal">
+      <h3>1. Basic Study Preferences</h3>
+      <p>Diploma Study Hub stores only the basic profile and study preferences you choose so the app can show relevant branch, semester, and subject materials.</p>
     </article>
 
-    <article class="card">
-      <h3>2. Bookmarks, Study Activity &amp; Local Caching</h3>
-      <p>Your bookmarks are synchronized to your private Cloud Firestore collection and cached locally in an on-device SQLite (Room) database for fast catalog access. Aggregated study session counts and reading minutes are recorded to help administrators improve academic coverage. PDF documents are streamed through authenticated endpoints and are not written to public shared device storage.</p>
+    <article class="card reveal" style="--delay: 80ms;">
+      <h3>2. Saved Favorites &amp; Reading Comfort</h3>
+      <p>Your saved bookmarks and reading preferences are kept solely to improve your personal study experience inside the app.</p>
     </article>
 
-    <article class="card">
-      <h3>3. File Picking &amp; Android Permissions</h3>
-      <p>Diploma Study Hub does not request broad external storage permissions (<code>READ_EXTERNAL_STORAGE</code> or <code>MANAGE_EXTERNAL_STORAGE</code>). Staff and Super Admins select PDF files exclusively through the Android Storage Access Framework (SAF) system picker.</p>
-    </article>
-
-    <article class="card">
-      <h3>4. Data Security &amp; Third-Party Infrastructure</h3>
-      <p>Access to user profiles, staff assignments, and unpublished documents is enforced through zero-trust Cloud Firestore security rules, Firebase Authentication, and Firebase App Check. We do not sell user data or serve third-party advertising trackers.</p>
-    </article>
-
-    <article class="card">
-      <h3>5. Account Deletion &amp; Contact</h3>
-      <p>You can request permanent deletion of your account and personal profile data at any time by following our <a href="delete-account.html">Account &amp; Data Deletion Guide</a> or emailing <a href="mailto:echo.cloud76@gmail.com">echo.cloud76@gmail.com</a>.</p>
+    <article class="card reveal" style="--delay: 160ms;">
+      <h3>3. No Data Selling or Ads</h3>
+      <p>We do not sell personal information or show third-party advertising trackers. Access to your account stays protected and private.</p>
     </article>
   </main>
 
   <footer class="footer">
     <div class="container footer-inner">
-      <p>&copy; <span id="year"></span> Diploma Study Hub.</p>
+      <p>&copy; <span id="year"></span> Diploma Study Hub</p>
       <div class="footer-links">
-        <a href="index.html">Home</a>
-        <a href="changelog.html">Changelog</a>
-        <a href="status.html">Status</a>
+        <a href="privacy.html">Privacy</a>
         <a href="terms.html">Terms</a>
-        <a href="delete-account.html">Delete Account</a>
-        <a href="mailto:echo.cloud76@gmail.com">Contact</a>
       </div>
     </div>
   </footer>
-  <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
+  <script src="site.js"></script>
+  <script>
+    document.getElementById('year').textContent = new Date().getFullYear();
+    if (window.DSH && window.DSH.initRevealAnimations) window.DSH.initRevealAnimations();
+  </script>
 </body>
 </html>

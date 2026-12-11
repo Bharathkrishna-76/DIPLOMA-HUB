@@ -39,22 +39,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PendingActions
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
@@ -70,6 +70,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,8 +86,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,7 +104,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -145,29 +143,28 @@ import com.diplomastudyhub.notifications.NewlyUpdatedDocumentsCard
 import com.diplomastudyhub.staff.StaffUploadForm
 import com.diplomastudyhub.staff.StaffViewModel
 import com.example.BuildConfig
-import com.example.R
 import kotlinx.coroutines.launch
 
+/**
+ * Clean, strictly category-organized Admin sections — max 4 concise sub-tabs per category
+ * so every option sits in its clear domain with zero clutter or duplicate queues.
+ */
 enum class AdminSection(val label: String) {
     OVERVIEW("Home"),
-    ANALYTICS("Analytics"),
-    PENDING_APPROVALS("Pending"),
+    REVIEW_QUEUE("Review"),
+    DOCUMENT_LIBRARY("Library"),
     DIRECT_PUBLISH("Publish"),
-    ALL_MATERIALS("All"),
-    PUBLISHED_MATERIALS("Published"),
-    REJECTED_MATERIALS("Rejected"),
     STUDENTS("Students"),
     STAFF("Staff"),
-    CREATE_STAFF("Add Staff"),
+    ADD_USER("Add User"),
     STAFF_PERMISSIONS("Permissions"),
-    CATEGORIES("Categories"),
-    COLLEGES("Institutions"),
     BRANCHES("Branches"),
-    SEMESTERS("Semesters"),
     SUBJECTS("Subjects"),
+    CATALOG_MORE("More"),
+    SETTINGS("Controls"),
     NOTIFICATIONS("Alerts"),
+    ANALYTICS("Analytics"),
     AUDIT_LOGS("Audit"),
-    SETTINGS("Settings"),
 }
 
 enum class AdminNavCategory(
@@ -182,26 +179,24 @@ enum class AdminNavCategory(
         unselectedIcon = Icons.Outlined.Home,
         sections = listOf(AdminSection.OVERVIEW),
     ),
-    MATERIALS(
-        label = "Materials",
+    DOCS(
+        label = "Docs",
         selectedIcon = Icons.Filled.Folder,
         unselectedIcon = Icons.Outlined.Folder,
         sections = listOf(
-            AdminSection.PENDING_APPROVALS,
+            AdminSection.REVIEW_QUEUE,
+            AdminSection.DOCUMENT_LIBRARY,
             AdminSection.DIRECT_PUBLISH,
-            AdminSection.PUBLISHED_MATERIALS,
-            AdminSection.ALL_MATERIALS,
-            AdminSection.REJECTED_MATERIALS,
         ),
     ),
-    PEOPLE(
-        label = "People",
+    USERS(
+        label = "Users",
         selectedIcon = Icons.Filled.Groups,
         unselectedIcon = Icons.Outlined.Groups,
         sections = listOf(
             AdminSection.STUDENTS,
             AdminSection.STAFF,
-            AdminSection.CREATE_STAFF,
+            AdminSection.ADD_USER,
             AdminSection.STAFF_PERMISSIONS,
         ),
     ),
@@ -211,21 +206,19 @@ enum class AdminNavCategory(
         unselectedIcon = Icons.Outlined.Category,
         sections = listOf(
             AdminSection.BRANCHES,
-            AdminSection.SEMESTERS,
             AdminSection.SUBJECTS,
-            AdminSection.CATEGORIES,
-            AdminSection.COLLEGES,
+            AdminSection.CATALOG_MORE,
         ),
     ),
-    MANAGE(
-        label = "Manage",
+    CONTROL(
+        label = "Control",
         selectedIcon = Icons.Filled.Tune,
         unselectedIcon = Icons.Outlined.Tune,
         sections = listOf(
-            AdminSection.ANALYTICS,
-            AdminSection.NOTIFICATIONS,
-            AdminSection.AUDIT_LOGS,
             AdminSection.SETTINGS,
+            AdminSection.NOTIFICATIONS,
+            AdminSection.ANALYTICS,
+            AdminSection.AUDIT_LOGS,
         ),
     );
 
@@ -234,6 +227,11 @@ enum class AdminNavCategory(
             entries.firstOrNull { section in it.sections } ?: HOME
     }
 }
+
+private enum class ReviewQueueFilter(val label: String) { PENDING("Pending"), REJECTED("Rejected") }
+private enum class LibraryFilter(val label: String) { PUBLISHED("Published"), ALL("All"), ARCHIVED("Archived") }
+private enum class AddUserMode(val label: String) { STUDENT("Add Student"), STAFF("Add Staff") }
+private enum class CatalogMoreMode(val label: String) { SEMESTERS("Semesters"), CATEGORIES("Categories"), INSTITUTIONS("Institutions") }
 
 private data class AdminKpiItem(
     val label: String,
@@ -270,7 +268,12 @@ fun AdminDashboardScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var activeSection by rememberSaveable { mutableStateOf(AdminSection.OVERVIEW) }
+    var reviewFilter by rememberSaveable { mutableStateOf(ReviewQueueFilter.PENDING) }
+    var libraryFilter by rememberSaveable { mutableStateOf(LibraryFilter.PUBLISHED) }
+    var addUserMode by rememberSaveable { mutableStateOf(AddUserMode.STUDENT) }
+    var catalogMoreMode by rememberSaveable { mutableStateOf(CatalogMoreMode.SEMESTERS) }
     var rejectingMaterial by remember { mutableStateOf<StudyMaterial?>(null) }
+    var renamingMaterial by remember { mutableStateOf<StudyMaterial?>(null) }
     var showReferDialog by rememberSaveable { mutableStateOf(false) }
     var showQuickMenu by rememberSaveable { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
@@ -306,12 +309,13 @@ fun AdminDashboardScreen(
     val materials by viewModel.materials.collectAsStateWithLifecycle()
     val staffAssignments by viewModel.staffAssignments.collectAsStateWithLifecycle()
     val staffInvites by viewModel.staffInvites.collectAsStateWithLifecycle()
+    val studentInvites by viewModel.studentInvites.collectAsStateWithLifecycle()
     val gmailVerificationState by viewModel.gmailVerificationState.collectAsStateWithLifecycle()
+    val studentGmailVerificationState by viewModel.studentGmailVerificationState.collectAsStateWithLifecycle()
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
     val appConfig by viewModel.appConfig.collectAsStateWithLifecycle()
     val driveStatus by viewModel.driveStatus.collectAsStateWithLifecycle()
-    val autoSetupState by viewModel.autoSetupState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val isMessageError by viewModel.isMessageError.collectAsStateWithLifecycle()
@@ -378,7 +382,7 @@ fun AdminDashboardScreen(
     val categorySections = activeCategory.sections
     val categoryTabItems = remember(activeCategory, stats.pendingUploads) {
         categorySections.map { section ->
-            val badgeCount = if (section == AdminSection.PENDING_APPROVALS && stats.pendingUploads > 0) {
+            val badgeCount = if (section == AdminSection.REVIEW_QUEUE && stats.pendingUploads > 0) {
                 " (${stats.pendingUploads})"
             } else ""
             "${section.label}$badgeCount" to "admin_tab_${section.name.lowercase()}"
@@ -426,7 +430,7 @@ fun AdminDashboardScreen(
                                 onClick = { selectCategory(category) },
                                 modifier = Modifier.testTag("admin_nav_${category.name.lowercase()}"),
                                 icon = {
-                                    if (category == AdminNavCategory.MATERIALS && stats.pendingUploads > 0) {
+                                    if (category == AdminNavCategory.DOCS && stats.pendingUploads > 0) {
                                         BadgedBox(
                                             badge = {
                                                 Badge {
@@ -478,7 +482,7 @@ fun AdminDashboardScreen(
                                 onClick = { selectCategory(category) },
                                 modifier = Modifier.testTag("admin_rail_${category.name.lowercase()}"),
                                 icon = {
-                                    if (category == AdminNavCategory.MATERIALS && stats.pendingUploads > 0) {
+                                    if (category == AdminNavCategory.DOCS && stats.pendingUploads > 0) {
                                         BadgedBox(
                                             badge = {
                                                 Badge {
@@ -593,18 +597,21 @@ fun AdminDashboardScreen(
                                     value = stats.publishedMaterials.toString(),
                                     sublabel = "Total: ${stats.totalMaterials}",
                                     gradient = listOf(EmeraldScale.S600, CyanScale.S500),
-                                    onClick = { activeSection = AdminSection.PUBLISHED_MATERIALS },
+                                    onClick = {
+                                        libraryFilter = LibraryFilter.PUBLISHED
+                                        activeSection = AdminSection.DOCUMENT_LIBRARY
+                                    },
                                 ),
                                 AdminKpiItem(
                                     label = "Pending",
                                     value = stats.pendingUploads.toString(),
                                     sublabel = "Awaiting review",
                                     gradient = listOf(AmberScale.S600, RoseScale.S500),
-                                    onClick = { activeSection = AdminSection.PENDING_APPROVALS },
+                                    onClick = {
+                                        reviewFilter = ReviewQueueFilter.PENDING
+                                        activeSection = AdminSection.REVIEW_QUEUE
+                                    },
                                 ),
-                            )
-                            val isAppsScriptLinked = com.diplomastudyhub.data.remote.PersonalDriveScriptTemplate.isAppsScriptUrl(
-                                appConfig.backendBaseUrl
                             )
                             ResponsiveScreenContainer(maxContentWidth = 920.dp) { metrics ->
                                 LazyColumn(
@@ -644,10 +651,12 @@ fun AdminDashboardScreen(
                                             )
                                             OutlinedButton(
                                                 onClick = {
-                                                    activeSection = if (stats.pendingUploads > 0) {
-                                                        AdminSection.PENDING_APPROVALS
+                                                    if (stats.pendingUploads > 0) {
+                                                        reviewFilter = ReviewQueueFilter.PENDING
+                                                        activeSection = AdminSection.REVIEW_QUEUE
                                                     } else {
-                                                        AdminSection.ANALYTICS
+                                                        addUserMode = AddUserMode.STUDENT
+                                                        activeSection = AdminSection.ADD_USER
                                                     }
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
@@ -660,7 +669,7 @@ fun AdminDashboardScreen(
                                                     imageVector = if (stats.pendingUploads > 0) {
                                                         Icons.Filled.PendingActions
                                                     } else {
-                                                        Icons.Filled.Analytics
+                                                        Icons.Filled.PersonAdd
                                                     },
                                                     contentDescription = null,
                                                     modifier = Modifier.size(18.dp),
@@ -670,11 +679,110 @@ fun AdminDashboardScreen(
                                                     text = if (stats.pendingUploads > 0) {
                                                         "Review (${stats.pendingUploads})"
                                                     } else {
-                                                        "Analytics"
+                                                        "Add User"
                                                     },
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
+                                            }
+                                        }
+                                    }
+
+                                    item {
+                                        GlassSurfaceCard(
+                                            contentPadding = 14.dp,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .clickable { activeSection = AdminSection.SETTINGS }
+                                                .testTag("admin_home_status_strip"),
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(38.dp)
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .background(
+                                                                if (appConfig.maintenanceMode) RoseScale.S500.copy(alpha = 0.16f)
+                                                                else EmeraldScale.S500.copy(alpha = 0.16f)
+                                                            ),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Security,
+                                                            contentDescription = null,
+                                                            tint = if (appConfig.maintenanceMode) RoseScale.S600 else EmeraldScale.S600,
+                                                            modifier = Modifier.size(20.dp),
+                                                        )
+                                                    }
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = "System Access & Sync Controls",
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                        )
+                                                        Text(
+                                                            text = "${branches.size} Branches • ${subjects.size} Subjects • ${analyticsSnapshot.activeTodayStudents} Active Today",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    Icon(
+                                                        imageVector = Icons.Filled.ChevronRight,
+                                                        contentDescription = "Open Controls",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    ScopePill(if (appConfig.maintenanceMode) "MAINTENANCE ON" else "SYSTEM LIVE")
+                                                    ScopePill(if (appConfig.shareInviteEnabled) "SHARING ON" else "SHARING OFF")
+                                                    ScopePill(if (appConfig.allowNewUserSignup) "SIGNUP OPEN" else "INVITE ONLY")
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (branches.isEmpty()) {
+                                        item {
+                                            GradientHeroCard(shape = RoundedCornerShape(20.dp)) {
+                                                Column(
+                                                    modifier = Modifier.padding(16.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    Text(
+                                                        text = "Create Standard Branches",
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color.White,
+                                                    )
+                                                    Text(
+                                                        text = "Only Super Admin creates standard branch names. Add your first branch to sync across Staff and Students.",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = Color.White.copy(alpha = 0.88f),
+                                                    )
+                                                    GradientButton(
+                                                        text = "Add Branches",
+                                                        icon = Icons.Filled.AddCircleOutline,
+                                                        onClick = { activeSection = AdminSection.BRANCHES },
+                                                        brush = Brush.horizontalGradient(listOf(Color(0xFF1E1B4B), Color(0xFF312E81))),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .testTag("admin_create_branches_cta"),
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -693,95 +801,6 @@ fun AdminDashboardScreen(
                                     }
 
                                     item {
-                                        GlassSurfaceCard(
-                                            contentPadding = 14.dp,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(20.dp))
-                                                .clickable { activeSection = AdminSection.SETTINGS }
-                                                .testTag("admin_home_status_strip"),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(38.dp)
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(EmeraldScale.S500.copy(alpha = 0.16f)),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.CloudDone,
-                                                        contentDescription = null,
-                                                        tint = EmeraldScale.S600,
-                                                        modifier = Modifier.size(20.dp),
-                                                    )
-                                                }
-                                                Column(
-                                                    modifier = Modifier.weight(1f),
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                                ) {
-                                                    Text(
-                                                        text = if (isAppsScriptLinked) "Personal Drive Active" else "Cloud Storage Ready",
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                    )
-                                                    Text(
-                                                        text = "${branches.size} Branches • ${subjects.size} Subjects • ${analyticsSnapshot.activeTodayStudents} Active Today",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                                Icon(
-                                                    imageVector = Icons.Filled.ChevronRight,
-                                                    contentDescription = "Open Settings",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    if (branches.isEmpty() && !autoSetupState.isRunning) {
-                                        item {
-                                            GradientHeroCard(shape = RoundedCornerShape(20.dp)) {
-                                                Column(
-                                                    modifier = Modifier.padding(16.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                                ) {
-                                                    Text(
-                                                        text = "Finish Starter Catalog Setup",
-                                                        style = MaterialTheme.typography.titleMedium,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color.White,
-                                                    )
-                                                    Text(
-                                                        text = "Automatically populate branches, semesters, subjects, and categories.",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = Color.White.copy(alpha = 0.88f),
-                                                    )
-                                                    GradientButton(
-                                                        text = "Run Auto-Setup",
-                                                        icon = Icons.Filled.AutoFixHigh,
-                                                        isLoading = isBusy,
-                                                        loadingText = "Setting up...",
-                                                        enabled = !isBusy,
-                                                        onClick = viewModel::runAutoSetupNow,
-                                                        brush = Brush.horizontalGradient(listOf(Color(0xFF1E1B4B), Color(0xFF312E81))),
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .testTag("admin_bootstrap_catalog_button"),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    item {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -794,7 +813,10 @@ fun AdminDashboardScreen(
                                             )
                                             if (materials.isNotEmpty()) {
                                                 TextButton(
-                                                    onClick = { activeSection = AdminSection.ALL_MATERIALS },
+                                                    onClick = {
+                                                        libraryFilter = LibraryFilter.ALL
+                                                        activeSection = AdminSection.DOCUMENT_LIBRARY
+                                                    },
                                                     modifier = Modifier.heightIn(min = 48.dp),
                                                 ) {
                                                     Text("View all")
@@ -819,6 +841,7 @@ fun AdminDashboardScreen(
                                             AdminMaterialCard(
                                                 material = mat,
                                                 onRead = { onOpenMaterialPdf(mat) },
+                                                onRename = { renamingMaterial = mat },
                                                 onApprove = if (mat.parsedStatus != MaterialStatus.PUBLISHED) ({ viewModel.approveMaterial(mat) }) else null,
                                                 onReject = if (mat.parsedStatus == MaterialStatus.PENDING) ({ rejectingMaterial = mat }) else null,
                                                 onArchive = if (mat.parsedStatus == MaterialStatus.PUBLISHED) ({ viewModel.archiveMaterial(mat) }) else null,
@@ -830,206 +853,319 @@ fun AdminDashboardScreen(
                             }
                         }
 
-                AdminSection.ANALYTICS -> AdminAnalyticsScreen(
-                    snapshot = analyticsSnapshot,
-                    branches = branches,
-                    colleges = colleges,
-                    onDownloadStudentsCsv = downloadStudentsCsv,
-                    onDownloadSummaryCsv = downloadSummaryCsv,
-                    onDownloadMaterialsCsv = downloadMaterialsCsv,
-                    onSaveStudentsCsvAs = saveStudentsCsvAs,
-                )
-
-                AdminSection.PENDING_APPROVALS -> AdminMaterialsTab(
-                    title = "Pending Staff Reviews",
-                    materials = materials.filter { it.parsedStatus == MaterialStatus.PENDING },
-                    onRead = onOpenMaterialPdf,
-                    onApprove = { viewModel.approveMaterial(it) },
-                    onReject = { rejectingMaterial = it },
-                    onArchive = null,
-                    onDelete = { viewModel.deleteMaterial(it) },
-                )
-
-                AdminSection.DIRECT_PUBLISH -> {
-                    if (staffViewModel != null) {
-                        val isUploading by staffViewModel.isUploading.collectAsStateWithLifecycle()
-                        val uploadStatus by staffViewModel.statusMessage.collectAsStateWithLifecycle()
-                        LaunchedEffect(uploadStatus) {
-                            uploadStatus?.let { msg ->
-                                snackbarHostState.showSnackbar(msg)
-                                staffViewModel.consumeMessage()
+                        AdminSection.REVIEW_QUEUE -> {
+                            val pendingList = remember(materials) { materials.filter { it.parsedStatus == MaterialStatus.PENDING } }
+                            val rejectedList = remember(materials) { materials.filter { it.parsedStatus == MaterialStatus.REJECTED } }
+                            val shown = if (reviewFilter == ReviewQueueFilter.PENDING) pendingList else rejectedList
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                FlowRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = reviewFilter == ReviewQueueFilter.PENDING,
+                                        onClick = { reviewFilter = ReviewQueueFilter.PENDING },
+                                        label = { Text("Pending (${pendingList.size})") },
+                                        modifier = Modifier.testTag("admin_review_filter_pending"),
+                                    )
+                                    FilterChip(
+                                        selected = reviewFilter == ReviewQueueFilter.REJECTED,
+                                        onClick = { reviewFilter = ReviewQueueFilter.REJECTED },
+                                        label = { Text("Rejected (${rejectedList.size})") },
+                                        modifier = Modifier.testTag("admin_review_filter_rejected"),
+                                    )
+                                }
+                                AdminMaterialsTab(
+                                    title = if (reviewFilter == ReviewQueueFilter.PENDING) "Pending Staff Reviews" else "Rejected Submissions",
+                                    materials = shown,
+                                    onRead = onOpenMaterialPdf,
+                                    onRename = { renamingMaterial = it },
+                                    onApprove = { viewModel.approveMaterial(it) },
+                                    onReject = if (reviewFilter == ReviewQueueFilter.PENDING) ({ rejectingMaterial = it }) else null,
+                                    onArchive = null,
+                                    onDelete = { viewModel.deleteMaterial(it) },
+                                )
                             }
                         }
-                        StaffUploadForm(
-                            user = adminUser,
-                            adminDriveEmail = DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
-                            colleges = colleges,
-                            allowedBranches = branches,
-                            semesters = semesters,
-                            subjects = subjects,
-                            categoryOptions = categoryOptions,
-                            isUploading = isUploading,
-                            maxUploadSizeMb = appConfig.maxUploadSizeMb,
-                            viewModel = staffViewModel,
-                            onUploadSubmitted = { activeSection = AdminSection.PUBLISHED_MATERIALS },
+
+                        AdminSection.DOCUMENT_LIBRARY -> {
+                            val publishedList = remember(materials) { materials.filter { it.parsedStatus == MaterialStatus.PUBLISHED } }
+                            val archivedList = remember(materials) { materials.filter { it.parsedStatus == MaterialStatus.ARCHIVED } }
+                            val shown = when (libraryFilter) {
+                                LibraryFilter.PUBLISHED -> publishedList
+                                LibraryFilter.ALL -> materials
+                                LibraryFilter.ARCHIVED -> archivedList
+                            }
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                FlowRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = libraryFilter == LibraryFilter.PUBLISHED,
+                                        onClick = { libraryFilter = LibraryFilter.PUBLISHED },
+                                        label = { Text("Published (${publishedList.size})") },
+                                    )
+                                    FilterChip(
+                                        selected = libraryFilter == LibraryFilter.ALL,
+                                        onClick = { libraryFilter = LibraryFilter.ALL },
+                                        label = { Text("All (${materials.size})") },
+                                    )
+                                    FilterChip(
+                                        selected = libraryFilter == LibraryFilter.ARCHIVED,
+                                        onClick = { libraryFilter = LibraryFilter.ARCHIVED },
+                                        label = { Text("Archived (${archivedList.size})") },
+                                    )
+                                }
+                                AdminMaterialsTab(
+                                    title = "${libraryFilter.label} Documents (${shown.size})",
+                                    materials = shown,
+                                    onRead = onOpenMaterialPdf,
+                                    onRename = { renamingMaterial = it },
+                                    onApprove = { viewModel.approveMaterial(it) },
+                                    onReject = { rejectingMaterial = it },
+                                    onArchive = { viewModel.archiveMaterial(it) },
+                                    onDelete = { viewModel.deleteMaterial(it) },
+                                )
+                            }
+                        }
+
+                        AdminSection.DIRECT_PUBLISH -> {
+                            if (staffViewModel != null) {
+                                val isUploading by staffViewModel.isUploading.collectAsStateWithLifecycle()
+                                val uploadStatus by staffViewModel.statusMessage.collectAsStateWithLifecycle()
+                                LaunchedEffect(uploadStatus) {
+                                    uploadStatus?.let { msg ->
+                                        snackbarHostState.showSnackbar(msg)
+                                        staffViewModel.consumeMessage()
+                                    }
+                                }
+                                StaffUploadForm(
+                                    user = adminUser,
+                                    adminDriveEmail = DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL,
+                                    colleges = colleges,
+                                    allowedBranches = branches,
+                                    semesters = semesters,
+                                    subjects = subjects,
+                                    categoryOptions = categoryOptions,
+                                    isUploading = isUploading,
+                                    maxUploadSizeMb = appConfig.maxUploadSizeMb,
+                                    viewModel = staffViewModel,
+                                    onUploadSubmitted = {
+                                        libraryFilter = LibraryFilter.PUBLISHED
+                                        activeSection = AdminSection.DOCUMENT_LIBRARY
+                                    },
+                                )
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                                    GradientButton(
+                                        text = "Open Upload Form",
+                                        icon = Icons.Filled.UploadFile,
+                                        onClick = onOpenDirectUpload,
+                                    )
+                                }
+                            }
+                        }
+
+                        AdminSection.STUDENTS -> AdminUsersTab(
+                            title = "Students",
+                            users = users.filter { it.parsedRole == UserRole.STUDENT },
+                            branches = branches,
+                            onToggleActive = viewModel::toggleUserActive,
+                            onPromoteToStaff = { user ->
+                                val initialBranches = if (user.branchId.isNotBlank()) listOf(user.branchId)
+                                else branches.take(1).map { it.id }
+                                viewModel.promoteToStaff(user, initialBranches)
+                            },
+                            showStudentTelemetry = true,
+                            onDownloadStudentsCsv = downloadStudentsCsv,
                         )
-                    } else {
-                        Box(modifier = Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
-                            GradientButton(
-                                text = "Open Upload Form",
-                                icon = Icons.Filled.UploadFile,
-                                onClick = onOpenDirectUpload,
-                            )
-                        }
-                    }
-                }
 
-                AdminSection.ALL_MATERIALS -> AdminMaterialsTab(
-                    title = "Materials (${materials.size})",
-                    materials = materials,
-                    onRead = onOpenMaterialPdf,
-                    onApprove = { viewModel.approveMaterial(it) },
-                    onReject = { rejectingMaterial = it },
-                    onArchive = { viewModel.archiveMaterial(it) },
-                    onDelete = { viewModel.deleteMaterial(it) },
-                )
+                        AdminSection.STAFF -> AdminUsersTab(
+                            title = "Staff",
+                            users = users.filter { it.parsedRole == UserRole.STAFF },
+                            branches = branches,
+                            onToggleActive = viewModel::toggleUserActive,
+                            onPromoteToStaff = null,
+                            onDemoteToStudent = viewModel::demoteStaffToStudent,
+                            pendingStaffInvites = approvedStaffInvites,
+                            onRevokeInvite = viewModel::revokeStaffInvite,
+                            staffAssignments = staffAssignments,
+                        )
 
-                AdminSection.PUBLISHED_MATERIALS -> AdminMaterialsTab(
-                    title = "Published",
-                    materials = materials.filter { it.parsedStatus == MaterialStatus.PUBLISHED },
-                    onRead = onOpenMaterialPdf,
-                    onApprove = null,
-                    onReject = null,
-                    onArchive = { viewModel.archiveMaterial(it) },
-                    onDelete = { viewModel.deleteMaterial(it) },
-                )
+                        AdminSection.ADD_USER -> {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                FlowRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    AddUserMode.entries.forEach { mode ->
+                                        FilterChip(
+                                            selected = addUserMode == mode,
+                                            onClick = { addUserMode = mode },
+                                            label = { Text(mode.label) },
+                                            modifier = Modifier.testTag("admin_add_user_mode_${mode.name.lowercase()}"),
+                                        )
+                                    }
+                                }
+                                when (addUserMode) {
+                                    AddUserMode.STUDENT -> AddVerifiedStudentPanel(
+                                        availableBranches = branches,
+                                        allBranches = branches,
+                                        studentInvites = studentInvites,
+                                        verificationState = studentGmailVerificationState,
+                                        canGrantAllBranches = true,
+                                        isBusy = isBusy,
+                                        onEmailChanged = viewModel::resetStudentGmailVerification,
+                                        onVerifyGmail = viewModel::verifyStudentCandidateGmail,
+                                        onGrantStudentAccess = { name, email, branchIds, allBranches ->
+                                            viewModel.grantVerifiedStudentAccess(
+                                                adminEmail = adminUser.email,
+                                                displayName = name,
+                                                rawEmail = email,
+                                                branchIds = branchIds,
+                                                canAccessAllBranches = allBranches,
+                                            )
+                                        },
+                                        onRevokeInvite = viewModel::revokeStudentInvite,
+                                    )
 
-                AdminSection.REJECTED_MATERIALS -> AdminMaterialsTab(
-                    title = "Rejected",
-                    materials = materials.filter { it.parsedStatus == MaterialStatus.REJECTED },
-                    onRead = onOpenMaterialPdf,
-                    onApprove = { viewModel.approveMaterial(it) },
-                    onReject = null,
-                    onArchive = null,
-                    onDelete = { viewModel.deleteMaterial(it) },
-                )
-
-                AdminSection.STUDENTS -> AdminUsersTab(
-                    title = "Students",
-                    users = users.filter { it.parsedRole == UserRole.STUDENT },
-                    branches = branches,
-                    onToggleActive = viewModel::toggleUserActive,
-                    onPromoteToStaff = { user ->
-                        val initialBranches = if (user.branchId.isNotBlank()) listOf(user.branchId)
-                        else branches.take(1).map { it.id }
-                        viewModel.promoteToStaff(user, initialBranches)
-                    },
-                    showStudentTelemetry = true,
-                    onDownloadStudentsCsv = downloadStudentsCsv,
-                )
-
-                AdminSection.STAFF -> AdminUsersTab(
-                    title = "Staff",
-                    users = users.filter { it.parsedRole == UserRole.STAFF },
-                    branches = branches,
-                    onToggleActive = viewModel::toggleUserActive,
-                    onPromoteToStaff = null,
-                    onDemoteToStudent = viewModel::demoteStaffToStudent,
-                    pendingStaffInvites = approvedStaffInvites,
-                    onRevokeInvite = viewModel::revokeStaffInvite,
-                    staffAssignments = staffAssignments,
-                )
-
-                AdminSection.CREATE_STAFF -> AdminCreateStaffTab(
-                    branches = branches,
-                    staffInvites = staffInvites,
-                    verificationState = gmailVerificationState,
-                    isBusy = isBusy,
-                    onEmailChanged = viewModel::resetGmailVerification,
-                    onVerifyGmail = viewModel::verifyStaffCandidateGmail,
-                    onGrantStaffAccess = viewModel::grantVerifiedStaffAccess,
-                    onRevokeInvite = viewModel::revokeStaffInvite,
-                )
-
-                AdminSection.STAFF_PERMISSIONS -> AdminStaffPermissionsTab(
-                    staffUsers = users.filter { it.parsedRole == UserRole.STAFF },
-                    assignments = staffAssignments,
-                    branches = branches,
-                    onSavePermissions = viewModel::saveStaffScope,
-                    pendingStaffInvites = approvedStaffInvites,
-                    onUpdateInviteBranches = viewModel::updateStaffInviteBranches,
-                )
-
-                AdminSection.CATEGORIES -> AdminCategoriesTab(
-                    categories = categories,
-                    onAddCategory = viewModel::addCategory,
-                    onDeleteCategory = viewModel::deleteCategory,
-                )
-                AdminSection.COLLEGES -> AdminCollegesTab(
-                    states = states,
-                    boards = boards,
-                    colleges = colleges,
-                    onAddCollege = viewModel::addCollege,
-                    onDeleteCollege = viewModel::deleteCollege,
-                    onDeleteAllColleges = viewModel::deleteAllColleges,
-                )
-                AdminSection.BRANCHES -> AdminBranchesTab(
-                    branches = branches,
-                    onAddBranch = viewModel::addBranch,
-                    onDeleteBranch = viewModel::deleteBranch,
-                )
-                AdminSection.SEMESTERS -> AdminSemestersTab(
-                    semesters = semesters,
-                    onAddSemester = viewModel::addSemester,
-                    onDeleteSemester = viewModel::deleteSemester,
-                )
-                AdminSection.SUBJECTS -> AdminSubjectsTab(
-                    branches = branches,
-                    boards = boards,
-                    subjects = subjects,
-                    semesters = semesters,
-                    onAddSubject = viewModel::addSubject,
-                    onDeleteSubject = viewModel::deleteSubject,
-                )
-                AdminSection.NOTIFICATIONS -> AdminNotificationsTab(
-                    branches = branches,
-                    notifications = notifications,
-                    onBroadcast = viewModel::broadcastNotification,
-                    onDeleteNotification = viewModel::deleteNotification,
-                )
-                AdminSection.AUDIT_LOGS -> AdminAuditLogsTab(logs = auditLogs)
-                AdminSection.SETTINGS -> AdminSettingsTab(
-                    config = appConfig,
-                    driveStatus = driveStatus,
-                    isBusy = isBusy,
-                    onConnectAdminDrive = { targetEmail, currentBackendUrl ->
-                        viewModel.requestAdminDriveConnectUrl(targetEmail, currentBackendUrl) { authUrl ->
-                            runCatching {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                context.startActivity(intent)
+                                    AddUserMode.STAFF -> AdminCreateStaffTab(
+                                        branches = branches,
+                                        staffInvites = staffInvites,
+                                        verificationState = gmailVerificationState,
+                                        isBusy = isBusy,
+                                        onEmailChanged = viewModel::resetGmailVerification,
+                                        onVerifyGmail = viewModel::verifyStaffCandidateGmail,
+                                        onGrantStaffAccess = viewModel::grantVerifiedStaffAccess,
+                                        onRevokeInvite = viewModel::revokeStaffInvite,
+                                    )
+                                }
                             }
                         }
-                    },
-                    onVerifyAdminDrive = { currentBackendUrl ->
-                        viewModel.verifyAdminDriveConnection(currentBackendUrl)
-                    },
-                    onTestBackend = { currentBackendUrl ->
-                        viewModel.testBackendConnection(currentBackendUrl)
-                    },
-                    onRunAutoSetup = viewModel::runAutoSetupNow,
-                    onSwitchToBuiltInCloud = viewModel::switchToBuiltInCloudAuto,
-                    onSave = viewModel::saveAppSettings,
-                    themePreference = themePreference,
-                    accentPalette = accentPalette,
-                    onThemeChange = onThemeChange,
-                    onAccentPaletteChange = onAccentPaletteChange,
-                        onSignOut = onSignOut,
-                    )
+
+                        AdminSection.STAFF_PERMISSIONS -> AdminStaffPermissionsTab(
+                            staffUsers = users.filter { it.parsedRole == UserRole.STAFF },
+                            assignments = staffAssignments,
+                            branches = branches,
+                            onSavePermissions = viewModel::saveStaffScope,
+                            pendingStaffInvites = approvedStaffInvites,
+                            onUpdateInviteBranches = viewModel::updateStaffInviteBranches,
+                        )
+
+                        AdminSection.BRANCHES -> AdminBranchesTab(
+                            branches = branches,
+                            onAddBranch = viewModel::addBranch,
+                            onUpdateBranch = viewModel::updateBranch,
+                            onDeleteBranch = viewModel::deleteBranch,
+                        )
+
+                        AdminSection.SUBJECTS -> AdminSubjectsTab(
+                            branches = branches,
+                            boards = boards,
+                            subjects = subjects,
+                            semesters = semesters,
+                            onAddSubject = viewModel::addSubject,
+                            onUpdateSubject = viewModel::updateSubject,
+                            onDeleteSubject = viewModel::deleteSubject,
+                        )
+
+                        AdminSection.CATALOG_MORE -> {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                FlowRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    CatalogMoreMode.entries.forEach { mode ->
+                                        FilterChip(
+                                            selected = catalogMoreMode == mode,
+                                            onClick = { catalogMoreMode = mode },
+                                            label = { Text(mode.label) },
+                                            modifier = Modifier.testTag("admin_catalog_more_${mode.name.lowercase()}"),
+                                        )
+                                    }
+                                }
+                                when (catalogMoreMode) {
+                                    CatalogMoreMode.SEMESTERS -> AdminSemestersTab(
+                                        semesters = semesters,
+                                        onAddSemester = viewModel::addSemester,
+                                        onDeleteSemester = viewModel::deleteSemester,
+                                    )
+                                    CatalogMoreMode.CATEGORIES -> AdminCategoriesTab(
+                                        categories = categories,
+                                        onAddCategory = viewModel::addCategory,
+                                        onDeleteCategory = viewModel::deleteCategory,
+                                    )
+                                    CatalogMoreMode.INSTITUTIONS -> AdminCollegesTab(
+                                        states = states,
+                                        boards = boards,
+                                        colleges = colleges,
+                                        onAddCollege = viewModel::addCollege,
+                                        onDeleteCollege = viewModel::deleteCollege,
+                                        onDeleteAllColleges = viewModel::deleteAllColleges,
+                                    )
+                                }
+                            }
+                        }
+
+                        AdminSection.SETTINGS -> AdminSettingsTab(
+                            config = appConfig,
+                            driveStatus = driveStatus,
+                            isBusy = isBusy,
+                            onConnectAdminDrive = { targetEmail, currentBackendUrl ->
+                                viewModel.requestAdminDriveConnectUrl(targetEmail, currentBackendUrl) { authUrl ->
+                                    runCatching {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        context.startActivity(intent)
+                                    }
+                                }
+                            },
+                            onVerifyAdminDrive = { currentBackendUrl ->
+                                viewModel.verifyAdminDriveConnection(currentBackendUrl)
+                            },
+                            onTestBackend = { currentBackendUrl ->
+                                viewModel.testBackendConnection(currentBackendUrl)
+                            },
+                            onSwitchToBuiltInCloud = viewModel::switchToBuiltInCloudAuto,
+                            onSave = viewModel::saveAppSettings,
+                            themePreference = themePreference,
+                            accentPalette = accentPalette,
+                            onThemeChange = onThemeChange,
+                            onAccentPaletteChange = onAccentPaletteChange,
+                            onSignOut = onSignOut,
+                        )
+
+                        AdminSection.NOTIFICATIONS -> AdminNotificationsTab(
+                            branches = branches,
+                            notifications = notifications,
+                            onBroadcast = viewModel::broadcastNotification,
+                            onDeleteNotification = viewModel::deleteNotification,
+                        )
+
+                        AdminSection.ANALYTICS -> AdminAnalyticsScreen(
+                            snapshot = analyticsSnapshot,
+                            branches = branches,
+                            colleges = colleges,
+                            onDownloadStudentsCsv = downloadStudentsCsv,
+                            onDownloadSummaryCsv = downloadSummaryCsv,
+                            onDownloadMaterialsCsv = downloadMaterialsCsv,
+                            onSaveStudentsCsvAs = saveStudentsCsvAs,
+                        )
+
+                        AdminSection.AUDIT_LOGS -> AdminAuditLogsTab(logs = auditLogs)
+                    }
                 }
             }
         }
-    }
     }
 
     rejectingMaterial?.let { mat ->
@@ -1071,29 +1207,91 @@ fun AdminDashboardScreen(
         )
     }
 
+    renamingMaterial?.let { mat ->
+        val (origBase, origExt) = remember(mat.id, mat.fileName) { FormatUtils.splitFileName(mat.fileName) }
+        var newTitle by remember(mat.id) { mutableStateOf(mat.title) }
+        var newFileBase by remember(mat.id) { mutableStateOf(origBase) }
+        var newDesc by remember(mat.id) { mutableStateOf(mat.description) }
+        val resolvedPreviewFileName = FormatUtils.buildCleanFileName(newFileBase, mat.fileName)
+
+        AlertDialog(
+            onDismissRequest = { renamingMaterial = null },
+            title = { Text("Rename Document") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = newTitle,
+                        onValueChange = { newTitle = it },
+                        label = { Text("Document Title *") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_rename_title_input"),
+                    )
+                    OutlinedTextField(
+                        value = newFileBase,
+                        onValueChange = { newFileBase = it },
+                        label = { Text("Attached File Name") },
+                        suffix = {
+                            Text(
+                                text = origExt,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        supportingText = { Text("Saved as: $resolvedPreviewFileName") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_rename_filename_input"),
+                    )
+                    if (newTitle.trim().length >= 3) {
+                        TextButton(
+                            onClick = { newFileBase = newTitle.trim() },
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) {
+                            Text("Match File Name to Title")
+                        }
+                    }
+                    OutlinedTextField(
+                        value = newDesc,
+                        onValueChange = { newDesc = it },
+                        label = { Text("Description") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                GradientButton(
+                    text = "Save Name",
+                    onClick = {
+                        viewModel.renameMaterial(
+                            material = mat,
+                            newTitle = newTitle,
+                            newFileName = resolvedPreviewFileName,
+                            newDescription = newDesc,
+                        )
+                        renamingMaterial = null
+                    },
+                    modifier = Modifier.testTag("admin_confirm_rename_button"),
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { renamingMaterial = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Cancel") }
+            },
+        )
+    }
+
     if (showQuickMenu) {
-        PortalQuickMenuSheet(
-            userName = adminUser.displayName.ifBlank { "Super Admin" },
-            userEmail = adminUser.email,
-            roleBadgeText = "ADMIN",
-            roleBadgeColor = VioletScale.S600,
-            tabs = listOf(
-                PortalMenuTab("Home", Icons.Filled.Home, activeSection == AdminSection.OVERVIEW) { activeSection = AdminSection.OVERVIEW },
-                PortalMenuTab("Pending", Icons.Filled.PendingActions, activeSection == AdminSection.PENDING_APPROVALS, badgeCount = stats.pendingUploads) { activeSection = AdminSection.PENDING_APPROVALS },
-                PortalMenuTab("Publish", Icons.Filled.UploadFile, activeSection == AdminSection.DIRECT_PUBLISH) {
-                    if (staffViewModel != null) activeSection = AdminSection.DIRECT_PUBLISH else onOpenDirectUpload()
-                },
-                PortalMenuTab("Published", Icons.Filled.Folder, activeSection == AdminSection.PUBLISHED_MATERIALS) { activeSection = AdminSection.PUBLISHED_MATERIALS },
-                PortalMenuTab("Students", Icons.Filled.Groups, activeSection == AdminSection.STUDENTS) { activeSection = AdminSection.STUDENTS },
-                PortalMenuTab("Staff", Icons.Filled.Groups, activeSection == AdminSection.STAFF) { activeSection = AdminSection.STAFF },
-                PortalMenuTab("Branches", Icons.Filled.Category, activeSection == AdminSection.BRANCHES) { activeSection = AdminSection.BRANCHES },
-                PortalMenuTab("Semesters", Icons.Filled.Category, activeSection == AdminSection.SEMESTERS) { activeSection = AdminSection.SEMESTERS },
-                PortalMenuTab("Subjects", Icons.Filled.Category, activeSection == AdminSection.SUBJECTS) { activeSection = AdminSection.SUBJECTS },
-                PortalMenuTab("Categories", Icons.Filled.Category, activeSection == AdminSection.CATEGORIES) { activeSection = AdminSection.CATEGORIES },
-                PortalMenuTab("Analytics", Icons.Filled.Analytics, activeSection == AdminSection.ANALYTICS) { activeSection = AdminSection.ANALYTICS },
-                PortalMenuTab("Settings", Icons.Filled.Tune, activeSection == AdminSection.SETTINGS) { activeSection = AdminSection.SETTINGS },
-            ),
-            actions = listOf(
+        val quickActions = buildList {
+            add(
                 PortalMenuAction(
                     title = "Direct Publish Document",
                     subtitle = "Upload and publish immediately to students",
@@ -1104,7 +1302,9 @@ fun AdminDashboardScreen(
                         if (staffViewModel != null) activeSection = AdminSection.DIRECT_PUBLISH
                         else onOpenDirectUpload()
                     },
-                ),
+                )
+            )
+            add(
                 PortalMenuAction(
                     title = "Newly Updated Docs & Alerts",
                     subtitle = "Review newly updated documents & mark read",
@@ -1112,15 +1312,21 @@ fun AdminDashboardScreen(
                     accentColor = IndigoScale.S600,
                     badgeText = if (unreadUpdatesCount > 0) "$unreadUpdatesCount New" else null,
                     onClick = onOpenNotifications,
-                ),
-                PortalMenuAction(
-                    title = "Refer Friends",
-                    subtitle = "Share Diploma Study Hub via WhatsApp or link",
-                    icon = Icons.Filled.Share,
-                    accentColor = EmeraldScale.S600,
-                    testTag = "admin_refer_friends_button",
-                    onClick = { showReferDialog = true },
-                ),
+                )
+            )
+            if (appConfig.shareInviteEnabled) {
+                add(
+                    PortalMenuAction(
+                        title = "Refer Friends",
+                        subtitle = "Share Diploma Study Hub via WhatsApp or link",
+                        icon = Icons.Filled.Share,
+                        accentColor = EmeraldScale.S600,
+                        testTag = "admin_refer_friends_button",
+                        onClick = { showReferDialog = true },
+                    )
+                )
+            }
+            add(
                 PortalMenuAction(
                     title = "Check for App Updates",
                     subtitle = "Check Test & Production GitHub Releases",
@@ -1128,15 +1334,38 @@ fun AdminDashboardScreen(
                     accentColor = CyanScale.S600,
                     testTag = "admin_check_updates_button",
                     onClick = onCheckForUpdates,
-                ),
+                )
+            )
+        }
+        PortalQuickMenuSheet(
+            userName = adminUser.displayName.ifBlank { "Super Admin" },
+            userEmail = adminUser.email,
+            roleBadgeText = "ADMIN",
+            roleBadgeColor = VioletScale.S600,
+            tabs = listOf(
+                PortalMenuTab("Home", Icons.Filled.Home, activeSection == AdminSection.OVERVIEW) { activeSection = AdminSection.OVERVIEW },
+                PortalMenuTab("Review", Icons.Filled.PendingActions, activeSection == AdminSection.REVIEW_QUEUE, badgeCount = stats.pendingUploads) { activeSection = AdminSection.REVIEW_QUEUE },
+                PortalMenuTab("Library", Icons.Filled.Folder, activeSection == AdminSection.DOCUMENT_LIBRARY) { activeSection = AdminSection.DOCUMENT_LIBRARY },
+                PortalMenuTab("Publish", Icons.Filled.UploadFile, activeSection == AdminSection.DIRECT_PUBLISH) {
+                    if (staffViewModel != null) activeSection = AdminSection.DIRECT_PUBLISH else onOpenDirectUpload()
+                },
+                PortalMenuTab("Students", Icons.Filled.Groups, activeSection == AdminSection.STUDENTS) { activeSection = AdminSection.STUDENTS },
+                PortalMenuTab("Staff", Icons.Filled.Groups, activeSection == AdminSection.STAFF) { activeSection = AdminSection.STAFF },
+                PortalMenuTab("Add User", Icons.Filled.PersonAdd, activeSection == AdminSection.ADD_USER) { activeSection = AdminSection.ADD_USER },
+                PortalMenuTab("Permissions", Icons.Filled.Security, activeSection == AdminSection.STAFF_PERMISSIONS) { activeSection = AdminSection.STAFF_PERMISSIONS },
+                PortalMenuTab("Branches", Icons.Filled.Category, activeSection == AdminSection.BRANCHES) { activeSection = AdminSection.BRANCHES },
+                PortalMenuTab("Subjects", Icons.Filled.Category, activeSection == AdminSection.SUBJECTS) { activeSection = AdminSection.SUBJECTS },
+                PortalMenuTab("Controls", Icons.Filled.Tune, activeSection == AdminSection.SETTINGS) { activeSection = AdminSection.SETTINGS },
+                PortalMenuTab("Analytics", Icons.Filled.Analytics, activeSection == AdminSection.ANALYTICS) { activeSection = AdminSection.ANALYTICS },
             ),
+            actions = quickActions,
             onSignOut = onSignOut,
             signOutTestTag = "admin_topbar_sign_out",
             onDismiss = { showQuickMenu = false },
         )
     }
 
-    if (showReferDialog) {
+    if (showReferDialog && appConfig.shareInviteEnabled) {
         val resolvedRepo = appConfig.githubRepo.trim().ifBlank { githubRepoSlug }
         ReferFriendsDialog(
             user = adminUser,
@@ -1192,6 +1421,7 @@ private fun AdminMaterialsTab(
     title: String,
     materials: List<StudyMaterial>,
     onRead: (StudyMaterial) -> Unit,
+    onRename: ((StudyMaterial) -> Unit)? = null,
     onApprove: ((StudyMaterial) -> Unit)?,
     onReject: ((StudyMaterial) -> Unit)?,
     onArchive: ((StudyMaterial) -> Unit)?,
@@ -1203,7 +1433,7 @@ private fun AdminMaterialsTab(
             contentPadding = PaddingValues(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
-                top = 10.dp,
+                top = 6.dp,
                 bottom = 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1221,6 +1451,7 @@ private fun AdminMaterialsTab(
                     AdminMaterialCard(
                         material = mat,
                         onRead = { onRead(mat) },
+                        onRename = onRename?.let { fn -> { fn(mat) } },
                         onApprove = if (onApprove != null && mat.parsedStatus != MaterialStatus.PUBLISHED) ({ onApprove(mat) }) else null,
                         onReject = if (onReject != null && mat.parsedStatus == MaterialStatus.PENDING) ({ onReject(mat) }) else null,
                         onArchive = if (onArchive != null && mat.parsedStatus == MaterialStatus.PUBLISHED) ({ onArchive(mat) }) else null,
@@ -1237,6 +1468,7 @@ private fun AdminMaterialsTab(
 private fun AdminMaterialCard(
     material: StudyMaterial,
     onRead: () -> Unit,
+    onRename: (() -> Unit)? = null,
     onApprove: (() -> Unit)?,
     onReject: (() -> Unit)?,
     onArchive: (() -> Unit)?,
@@ -1257,6 +1489,15 @@ private fun AdminMaterialCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (material.fileName.isNotBlank()) {
+                Text(
+                    text = "File: ${material.fileName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 text = "${material.subjectName} • ${material.branchName} • ${FormatUtils.formatDate(material.uploadedAt)}",
                 style = MaterialTheme.typography.bodySmall,
@@ -1270,6 +1511,19 @@ private fun AdminMaterialCard(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text("Review") }
+                if (onRename != null) {
+                    OutlinedButton(
+                        onClick = onRename,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_rename_material_${material.id}"),
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Rename")
+                    }
+                }
                 if (onApprove != null) {
                     GradientButton(
                         text = "Approve",

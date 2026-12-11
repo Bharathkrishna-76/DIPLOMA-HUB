@@ -20,6 +20,11 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
+class NewUserActivationPausedException(
+    val email: String,
+    message: String,
+) : IllegalStateException(message)
+
 class UserRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
@@ -49,11 +54,12 @@ class UserRepository(
             }
 
     /**
-     * Automatically registers a new Google-authenticated user in Firestore.
-     * - Any student can sign in and self-register as STUDENT.
-     * - Bootstrapped Super Admin email is granted SUPER_ADMIN.
-     * - Users whose verified Gmail was approved by Super Admin in `staffInvites`
-     *   automatically claim STAFF role + branch scope on verified Google Sign-In.
+     * Automatically registers or refreshes a Google-authenticated user in Firestore.
+     * - Bootstrapped Super Admin email is always granted SUPER_ADMIN.
+     * - Verified Gmail accounts in `staffInvites` claim STAFF + branch scope.
+     * - Verified Gmail accounts in `studentInvites` claim STUDENT + branch access scope
+     *   (even when `allowNewUserSignup` is disabled by Admin).
+     * - Other new users can activate ONLY when `appConfig/global.allowNewUserSignup == true`.
      */
     suspend fun ensureUserProfile(firebaseUser: FirebaseUser): Result<UserProfile> {
         val uid = firebaseUser.uid
@@ -66,7 +72,6 @@ class UserRepository(
                 firebaseUser.email.equals(RoleGuard.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = false) &&
                     firebaseUser.isEmailVerified
 
-            // Check if Super Admin has pre-approved this verified Gmail for Staff access
             val verifiedGmail = if (firebaseUser.isEmailVerified) {
                 when (val res = com.diplomastudyhub.security.GmailVerifier.validateGmail(firebaseUser.email.orEmpty())) {
                     is com.diplomastudyhub.security.GmailValidationResult.Valid -> res.normalizedEmail
@@ -74,7 +79,7 @@ class UserRepository(
                 }
             } else null
 
-            val approvedInvite = if (!isBootstrappedAdmin && verifiedGmail != null) {
+            val approvedStaffInvite = if (!isBootstrappedAdmin && verifiedGmail != null) {
                 runCatching {
                     val snap = db.collection("staffInvites").document(verifiedGmail).get().await()
                     if (snap.exists()) {
@@ -90,12 +95,28 @@ class UserRepository(
                 }.getOrNull()
             } else null
 
+            val approvedStudentInvite = if (!isBootstrappedAdmin && approvedStaffInvite == null && verifiedGmail != null) {
+                runCatching {
+                    val snap = db.collection("studentInvites").document(verifiedGmail).get().await()
+                    if (snap.exists()) {
+                        snap.toObject(
+                            com.diplomastudyhub.core.model.StudentInvite::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                        )?.takeIf {
+                            it.parsedStatus == com.diplomastudyhub.core.model.StaffInviteStatus.APPROVED &&
+                                it.gmailVerified &&
+                                it.email.equals(verifiedGmail, ignoreCase = true)
+                        }
+                    } else null
+                }.getOrNull()
+            } else null
+
             if (existing.exists()) {
                 val profile = existing.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     ?: UserProfile(uid = uid, email = firebaseUser.email.orEmpty(), displayName = firebaseUser.displayName.orEmpty())
 
-                // If an existing active Student now has an APPROVED Super Admin verified Gmail invite, claim it
-                if (approvedInvite != null && profile.parsedRole == UserRole.STUDENT && profile.active && verifiedGmail != null) {
+                // Upgrade existing active Student if Super Admin approved a verified Gmail Staff invite
+                if (approvedStaffInvite != null && profile.parsedRole == UserRole.STUDENT && profile.active && verifiedGmail != null) {
                     docRef.update(
                         mapOf(
                             "role" to UserRole.STAFF.name,
@@ -108,7 +129,7 @@ class UserRepository(
                             uid = uid,
                             displayName = profile.displayName,
                             verifiedGmail = verifiedGmail,
-                            invite = approvedInvite,
+                            invite = approvedStaffInvite,
                         )
                     }
                     runCatching {
@@ -125,20 +146,88 @@ class UserRepository(
                         ?: profile.copy(role = UserRole.STAFF.name, onboardingCompleted = true)
                     return Result.success(upgraded)
                 }
+
+                // Apply newly approved Student branch-access invite to existing active Student
+                if (approvedStudentInvite != null && profile.parsedRole == UserRole.STUDENT && profile.active && verifiedGmail != null) {
+                    val nextPrimaryBranch = when {
+                        approvedStudentInvite.canAccessAllBranches -> profile.branchId
+                        profile.branchId in approvedStudentInvite.branchIds -> profile.branchId
+                        else -> approvedStudentInvite.branchIds.firstOrNull().orEmpty()
+                    }
+                    runCatching {
+                        docRef.update(
+                            mapOf(
+                                "allowedBranchIds" to approvedStudentInvite.branchIds.take(30),
+                                "canAccessAllBranches" to approvedStudentInvite.canAccessAllBranches,
+                                "branchId" to nextPrimaryBranch,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                    }
+                    runCatching {
+                        db.collection("studentInvites").document(verifiedGmail).update(
+                            mapOf(
+                                "status" to com.diplomastudyhub.core.model.StaffInviteStatus.CLAIMED.name,
+                                "claimedByUid" to uid,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                    }
+                    val refreshed = docRef.get().await()
+                        .toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: profile.copy(
+                            allowedBranchIds = approvedStudentInvite.branchIds,
+                            canAccessAllBranches = approvedStudentInvite.canAccessAllBranches,
+                            branchId = nextPrimaryBranch,
+                        )
+                    return Result.success(refreshed)
+                }
                 return Result.success(profile)
+            }
+
+            // New user registration gate: check Admin's `allowNewUserSignup` toggle & maintenance mode
+            if (!isBootstrappedAdmin) {
+                val globalConfigSnap = runCatching {
+                    db.collection("appConfig").document("global").get().await()
+                }.getOrNull()
+                val maintenanceOn = globalConfigSnap?.getBoolean("maintenanceMode") == true
+                if (maintenanceOn) {
+                    return Result.failure(
+                        IllegalStateException("Diploma Study Hub is currently in Maintenance Mode. Please try again shortly.")
+                    )
+                }
+                val allowSignup = globalConfigSnap?.getBoolean("allowNewUserSignup") ?: true
+                if (!allowSignup && approvedStaffInvite == null && approvedStudentInvite == null) {
+                    return Result.failure(
+                        NewUserActivationPausedException(
+                            email = firebaseUser.email.orEmpty(),
+                            message = "New user activation is currently restricted by the Administrator. Ask your Admin or Staff to verify and add your Gmail address.",
+                        )
+                    )
+                }
             }
 
             val assignedRole = when {
                 isBootstrappedAdmin -> UserRole.SUPER_ADMIN.name
-                approvedInvite != null -> UserRole.STAFF.name
+                approvedStaffInvite != null -> UserRole.STAFF.name
                 else -> UserRole.STUDENT.name
             }
             val displayName = firebaseUser.displayName?.trim()?.take(100).orEmpty().ifBlank {
-                approvedInvite?.displayName?.trim()?.take(100).orEmpty().ifBlank {
-                    firebaseUser.email?.substringBefore("@")?.take(100) ?: "Diploma Student"
+                approvedStaffInvite?.displayName?.trim()?.take(100).orEmpty().ifBlank {
+                    approvedStudentInvite?.displayName?.trim()?.take(100).orEmpty().ifBlank {
+                        firebaseUser.email?.substringBefore("@")?.take(100) ?: "Diploma Student"
+                    }
                 }
             }
             val email = firebaseUser.email?.trim()?.lowercase()?.take(200).orEmpty().ifBlank { "student@diplomastudyhub.app" }
+
+            val studentAllowedBranches = approvedStudentInvite?.branchIds?.take(30) ?: emptyList()
+            val studentCanAccessAllBranches = approvedStudentInvite?.canAccessAllBranches ?: true
+            val initialBranchId = if (approvedStudentInvite != null && !studentCanAccessAllBranches) {
+                studentAllowedBranches.firstOrNull().orEmpty()
+            } else {
+                ""
+            }
 
             val payload = mapOf(
                 "uid" to uid,
@@ -151,11 +240,13 @@ class UserRepository(
                 "boardId" to "",
                 "collegeId" to "",
                 "collegeName" to "",
-                "branchId" to "",
+                "branchId" to initialBranchId,
+                "allowedBranchIds" to studentAllowedBranches,
+                "canAccessAllBranches" to studentCanAccessAllBranches,
                 "courseName" to "",
                 "mobileNumber" to "",
                 "semester" to 1,
-                "onboardingCompleted" to (isBootstrappedAdmin || approvedInvite != null),
+                "onboardingCompleted" to (isBootstrappedAdmin || approvedStaffInvite != null),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             ).filterValues { it != null }
@@ -173,13 +264,13 @@ class UserRepository(
                         )
                     ).await()
                 }
-            } else if (approvedInvite != null && verifiedGmail != null) {
+            } else if (approvedStaffInvite != null && verifiedGmail != null) {
                 runCatching {
                     createInitialStaffAssignmentFromInvite(
                         uid = uid,
                         displayName = displayName,
                         verifiedGmail = verifiedGmail,
-                        invite = approvedInvite,
+                        invite = approvedStaffInvite,
                     )
                 }
                 runCatching {
@@ -191,14 +282,34 @@ class UserRepository(
                         )
                     ).await()
                 }
+            } else if (approvedStudentInvite != null && verifiedGmail != null) {
+                runCatching {
+                    db.collection("studentInvites").document(verifiedGmail).update(
+                        mapOf(
+                            "status" to com.diplomastudyhub.core.model.StaffInviteStatus.CLAIMED.name,
+                            "claimedByUid" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
             }
 
             val created = docRef.get().await()
                 .toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                ?: UserProfile(uid = uid, displayName = displayName, email = email, role = assignedRole)
+                ?: UserProfile(
+                    uid = uid,
+                    displayName = displayName,
+                    email = email,
+                    role = assignedRole,
+                    branchId = initialBranchId,
+                    allowedBranchIds = studentAllowedBranches,
+                    canAccessAllBranches = studentCanAccessAllBranches,
+                )
             Result.success(created)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: NewUserActivationPausedException) {
+            Result.failure(e)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
@@ -223,6 +334,7 @@ class UserRepository(
                     "collegeIds" to emptyList<String>(),
                     "branchIds" to invite.branchIds.take(30),
                     "canUploadAnyBranch" to invite.canUploadAnyBranch,
+                    "canPublishDirectly" to invite.canPublishDirectly,
                     "canEditOwnPending" to true,
                     "canReplaceOwn" to true,
                     "active" to true,
@@ -386,6 +498,41 @@ class UserRepository(
                     )
                 ).await()
             }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /** Super Admin only — updates an existing Student's branch access scope and activates their account. */
+    suspend fun updateStudentBranchAccess(
+        targetUid: String,
+        allowedBranchIds: List<String>,
+        canAccessAllBranches: Boolean,
+        primaryBranchId: String = "",
+    ): Result<Unit> {
+        val path = "users/$targetUid"
+        return try {
+            requireUserId()
+            val cleanBranches = allowedBranchIds.distinct().take(30)
+            val resolvedPrimary = when {
+                canAccessAllBranches -> primaryBranchId
+                primaryBranchId.isNotBlank() && primaryBranchId in cleanBranches -> primaryBranchId
+                else -> cleanBranches.firstOrNull().orEmpty()
+            }
+            val updates = linkedMapOf<String, Any>(
+                "allowedBranchIds" to cleanBranches,
+                "canAccessAllBranches" to canAccessAllBranches,
+                "active" to true,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (resolvedPrimary.isNotBlank() || !canAccessAllBranches) {
+                updates["branchId"] = resolvedPrimary
+            }
+            db.collection("users").document(targetUid).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -49,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,7 +90,7 @@ import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
 import com.diplomastudyhub.core.ui.ResponsiveWidthTier
 import com.diplomastudyhub.core.ui.SkeletonMaterialList
 import com.diplomastudyhub.core.ui.StudyMaterialCard
-import com.diplomastudyhub.core.util.IndiaAcademicCatalogSeed
+import com.diplomastudyhub.core.util.CatalogSyncResolver
 import com.diplomastudyhub.core.util.UiState
 import com.diplomastudyhub.data.local.ReadingProgressEntry
 import com.diplomastudyhub.data.local.StudyInsights
@@ -139,13 +140,13 @@ fun StudentHomeScreen(
     unreadUpdatesCount: Int = 0,
     onMarkDocumentRead: (StudyMaterial) -> Unit = {},
     onMarkAllUpdatesRead: () -> Unit = {},
+    shareInviteEnabled: Boolean = true,
 ) {
     val gradients = LocalDesignGradients.current
 
     val activeBranchLabel = remember(branches, user.branchId, user.courseName) {
-        user.courseName.takeIf { it.isNotBlank() }
-            ?: branches.firstOrNull { it.id == user.branchId }?.shortCode
-            ?: IndiaAcademicCatalogSeed.initialBranches.firstOrNull { it.id == user.branchId }?.shortCode
+        branches.firstOrNull { it.id == user.branchId }?.shortCode
+            ?: user.courseName.takeIf { it.isNotBlank() }
             ?: "All Courses"
     }
     val activeInstitution = remember(colleges, user.collegeId, user.collegeName) {
@@ -157,12 +158,7 @@ fun StudentHomeScreen(
         else "$activeBranchLabel • Sem ${user.semester.coerceIn(1, 8)}"
     }
 
-    val displayBranches = remember(branches) {
-        if (branches.isNotEmpty()) branches
-        else IndiaAcademicCatalogSeed.initialBranches.map {
-            BranchEntity(id = it.id, name = it.name, shortCode = it.shortCode, description = it.description, totalSemesters = it.totalSemesters)
-        }
-    }
+    val displayBranches = branches
 
     val allMaterials = (materialsState as? UiState.Success)?.data.orEmpty()
     val semesterFiltered = remember(allMaterials, selectedSemester) {
@@ -496,69 +492,71 @@ fun StudentHomeScreen(
                 )
             }
 
-            // 5. Colorful Branches Strip
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeader(
-                        title = "Branches",
-                        actionText = "View All",
-                        onAction = onOpenAllMaterials,
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        itemsIndexed(displayBranches.take(8), key = { _, b -> b.id }) { idx, branch ->
-                            val accent = gradients.branchAccents[idx % gradients.branchAccents.size]
-                            Box(
-                                modifier = Modifier
-                                    .width(branchCardWidth)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                                    .border(1.dp, gradients.cardBorder, RoundedCornerShape(16.dp))
-                                    .clickable { onOpenBranch(branch.id) }
-                                    .padding(12.dp)
-                                    .testTag("home_branch_card_${branch.id}"),
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(32.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(Brush.linearGradient(accent)),
-                                            contentAlignment = Alignment.Center,
+            // 5. Colorful Branches Strip (strictly Admin-created standard branches)
+            if (displayBranches.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionHeader(
+                            title = "Branches",
+                            actionText = "View All",
+                            onAction = onOpenAllMaterials,
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            itemsIndexed(displayBranches.take(8), key = { _, b -> b.id }) { idx, branch ->
+                                val accent = gradients.branchAccents[idx % gradients.branchAccents.size]
+                                Box(
+                                    modifier = Modifier
+                                        .width(branchCardWidth)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                        .border(1.dp, gradients.cardBorder, RoundedCornerShape(16.dp))
+                                        .clickable { onOpenBranch(branch.id) }
+                                        .padding(12.dp)
+                                        .testTag("home_branch_card_${branch.id}"),
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Engineering,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(17.dp),
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(Brush.linearGradient(accent)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Engineering,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(17.dp),
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(accent.first().copy(alpha = 0.14f))
+                                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                            ) {
+                                                Text(
+                                                    text = branch.shortCode,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = accent.first(),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                         }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(accent.first().copy(alpha = 0.14f))
-                                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                                        ) {
-                                            Text(
-                                                text = branch.shortCode,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = accent.first(),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
+                                        Text(
+                                            text = branch.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
-                                    Text(
-                                        text = branch.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
                                 }
                             }
                         }
@@ -664,15 +662,17 @@ fun StudentHomeScreen(
                 }
             }
 
-            // 8. Refer to Friends Invite Card
-            item(key = "home_refer_friends") {
-                ReferFriendsCard(
-                    user = user,
-                    githubRepoSlug = githubRepoSlug,
-                    branchLabel = activeBranchLabel,
-                    onOpenFullSheet = onOpenReferFriends,
-                    onFeedback = onShareFeedback,
-                )
+            // 8. Refer to Friends Invite Card (only when Admin enables Share & Invite)
+            if (shareInviteEnabled) {
+                item(key = "home_refer_friends") {
+                    ReferFriendsCard(
+                        user = user,
+                        githubRepoSlug = githubRepoSlug,
+                        branchLabel = activeBranchLabel,
+                        onOpenFullSheet = onOpenReferFriends,
+                        onFeedback = onShareFeedback,
+                    )
+                }
             }
         }
     }
@@ -722,31 +722,28 @@ fun StudentBranchesScreen(
     semesters: List<SemesterEntity> = emptyList(),
 ) {
     val gradients = LocalDesignGradients.current
-    val displayBranches = remember(branches) {
-        if (branches.isNotEmpty()) branches
-        else IndiaAcademicCatalogSeed.initialBranches.map {
-            BranchEntity(id = it.id, name = it.name, shortCode = it.shortCode, description = it.description, totalSemesters = it.totalSemesters)
-        }
-    }
-    val displaySubjects = remember(subjects) {
-        if (subjects.isNotEmpty()) subjects
-        else IndiaAcademicCatalogSeed.initialSubjects.map {
-            SubjectEntity(id = it.id, name = it.name, code = it.code, branchId = it.branchId, semester = it.semester)
-        }
-    }
-    val adminSemNumbers = remember(semesters) {
-        semesters.map { it.number }.filter { it in 1..8 }.distinct().sorted()
-    }
+    val displayBranches = branches
+    val displaySubjects = subjects
 
-    var selectedBranchId by remember(displayBranches) {
+    var selectedBranchId by remember {
         mutableStateOf(displayBranches.firstOrNull()?.id.orEmpty())
     }
-    var selectedSemester by remember { mutableIntStateOf(3) }
+    LaunchedEffect(displayBranches) {
+        selectedBranchId = CatalogSyncResolver.resolveSelectedId(
+            currentId = selectedBranchId,
+            availableIds = displayBranches.map { it.id },
+        )
+    }
 
     val selectedBranch = displayBranches.firstOrNull { it.id == selectedBranchId }
-    val branchSemesters = remember(selectedBranch, adminSemNumbers) {
-        val branchMax = selectedBranch?.totalSemesters?.coerceIn(1, 8) ?: 6
-        (adminSemNumbers + (1..branchMax).toList()).distinct().sorted()
+    val branchSemesters = remember(selectedBranch, semesters) {
+        CatalogSyncResolver.resolveSemestersForBranch(selectedBranch, semesters)
+    }
+    var selectedSemester by remember { mutableIntStateOf(branchSemesters.firstOrNull() ?: 1) }
+    LaunchedEffect(branchSemesters) {
+        if (selectedSemester !in branchSemesters && branchSemesters.isNotEmpty()) {
+            selectedSemester = branchSemesters.first()
+        }
     }
     val matchingSubjects = remember(displaySubjects, selectedBranchId, selectedSemester) {
         displaySubjects.filter { it.branchId == selectedBranchId && it.semester == selectedSemester }
@@ -771,24 +768,33 @@ fun StudentBranchesScreen(
                 )
             }
 
-            item {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    displayBranches.forEach { branch ->
-                        FilterChip(
-                            selected = branch.id == selectedBranchId,
-                            onClick = { selectedBranchId = branch.id },
-                            label = {
-                                Text(
-                                    text = branch.shortCode,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            modifier = Modifier.testTag("branches_chip_${branch.id}"),
-                        )
+            if (displayBranches.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = "No Standard Branches Yet",
+                        subtitle = "Branches created by the Administrator will appear here automatically.",
+                    )
+                }
+            } else {
+                item {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        displayBranches.forEach { branch ->
+                            FilterChip(
+                                selected = branch.id == selectedBranchId,
+                                onClick = { selectedBranchId = branch.id },
+                                label = {
+                                    Text(
+                                        text = branch.shortCode,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                modifier = Modifier.testTag("branches_chip_${branch.id}"),
+                            )
+                        }
                     }
                 }
             }

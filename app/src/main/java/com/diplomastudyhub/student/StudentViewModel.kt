@@ -15,6 +15,7 @@ import com.diplomastudyhub.core.model.StateEntity
 import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.SubjectEntity
 import com.diplomastudyhub.core.model.UserProfile
+import com.diplomastudyhub.core.util.CatalogSyncResolver
 import com.diplomastudyhub.core.util.UiState
 import com.diplomastudyhub.data.repository.AcademicCatalogRepository
 import com.diplomastudyhub.data.repository.BookmarkRepository
@@ -23,6 +24,7 @@ import com.diplomastudyhub.data.repository.StaffAdminRepository
 import com.diplomastudyhub.data.repository.UserRepository
 import com.diplomastudyhub.security.RoleGuard
 import com.diplomastudyhub.security.unwrapFirestoreErrorOrThrowCancellation
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -46,6 +49,7 @@ data class MaterialFilterState(
     val collegeId: String = "",
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class StudentViewModel(
     private val currentUserId: String,
     private val userRepository: UserRepository,
@@ -64,110 +68,144 @@ class StudentViewModel(
     private val _isSavingProfile = MutableStateFlow(false)
     val isSavingProfile: StateFlow<Boolean> = _isSavingProfile.asStateFlow()
 
-    val states: StateFlow<List<StateEntity>> = catalogRepository.observeActiveStates()
-        .catch { e ->
-            val root = e.unwrapFirestoreErrorOrThrowCancellation()
-            Log.w(TAG, "States error: ${root.message}")
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    private val refreshTrigger = MutableStateFlow(0)
 
-    val boards: StateFlow<List<BoardEntity>> = catalogRepository.observeActiveBoards()
-        .catch { e ->
-            val root = e.unwrapFirestoreErrorOrThrowCancellation()
-            Log.w(TAG, "Boards error: ${root.message}")
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    fun refreshCatalogAndMaterials() {
+        refreshTrigger.value = refreshTrigger.value + 1
+    }
 
-    val colleges: StateFlow<List<CollegeEntity>> = catalogRepository.observeActiveColleges()
-        .catch { e ->
-            val root = e.unwrapFirestoreErrorOrThrowCancellation()
-            Log.w(TAG, "Colleges error: ${root.message}")
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
-
-    val branches: StateFlow<List<BranchEntity>> = catalogRepository.observeActiveBranches()
-        .catch { e ->
-            val root = e.unwrapFirestoreErrorOrThrowCancellation()
-            Log.w(TAG, "Branches error: ${root.message}")
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
-
-    val semesters: StateFlow<List<SemesterEntity>> = catalogRepository.observeActiveSemesters()
-        .catch { e ->
-            val root = e.unwrapFirestoreErrorOrThrowCancellation()
-            Log.w(TAG, "Semesters error: ${root.message}")
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
-
-    val subjects: StateFlow<List<SubjectEntity>> = catalogRepository.observeActiveSubjects()
-        .catch { e ->
-            val root = e.unwrapFirestoreErrorOrThrowCancellation()
-            Log.w(TAG, "Subjects error: ${root.message}")
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
-
-    val categories: StateFlow<List<CategoryEntity>> = catalogRepository.observeActiveCategories()
-        .catch { e ->
-            val root = e.unwrapFirestoreErrorOrThrowCancellation()
-            Log.w(TAG, "Categories error: ${root.message}")
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
-
-    val publishedMaterialsState: StateFlow<UiState<List<StudyMaterial>>> =
-        materialRepository.observePublishedMaterials()
-            .map<List<StudyMaterial>, UiState<List<StudyMaterial>>> { UiState.Success(it) }
-            .catch { error ->
-                val rootError = error.unwrapFirestoreErrorOrThrowCancellation()
-                Log.w(TAG, "Falling back to Room cache after Firestore error: ${rootError.message}")
-                val cached = runCatching { materialRepository.observeCachedPublishedMaterials().first() }
-                    .getOrDefault(emptyList())
-                if (cached.isNotEmpty()) {
-                    emit(UiState.Success(cached))
-                } else {
-                    emit(UiState.Error(rootError.message ?: "Failed to load study materials."))
+    val states: StateFlow<List<StateEntity>> = refreshTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveStates()
+                .catch { e ->
+                    val root = e.unwrapFirestoreErrorOrThrowCancellation()
+                    Log.w(TAG, "States error: ${root.message}")
+                    emit(emptyList())
                 }
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    val bookmarks: StateFlow<List<BookmarkEntity>> =
-        bookmarkRepository.observeBookmarks(currentUserId)
-            .catch { error ->
-                val root = error.unwrapFirestoreErrorOrThrowCancellation()
-                Log.w(TAG, "Bookmarks stream fallback to Room: ${root.message}")
-                val cached = runCatching { bookmarkRepository.observeCachedBookmarks(currentUserId).first() }
-                    .getOrDefault(emptyList())
-                emit(cached)
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    val boards: StateFlow<List<BoardEntity>> = refreshTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveBoards()
+                .catch { e ->
+                    val root = e.unwrapFirestoreErrorOrThrowCancellation()
+                    Log.w(TAG, "Boards error: ${root.message}")
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val colleges: StateFlow<List<CollegeEntity>> = refreshTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveColleges()
+                .catch { e ->
+                    val root = e.unwrapFirestoreErrorOrThrowCancellation()
+                    Log.w(TAG, "Colleges error: ${root.message}")
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val branches: StateFlow<List<BranchEntity>> = refreshTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveBranches()
+                .catch { e ->
+                    val root = e.unwrapFirestoreErrorOrThrowCancellation()
+                    Log.w(TAG, "Branches error: ${root.message}")
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val semesters: StateFlow<List<SemesterEntity>> = refreshTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveSemesters()
+                .catch { e ->
+                    val root = e.unwrapFirestoreErrorOrThrowCancellation()
+                    Log.w(TAG, "Semesters error: ${root.message}")
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val subjects: StateFlow<List<SubjectEntity>> = refreshTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveSubjects()
+                .catch { e ->
+                    val root = e.unwrapFirestoreErrorOrThrowCancellation()
+                    Log.w(TAG, "Subjects error: ${root.message}")
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val categories: StateFlow<List<CategoryEntity>> = refreshTrigger
+        .flatMapLatest {
+            catalogRepository.observeActiveCategories()
+                .catch { e ->
+                    val root = e.unwrapFirestoreErrorOrThrowCancellation()
+                    Log.w(TAG, "Categories error: ${root.message}")
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val publishedMaterialsState: StateFlow<UiState<List<StudyMaterial>>> = refreshTrigger
+        .flatMapLatest {
+            materialRepository.observePublishedMaterials()
+                .map<List<StudyMaterial>, UiState<List<StudyMaterial>>> { UiState.Success(it) }
+                .catch { error ->
+                    val rootError = error.unwrapFirestoreErrorOrThrowCancellation()
+                    Log.w(TAG, "Falling back to Room cache after Firestore error: ${rootError.message}")
+                    val cached = runCatching { materialRepository.observeCachedPublishedMaterials().first() }
+                        .getOrDefault(emptyList())
+                    if (cached.isNotEmpty()) {
+                        emit(UiState.Success(cached))
+                    } else {
+                        emit(UiState.Error(rootError.message ?: "Failed to load study materials."))
+                    }
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val bookmarks: StateFlow<List<BookmarkEntity>> = refreshTrigger
+        .flatMapLatest {
+            bookmarkRepository.observeBookmarks(currentUserId)
+                .catch { error ->
+                    val root = error.unwrapFirestoreErrorOrThrowCancellation()
+                    Log.w(TAG, "Bookmarks stream fallback to Room: ${root.message}")
+                    val cached = runCatching { bookmarkRepository.observeCachedBookmarks(currentUserId).first() }
+                        .getOrDefault(emptyList())
+                    emit(cached)
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     val bookmarkedMaterialIds: StateFlow<Set<String>> = bookmarks
         .map { list -> list.mapTo(mutableSetOf()) { it.materialId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptySet())
 
-    val notifications: StateFlow<List<AppNotification>> =
-        staffAdminRepository.observeActiveNotifications()
-            .catch { error ->
-                val root = error.unwrapFirestoreErrorOrThrowCancellation()
-                Log.w(TAG, "Notifications stream error: ${root.message}")
-                emit(emptyList())
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+    val notifications: StateFlow<List<AppNotification>> = refreshTrigger
+        .flatMapLatest {
+            staffAdminRepository.observeActiveNotifications()
+                .catch { error ->
+                    val root = error.unwrapFirestoreErrorOrThrowCancellation()
+                    Log.w(TAG, "Notifications stream error: ${root.message}")
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     fun filteredMaterials(user: UserProfile): StateFlow<UiState<List<StudyMaterial>>> =
-        combine(publishedMaterialsState, _filterState) { matState, filter ->
+        combine(publishedMaterialsState, _filterState, branches, subjects) { matState, filter, liveBranches, liveSubjects ->
             when (matState) {
                 is UiState.Loading -> UiState.Loading
                 is UiState.Error -> matState
                 is UiState.Success -> {
                     val q = filter.query.trim().lowercase()
-                    val filtered = matState.data
+                    val synced = CatalogSyncResolver.applyLiveCatalogNames(matState.data, liveBranches, liveSubjects)
+                    val filtered = synced
                         .filter { mat -> RoleGuard.canReadMaterial(user, mat) }
                         .filter { mat -> filter.branchId.isBlank() || mat.branchId == filter.branchId }
                         .filter { mat -> filter.semester == null || mat.semester == filter.semester }

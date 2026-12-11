@@ -95,7 +95,6 @@ import com.diplomastudyhub.core.ui.ScopePill
 import com.diplomastudyhub.core.ui.SkeletonMaterialList
 import com.diplomastudyhub.core.ui.StudyMaterialCard
 import com.diplomastudyhub.core.util.FormatUtils
-import com.diplomastudyhub.core.util.IndiaAcademicCatalogSeed
 import com.diplomastudyhub.core.util.UiState
 import com.diplomastudyhub.data.local.DocumentNoteEntry
 import com.diplomastudyhub.data.local.OfflineVaultEntry
@@ -142,11 +141,7 @@ fun StudentMaterialsScreen(
     }
 
     val branchOptions = remember(branches) {
-        listOf("" to "All Branches") + if (branches.isNotEmpty()) {
-            branches.map { it.id to "${it.shortCode} — ${it.name}" }
-        } else {
-            IndiaAcademicCatalogSeed.initialBranches.map { it.id to "${it.shortCode} — ${it.name}" }
-        }
+        listOf("" to "All Branches") + branches.map { it.id to "${it.shortCode} — ${it.name}" }
     }
     val collegeOptions = remember(colleges) {
         listOf("" to "All Institutions") + colleges.map { it.id to it.name }
@@ -692,10 +687,10 @@ fun StudentProfileScreen(
     githubRepoSlug: String = BuildConfig.GITHUB_RELEASES_REPO,
     onOpenReferFriends: () -> Unit = {},
     onShareFeedback: (String) -> Unit = {},
+    shareInviteEnabled: Boolean = true,
 ) {
     val branchOptions = remember(branches) {
-        if (branches.isNotEmpty()) branches.map { it.id to "${it.shortCode} — ${it.name}" }
-        else IndiaAcademicCatalogSeed.initialBranches.map { it.id to "${it.shortCode} — ${it.name}" }
+        branches.map { it.id to "${it.shortCode} — ${it.name}" }
     }
     val collegeOptions = remember(colleges) {
         listOf("" to "None / Enter manually") + colleges.map { it.id to it.name }
@@ -868,16 +863,16 @@ fun StudentProfileScreen(
                         )
                         CatalogDropdownSelector(
                             label = "Course / Branch",
-                            selectedLabel = branchOptions.firstOrNull { it.first == branchId }?.second ?: "Select Branch",
+                            selectedLabel = branchOptions.firstOrNull { it.first == branchId }?.second
+                                ?: if (branchOptions.isEmpty()) "No branches created by Admin yet" else "Select Branch",
                             options = branchOptions,
                             onSelect = { pickedId ->
                                 branchId = pickedId
-                                val matchedName = branches.firstOrNull { it.id == pickedId }?.name
-                                    ?: IndiaAcademicCatalogSeed.initialBranches.firstOrNull { it.id == pickedId }?.name
-                                    ?: ""
+                                val matchedName = branches.firstOrNull { it.id == pickedId }?.name.orEmpty()
                                 if (matchedName.isNotBlank()) courseName = matchedName
                             },
                             testTag = "profile_branch_dropdown",
+                            emptyPlaceholder = "No branches created by Admin yet",
                         )
                         OutlinedTextField(
                             value = courseName,
@@ -929,16 +924,18 @@ fun StudentProfileScreen(
                 }
             }
 
-            // Refer to Friends Card
-            ReferFriendsCard(
-                user = user,
-                githubRepoSlug = githubRepoSlug,
-                branchLabel = courseName.ifBlank {
-                    branches.firstOrNull { it.id == branchId }?.name.orEmpty()
-                },
-                onOpenFullSheet = onOpenReferFriends,
-                onFeedback = onShareFeedback,
-            )
+            // Refer to Friends Card (only when Admin enables Share & Invite)
+            if (shareInviteEnabled) {
+                ReferFriendsCard(
+                    user = user,
+                    githubRepoSlug = githubRepoSlug,
+                    branchLabel = courseName.ifBlank {
+                        branches.firstOrNull { it.id == branchId }?.name.orEmpty()
+                    },
+                    onOpenFullSheet = onOpenReferFriends,
+                    onFeedback = onShareFeedback,
+                )
+            }
 
             // Theme & Color Palette Customizer + App Actions
             GlassSurfaceCard(shape = RoundedCornerShape(18.dp), contentPadding = 16.dp) {

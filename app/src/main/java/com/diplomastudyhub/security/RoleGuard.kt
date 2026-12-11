@@ -1,5 +1,6 @@
 package com.diplomastudyhub.security
 
+import com.diplomastudyhub.core.model.BranchEntity
 import com.diplomastudyhub.core.model.MaterialStatus
 import com.diplomastudyhub.core.model.StaffAssignment
 import com.diplomastudyhub.core.model.StudyMaterial
@@ -21,6 +22,23 @@ object RoleGuard {
     fun canAccessAdminDashboard(user: UserProfile?): Boolean =
         user != null && user.active && user.parsedRole == UserRole.SUPER_ADMIN
 
+    fun canStudentAccessBranch(user: UserProfile?, branchId: String): Boolean {
+        if (user == null || !user.active) return false
+        if (user.parsedRole != UserRole.STUDENT) return true
+        if (user.canAccessAllBranches || user.allowedBranchIds.isEmpty()) return true
+        return branchId.isBlank() || branchId in user.allowedBranchIds
+    }
+
+    fun allowedBranchesForStudent(
+        user: UserProfile?,
+        allBranches: List<BranchEntity>,
+    ): List<BranchEntity> {
+        if (user == null || user.parsedRole != UserRole.STUDENT) return allBranches
+        if (user.canAccessAllBranches || user.allowedBranchIds.isEmpty()) return allBranches
+        val allowedSet = user.allowedBranchIds.toSet()
+        return allBranches.filter { it.id in allowedSet }
+    }
+
     fun canReadMaterial(user: UserProfile?, material: StudyMaterial): Boolean {
         if (user == null || !user.active) return false
         return when (user.parsedRole) {
@@ -28,6 +46,7 @@ object RoleGuard {
             UserRole.STAFF -> material.parsedStatus == MaterialStatus.PUBLISHED || material.uploadedBy == user.uid
             UserRole.STUDENT -> {
                 if (material.parsedStatus != MaterialStatus.PUBLISHED) return false
+                if (!canStudentAccessBranch(user, material.branchId)) return false
                 when (material.parsedVisibility) {
                     VisibilityScope.NATIONAL -> true
                     VisibilityScope.STATE -> material.stateId.isBlank() || user.stateId.isBlank() || material.stateId == user.stateId
@@ -42,6 +61,19 @@ object RoleGuard {
         if (branchId.isBlank() || assignment == null || !assignment.active) return false
         if (assignment.canUploadAnyBranch) return true
         return branchId in assignment.branchIds
+    }
+
+    fun canStaffGrantStudentBranchScope(
+        assignment: StaffAssignment?,
+        branchIds: List<String>,
+        canAccessAllBranches: Boolean,
+    ): Boolean {
+        if (assignment == null || !assignment.active) return false
+        if (canAccessAllBranches) return assignment.canUploadAnyBranch
+        if (branchIds.isEmpty()) return false
+        if (assignment.canUploadAnyBranch) return true
+        val staffBranches = assignment.branchIds.toSet()
+        return branchIds.all { it in staffBranches }
     }
 
     fun canStaffEditSubmission(user: UserProfile?, material: StudyMaterial): Boolean {
