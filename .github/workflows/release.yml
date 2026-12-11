@@ -366,7 +366,7 @@ jobs:
           retention-days: 30
 
       - name: Prune Older Test Pre-Releases (Keep Last 7 Successful Builds)
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const KEEP_COUNT = 7;

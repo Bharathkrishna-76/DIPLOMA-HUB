@@ -215,7 +215,7 @@ jobs:
 
       - name: Open or Auto-Close GitHub Uptime Alert Issue
         if: steps.probe.outputs.configured == 'true'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           HEALTHY: ${{ steps.probe.outputs.healthy }}
           HTTP_STATUS: ${{ steps.probe.outputs.http_status }}

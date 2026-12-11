@@ -45,7 +45,7 @@ jobs:
 
       - name: Auto-Create or Update GitHub Security Alert Issue on Failure
         if: failure() && github.event_name != 'pull_request'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const { owner, repo } = context.repo;
