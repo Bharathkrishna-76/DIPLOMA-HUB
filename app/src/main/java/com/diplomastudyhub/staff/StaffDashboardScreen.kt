@@ -138,6 +138,10 @@ import com.diplomastudyhub.core.ui.GlassSurfaceCard
 import com.diplomastudyhub.core.ui.GradientButton
 import com.diplomastudyhub.core.ui.GradientHeroCard
 import com.diplomastudyhub.core.ui.PaletteSwatchChip
+import com.diplomastudyhub.core.ui.PortalMenuAction
+import com.diplomastudyhub.core.ui.PortalMenuTab
+import com.diplomastudyhub.core.ui.PortalQuickMenuSheet
+import com.diplomastudyhub.core.ui.PortalTopBar
 import com.diplomastudyhub.core.ui.ReferFriendsCard
 import com.diplomastudyhub.core.ui.ReferFriendsDialog
 import com.diplomastudyhub.core.ui.ResponsiveCardGrid
@@ -242,6 +246,7 @@ fun StaffDashboardScreen(
     var activeSection by rememberSaveable { mutableStateOf(StaffSection.OVERVIEW) }
     var editingMaterial by remember { mutableStateOf<StudyMaterial?>(null) }
     var showReferDialog by rememberSaveable { mutableStateOf(false) }
+    var showQuickMenu by rememberSaveable { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -341,93 +346,18 @@ fun StaffDashboardScreen(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                    ),
-                    title = {
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = if (activeCategory == StaffNavCategory.HOME) {
-                                        "Staff Portal"
-                                    } else {
-                                        activeCategory.label
-                                    },
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Surface(
-                                    color = CyanScale.S500.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(6.dp),
-                                ) {
-                                    Text(
-                                        text = "STAFF",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = CyanScale.S600,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                            Text(
-                                text = user.displayName.ifBlank { user.email },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        if (activeSection != StaffSection.OVERVIEW || onBackToStudentHub != null) {
-                            IconButton(onClick = handleBack) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
-                            }
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = onOpenNotifications,
-                            modifier = Modifier.testTag("staff_notifications_button"),
-                        ) {
-                            BadgedBox(
-                                badge = {
-                                    if (unreadUpdatesCount > 0) {
-                                        Badge { Text(if (unreadUpdatesCount > 99) "99+" else "$unreadUpdatesCount") }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Notifications,
-                                    contentDescription = stringResource(R.string.cd_notifications),
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { showReferDialog = true },
-                            modifier = Modifier.testTag("staff_refer_friends_button"),
-                        ) {
-                            Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.cd_refer_friends))
-                        }
-                        IconButton(
-                            onClick = onCheckForUpdates,
-                            modifier = Modifier.testTag("staff_check_updates_button"),
-                        ) {
-                            Icon(Icons.Filled.SystemUpdate, contentDescription = "Check updates")
-                        }
-                        IconButton(
-                            onClick = onSignOut,
-                            modifier = Modifier.testTag("staff_topbar_sign_out"),
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = stringResource(R.string.sign_out))
-                        }
-                    },
+                PortalTopBar(
+                    title = if (activeCategory == StaffNavCategory.HOME) "Staff Portal" else activeCategory.label,
+                    subtitle = user.displayName.ifBlank { user.email },
+                    roleBadgeText = "STAFF",
+                    roleBadgeColor = CyanScale.S600,
+                    unreadUpdatesCount = unreadUpdatesCount,
+                    showBackButton = activeSection != StaffSection.OVERVIEW || onBackToStudentHub != null,
+                    onBack = handleBack,
+                    onOpenNotifications = onOpenNotifications,
+                    onOpenMenu = { showQuickMenu = true },
+                    bellTestTag = "staff_notifications_button",
+                    menuTestTag = "staff_menu_button",
                 )
             },
             bottomBar = {
@@ -1182,6 +1112,61 @@ fun StaffDashboardScreen(
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text("Cancel") }
             },
+        )
+    }
+
+    if (showQuickMenu) {
+        PortalQuickMenuSheet(
+            userName = user.displayName.ifBlank { "Staff Member" },
+            userEmail = user.email,
+            roleBadgeText = "STAFF",
+            roleBadgeColor = CyanScale.S600,
+            tabs = listOf(
+                PortalMenuTab("Home", Icons.Filled.Home, activeSection == StaffSection.OVERVIEW) { activeSection = StaffSection.OVERVIEW },
+                PortalMenuTab("Upload", Icons.Filled.CloudUpload, activeSection == StaffSection.UPLOAD) { activeSection = StaffSection.UPLOAD },
+                PortalMenuTab("All Docs", Icons.Filled.Folder, activeSection == StaffSection.MY_UPLOADS) { activeSection = StaffSection.MY_UPLOADS },
+                PortalMenuTab("Pending", Icons.Filled.HourglassTop, activeSection == StaffSection.PENDING, badgeCount = pendingUploads.size) { activeSection = StaffSection.PENDING },
+                PortalMenuTab("Approved", Icons.Filled.CheckCircle, activeSection == StaffSection.APPROVED) { activeSection = StaffSection.APPROVED },
+                PortalMenuTab("Rejected", Icons.Filled.ReportProblem, activeSection == StaffSection.REJECTED, badgeCount = rejectedUploads.size) { activeSection = StaffSection.REJECTED },
+                PortalMenuTab("Activity", Icons.Filled.History, activeSection == StaffSection.ACTIVITY) { activeSection = StaffSection.ACTIVITY },
+                PortalMenuTab("Profile", Icons.Filled.Person, activeSection == StaffSection.PROFILE) { activeSection = StaffSection.PROFILE },
+            ),
+            actions = listOf(
+                PortalMenuAction(
+                    title = "Submit Document for Review",
+                    subtitle = "Upload PDF, Word, PPTX, or Notebook files",
+                    icon = Icons.Filled.CloudUpload,
+                    accentColor = CyanScale.S600,
+                    onClick = { activeSection = StaffSection.UPLOAD },
+                ),
+                PortalMenuAction(
+                    title = "Newly Updated Docs & Alerts",
+                    subtitle = "View newly updated documents & mark read",
+                    icon = Icons.Filled.Notifications,
+                    accentColor = IndigoScale.S600,
+                    badgeText = if (unreadUpdatesCount > 0) "$unreadUpdatesCount New" else null,
+                    onClick = onOpenNotifications,
+                ),
+                PortalMenuAction(
+                    title = "Refer Friends",
+                    subtitle = "Share Diploma Study Hub via WhatsApp or link",
+                    icon = Icons.Filled.Share,
+                    accentColor = EmeraldScale.S600,
+                    testTag = "staff_refer_friends_button",
+                    onClick = { showReferDialog = true },
+                ),
+                PortalMenuAction(
+                    title = "Check for App Updates",
+                    subtitle = "Check Test & Production GitHub Releases",
+                    icon = Icons.Filled.SystemUpdate,
+                    accentColor = VioletScale.S600,
+                    testTag = "staff_check_updates_button",
+                    onClick = onCheckForUpdates,
+                ),
+            ),
+            onSignOut = onSignOut,
+            signOutTestTag = "staff_topbar_sign_out",
+            onDismiss = { showQuickMenu = false },
         )
     }
 

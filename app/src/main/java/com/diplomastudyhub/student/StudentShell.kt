@@ -37,7 +37,10 @@ import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Home
@@ -80,8 +83,14 @@ import kotlinx.coroutines.launch
 import com.diplomastudyhub.core.model.StudyMaterial
 import com.diplomastudyhub.core.model.UserProfile
 import com.diplomastudyhub.core.theme.AccentPalette
+import com.diplomastudyhub.core.theme.CyanScale
+import com.diplomastudyhub.core.theme.EmeraldScale
+import com.diplomastudyhub.core.theme.IndigoScale
 import com.diplomastudyhub.core.theme.LocalDesignGradients
 import com.diplomastudyhub.core.theme.ThemePreference
+import com.diplomastudyhub.core.ui.PortalMenuAction
+import com.diplomastudyhub.core.ui.PortalMenuTab
+import com.diplomastudyhub.core.ui.PortalQuickMenuSheet
 import com.diplomastudyhub.core.ui.ReferFriendsDialog
 import com.diplomastudyhub.data.local.StudyCompanionStore
 import com.diplomastudyhub.data.local.StudyInsights
@@ -132,6 +141,7 @@ fun StudentShell(
     val activeTab = tabBackStack.lastOrNull() ?: StudentTab.HOME
     var lastHomeBackMs by remember { mutableLongStateOf(0L) }
     var showReferDialog by rememberSaveable { mutableStateOf(false) }
+    var showQuickMenu by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val navigateToTab: (StudentTab) -> Unit = { target ->
@@ -333,6 +343,7 @@ fun StudentShell(
                             onRetry = viewModel::clearFilters,
                             githubRepoSlug = githubRepoSlug,
                             onOpenReferFriends = { showReferDialog = true },
+                            onOpenQuickMenu = { showQuickMenu = true },
                             onShareFeedback = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                             newlyUpdatedMaterials = newlyUpdatedMaterials,
                             readDocKeys = readDocKeys,
@@ -460,6 +471,52 @@ fun StudentShell(
                 }
             }
         }
+    }
+
+    if (showQuickMenu) {
+        PortalQuickMenuSheet(
+            userName = user.displayName.ifBlank { "Student" },
+            userEmail = user.email,
+            roleBadgeText = "STUDENT",
+            roleBadgeColor = IndigoScale.S600,
+            tabs = StudentTab.entries.map { tab ->
+                PortalMenuTab(
+                    label = tab.label,
+                    icon = tab.selectedIcon,
+                    selected = activeTab == tab,
+                    badgeCount = if (tab == StudentTab.BOOKMARKS) bookmarks.size else 0,
+                    onClick = { navigateToTab(tab) },
+                )
+            },
+            actions = listOf(
+                PortalMenuAction(
+                    title = "Newly Updated Docs & Alerts",
+                    subtitle = "See newly added study notes & mark read",
+                    icon = Icons.Filled.Notifications,
+                    accentColor = IndigoScale.S600,
+                    badgeText = if (unreadUpdatesCount > 0) "$unreadUpdatesCount New" else null,
+                    onClick = onOpenNotifications,
+                ),
+                PortalMenuAction(
+                    title = "Refer Friends",
+                    subtitle = "Invite classmates via WhatsApp, Telegram or link",
+                    icon = Icons.Filled.Share,
+                    accentColor = EmeraldScale.S600,
+                    testTag = "home_refer_friends_button",
+                    onClick = { showReferDialog = true },
+                ),
+                PortalMenuAction(
+                    title = "Check for App Updates",
+                    subtitle = "Check for the latest verified APK release",
+                    icon = Icons.Filled.SystemUpdate,
+                    accentColor = CyanScale.S600,
+                    onClick = onCheckForUpdates,
+                ),
+            ),
+            onSignOut = onSignOut,
+            signOutTestTag = "student_menu_sign_out",
+            onDismiss = { showQuickMenu = false },
+        )
     }
 
     if (showReferDialog) {

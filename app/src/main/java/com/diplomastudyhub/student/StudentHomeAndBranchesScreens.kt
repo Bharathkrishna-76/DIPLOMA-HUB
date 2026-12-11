@@ -30,12 +30,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Engineering
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FilterChip
@@ -132,6 +132,7 @@ fun StudentHomeScreen(
     onSelectCategoryCode: (String) -> Unit = {},
     githubRepoSlug: String = BuildConfig.GITHUB_RELEASES_REPO,
     onOpenReferFriends: () -> Unit = {},
+    onOpenQuickMenu: () -> Unit = onOpenReferFriends,
     onShareFeedback: (String) -> Unit = {},
     newlyUpdatedMaterials: List<StudyMaterial> = emptyList(),
     readDocKeys: Set<String> = emptySet(),
@@ -252,24 +253,7 @@ fun StudentHomeScreen(
                                 )
                             }
                             Surface(
-                                color = Color.White.copy(alpha = 0.18f),
-                                shape = CircleShape,
-                            ) {
-                                IconButton(
-                                    onClick = onOpenReferFriends,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("home_refer_friends_button"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Share,
-                                        contentDescription = stringResource(R.string.cd_refer_friends),
-                                        tint = Color.White,
-                                    )
-                                }
-                            }
-                            Surface(
-                                color = Color.White.copy(alpha = 0.18f),
+                                color = Color.White.copy(alpha = 0.20f),
                                 shape = CircleShape,
                             ) {
                                 IconButton(
@@ -291,6 +275,23 @@ fun StudentHomeScreen(
                                             tint = Color.White,
                                         )
                                     }
+                                }
+                            }
+                            Surface(
+                                color = Color.White.copy(alpha = 0.22f),
+                                shape = CircleShape,
+                            ) {
+                                IconButton(
+                                    onClick = onOpenQuickMenu,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("student_menu_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Menu,
+                                        contentDescription = stringResource(R.string.cd_open_menu),
+                                        tint = Color.White,
+                                    )
                                 }
                             }
                         }

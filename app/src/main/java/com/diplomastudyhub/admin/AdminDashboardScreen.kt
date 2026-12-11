@@ -131,6 +131,10 @@ import com.diplomastudyhub.core.ui.EmptyStateCard
 import com.diplomastudyhub.core.ui.GlassSurfaceCard
 import com.diplomastudyhub.core.ui.GradientButton
 import com.diplomastudyhub.core.ui.GradientHeroCard
+import com.diplomastudyhub.core.ui.PortalMenuAction
+import com.diplomastudyhub.core.ui.PortalMenuTab
+import com.diplomastudyhub.core.ui.PortalQuickMenuSheet
+import com.diplomastudyhub.core.ui.PortalTopBar
 import com.diplomastudyhub.core.ui.ReferFriendsDialog
 import com.diplomastudyhub.core.ui.ResponsiveCardGrid
 import com.diplomastudyhub.core.ui.ResponsiveScreenContainer
@@ -268,6 +272,7 @@ fun AdminDashboardScreen(
     var activeSection by rememberSaveable { mutableStateOf(AdminSection.OVERVIEW) }
     var rejectingMaterial by remember { mutableStateOf<StudyMaterial?>(null) }
     var showReferDialog by rememberSaveable { mutableStateOf(false) }
+    var showQuickMenu by rememberSaveable { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -393,102 +398,18 @@ fun AdminDashboardScreen(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                    ),
-                    title = {
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = if (activeCategory == AdminNavCategory.HOME) {
-                                        "Super Admin"
-                                    } else {
-                                        activeCategory.label
-                                    },
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Surface(
-                                    color = VioletScale.S500.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(6.dp),
-                                ) {
-                                    Text(
-                                        text = "ADMIN",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = VioletScale.S600,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                            Text(
-                                text = adminUser.email,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        if (activeSection != AdminSection.OVERVIEW || onBackToStudentHub != null) {
-                            IconButton(onClick = handleBack) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
-                            }
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = onOpenNotifications,
-                            modifier = Modifier.testTag("admin_notifications_button"),
-                        ) {
-                            BadgedBox(
-                                badge = {
-                                    if (unreadUpdatesCount > 0) {
-                                        Badge { Text(if (unreadUpdatesCount > 99) "99+" else "$unreadUpdatesCount") }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Notifications,
-                                    contentDescription = stringResource(R.string.cd_notifications),
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { showReferDialog = true },
-                            modifier = Modifier.testTag("admin_refer_friends_button"),
-                        ) {
-                            Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.cd_refer_friends))
-                        }
-                        IconButton(
-                            onClick = onCheckForUpdates,
-                            modifier = Modifier.testTag("admin_check_updates_button"),
-                        ) {
-                            Icon(Icons.Filled.SystemUpdate, contentDescription = "Check updates")
-                        }
-                        IconButton(
-                            onClick = {
-                                if (staffViewModel != null) activeSection = AdminSection.DIRECT_PUBLISH
-                                else onOpenDirectUpload()
-                            },
-                            modifier = Modifier.testTag("admin_direct_upload_button"),
-                        ) {
-                            Icon(Icons.Filled.UploadFile, contentDescription = "Direct Publish Document")
-                        }
-                        IconButton(
-                            onClick = onSignOut,
-                            modifier = Modifier.testTag("admin_topbar_sign_out"),
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = stringResource(R.string.sign_out))
-                        }
-                    },
+                PortalTopBar(
+                    title = if (activeCategory == AdminNavCategory.HOME) "Super Admin" else activeCategory.label,
+                    subtitle = adminUser.email,
+                    roleBadgeText = "ADMIN",
+                    roleBadgeColor = VioletScale.S600,
+                    unreadUpdatesCount = unreadUpdatesCount,
+                    showBackButton = activeSection != AdminSection.OVERVIEW || onBackToStudentHub != null,
+                    onBack = handleBack,
+                    onOpenNotifications = onOpenNotifications,
+                    onOpenMenu = { showQuickMenu = true },
+                    bellTestTag = "admin_notifications_button",
+                    menuTestTag = "admin_menu_button",
                 )
             },
             bottomBar = {
@@ -1147,6 +1068,71 @@ fun AdminDashboardScreen(
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text("Cancel") }
             },
+        )
+    }
+
+    if (showQuickMenu) {
+        PortalQuickMenuSheet(
+            userName = adminUser.displayName.ifBlank { "Super Admin" },
+            userEmail = adminUser.email,
+            roleBadgeText = "ADMIN",
+            roleBadgeColor = VioletScale.S600,
+            tabs = listOf(
+                PortalMenuTab("Home", Icons.Filled.Home, activeSection == AdminSection.OVERVIEW) { activeSection = AdminSection.OVERVIEW },
+                PortalMenuTab("Pending", Icons.Filled.PendingActions, activeSection == AdminSection.PENDING_APPROVALS, badgeCount = stats.pendingUploads) { activeSection = AdminSection.PENDING_APPROVALS },
+                PortalMenuTab("Publish", Icons.Filled.UploadFile, activeSection == AdminSection.DIRECT_PUBLISH) {
+                    if (staffViewModel != null) activeSection = AdminSection.DIRECT_PUBLISH else onOpenDirectUpload()
+                },
+                PortalMenuTab("Published", Icons.Filled.Folder, activeSection == AdminSection.PUBLISHED_MATERIALS) { activeSection = AdminSection.PUBLISHED_MATERIALS },
+                PortalMenuTab("Students", Icons.Filled.Groups, activeSection == AdminSection.STUDENTS) { activeSection = AdminSection.STUDENTS },
+                PortalMenuTab("Staff", Icons.Filled.Groups, activeSection == AdminSection.STAFF) { activeSection = AdminSection.STAFF },
+                PortalMenuTab("Branches", Icons.Filled.Category, activeSection == AdminSection.BRANCHES) { activeSection = AdminSection.BRANCHES },
+                PortalMenuTab("Semesters", Icons.Filled.Category, activeSection == AdminSection.SEMESTERS) { activeSection = AdminSection.SEMESTERS },
+                PortalMenuTab("Subjects", Icons.Filled.Category, activeSection == AdminSection.SUBJECTS) { activeSection = AdminSection.SUBJECTS },
+                PortalMenuTab("Categories", Icons.Filled.Category, activeSection == AdminSection.CATEGORIES) { activeSection = AdminSection.CATEGORIES },
+                PortalMenuTab("Analytics", Icons.Filled.Analytics, activeSection == AdminSection.ANALYTICS) { activeSection = AdminSection.ANALYTICS },
+                PortalMenuTab("Settings", Icons.Filled.Tune, activeSection == AdminSection.SETTINGS) { activeSection = AdminSection.SETTINGS },
+            ),
+            actions = listOf(
+                PortalMenuAction(
+                    title = "Direct Publish Document",
+                    subtitle = "Upload and publish immediately to students",
+                    icon = Icons.Filled.UploadFile,
+                    accentColor = VioletScale.S600,
+                    testTag = "admin_direct_upload_button",
+                    onClick = {
+                        if (staffViewModel != null) activeSection = AdminSection.DIRECT_PUBLISH
+                        else onOpenDirectUpload()
+                    },
+                ),
+                PortalMenuAction(
+                    title = "Newly Updated Docs & Alerts",
+                    subtitle = "Review newly updated documents & mark read",
+                    icon = Icons.Filled.Notifications,
+                    accentColor = IndigoScale.S600,
+                    badgeText = if (unreadUpdatesCount > 0) "$unreadUpdatesCount New" else null,
+                    onClick = onOpenNotifications,
+                ),
+                PortalMenuAction(
+                    title = "Refer Friends",
+                    subtitle = "Share Diploma Study Hub via WhatsApp or link",
+                    icon = Icons.Filled.Share,
+                    accentColor = EmeraldScale.S600,
+                    testTag = "admin_refer_friends_button",
+                    onClick = { showReferDialog = true },
+                ),
+                PortalMenuAction(
+                    title = "Check for App Updates",
+                    subtitle = "Check Test & Production GitHub Releases",
+                    icon = Icons.Filled.SystemUpdate,
+                    accentColor = CyanScale.S600,
+                    testTag = "admin_check_updates_button",
+                    onClick = onCheckForUpdates,
+                ),
+            ),
+            onSignOut = onSignOut,
+            signOutTestTag = "admin_topbar_sign_out",
+            onDismiss = { showQuickMenu = false },
         )
     }
 

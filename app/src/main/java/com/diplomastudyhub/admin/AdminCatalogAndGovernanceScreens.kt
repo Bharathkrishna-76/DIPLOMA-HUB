@@ -1120,12 +1120,19 @@ fun AdminBranchesTab(
                         OutlinedTextField(value = name, onValueChange = { name = it; errorMsg = null }, label = { Text("Name *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = code, onValueChange = { code = it; errorMsg = null }, label = { Text("Code (e.g., AI-ML) *") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = "Total Semesters ($sems selected)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(4, 6, 8).forEach { count ->
+                            (1..8).forEach { count ->
                                 FilterChip(
                                     selected = sems == count,
                                     onClick = { sems = count },
-                                    label = { Text("$count Sems") },
+                                    label = { Text(if (count == 1) "1 Sem" else "$count Sems") },
+                                    modifier = Modifier.testTag("admin_branch_sem_$count"),
                                 )
                             }
                         }

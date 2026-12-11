@@ -39,4 +39,5 @@
     <string name="read_label">Read</string>
     <string name="all_read_label">All Read</string>
     <string name="cd_mark_as_read">Mark document update as read</string>
+    <string name="cd_open_menu">Open tabs and quick actions menu</string>
 </resources>
