@@ -48,10 +48,21 @@ service cloud.firestore {
       );
     }
 
+    function appConfigDoc() {
+      return get(/databases/$(database)/documents/appConfig/global).data;
+    }
+
+    function userDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function staffAssignDoc(uid) {
+      return get(/databases/$(database)/documents/staffAssignments/$(uid)).data;
+    }
+
     function isMaintenanceModeActive() {
       return exists(/databases/$(database)/documents/appConfig/global) &&
-             'maintenanceMode' in get(/databases/$(database)/documents/appConfig/global).data &&
-             get(/databases/$(database)/documents/appConfig/global).data.maintenanceMode == true;
+             appConfigDoc().get('maintenanceMode', false) == true;
     }
 
     // Hard server-side lockout for ALL non-admin clients (including older installed APKs)
@@ -62,8 +73,7 @@ service cloud.firestore {
 
     function isNewUserSignupAllowed() {
       return !exists(/databases/$(database)/documents/appConfig/global) ||
-             !('allowNewUserSignup' in get(/databases/$(database)/documents/appConfig/global).data) ||
-             get(/databases/$(database)/documents/appConfig/global).data.allowNewUserSignup == true;
+             appConfigDoc().get('allowNewUserSignup', true) == true;
     }
 
     // Active non-suspended account check (prevents suspended accounts from reading data on old APKs)
@@ -71,71 +81,73 @@ service cloud.firestore {
       return isSuperAdmin() || (
         isSignedIn() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
+        userDoc(request.auth.uid).get('active', false) == true
       );
+    }
+
+    function isActiveStaffData(u) {
+      return u.get('role', '') == 'STAFF' && u.get('active', false) == true;
     }
 
     function isActiveStaff() {
       return isSignedIn() &&
              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'STAFF' &&
-             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true;
+             isActiveStaffData(userDoc(request.auth.uid));
+    }
+
+    function canUserAccessBranchData(u, branchId) {
+      return u.get('active', false) == true && (
+        u.get('role', '') == 'STAFF' ||
+        u.get('canAccessAllBranches', true) == true ||
+        u.get('allowedBranchIds', []).size() == 0 ||
+        branchId in u.get('allowedBranchIds', [])
+      );
     }
 
     // Server-side Student branch-scope check (enforces Admin/Staff assigned branch access)
     function canUserAccessBranch(branchId) {
       return isSuperAdmin() ||
-             isActiveStaff() ||
              !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
-             (
-               get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true && (
-                 !('canAccessAllBranches' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
-                 get(/databases/$(database)/documents/users/$(request.auth.uid)).data.canAccessAllBranches == true ||
-                 !('allowedBranchIds' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
-                 get(/databases/$(database)/documents/users/$(request.auth.uid)).data.allowedBranchIds.size() == 0 ||
-                 branchId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.allowedBranchIds
-               )
-             );
+             canUserAccessBranchData(userDoc(request.auth.uid), branchId);
+    }
+
+    function hasStaffBranchScopeData(a, branchId) {
+      return a.get('active', false) == true && (
+        a.get('canUploadAnyBranch', false) == true ||
+        branchId in a.get('branchIds', [])
+      );
     }
 
     function hasStaffBranchScope(branchId) {
       return exists(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)) &&
-             get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.active == true &&
-             (
-               (
-                 'canUploadAnyBranch' in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data &&
-                 get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.canUploadAnyBranch == true
-               ) ||
-               branchId in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.branchIds
-             );
+             hasStaffBranchScopeData(staffAssignDoc(request.auth.uid), branchId);
+    }
+
+    function canStaffPublishDirectlyData(a) {
+      return a.get('active', false) == true && a.get('canPublishDirectly', false) == true;
     }
 
     function canStaffPublishDirectly() {
       return exists(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)) &&
-             get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.active == true &&
-             'canPublishDirectly' in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data &&
-             get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.canPublishDirectly == true;
+             canStaffPublishDirectlyData(staffAssignDoc(request.auth.uid));
+    }
+
+    function hasStaffStudentInviteScopeData(a, data) {
+      return a.get('active', false) == true && (
+        (data.canAccessAllBranches == true && a.get('canUploadAnyBranch', false) == true) ||
+        (
+          data.canAccessAllBranches == false &&
+          data.branchIds.size() >= 1 && (
+            a.get('canUploadAnyBranch', false) == true ||
+            data.branchIds.hasOnly(a.get('branchIds', []))
+          )
+        )
+      );
     }
 
     function hasStaffStudentInviteScope(data) {
       return exists(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)) &&
-             get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.active == true && (
-               (
-                 data.canAccessAllBranches == true &&
-                 'canUploadAnyBranch' in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data &&
-                 get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.canUploadAnyBranch == true
-               ) ||
-               (
-                 data.canAccessAllBranches == false &&
-                 data.branchIds.size() >= 1 && (
-                   (
-                     'canUploadAnyBranch' in get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data &&
-                     get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.canUploadAnyBranch == true
-                   ) ||
-                   data.branchIds.hasOnly(get(/databases/$(database)/documents/staffAssignments/$(request.auth.uid)).data.branchIds)
-                 )
-               )
-             );
+             hasStaffStudentInviteScopeData(staffAssignDoc(request.auth.uid), data);
     }
 
     function isBoundedStringList(arr, maxLen) {
@@ -149,36 +161,72 @@ service cloud.firestore {
              email.matches('^[a-z0-9](?:[a-z0-9.]*[a-z0-9])?@gmail\\.com$');
     }
 
-    function hasApprovedStaffInviteForSelf() {
+    function hasVerifiedGmailToken() {
       return isSignedIn() &&
              'email' in request.auth.token &&
              request.auth.token.email_verified == true &&
              request.auth.token.email is string &&
-             isValidGmailAddress(request.auth.token.email.lower()) &&
+             isValidGmailAddress(request.auth.token.email.lower());
+    }
+
+    function isApprovedInviteData(inv, normalizedEmail) {
+      return inv.get('status', '') == 'APPROVED' &&
+             inv.get('gmailVerified', false) == true &&
+             inv.get('email', '') == normalizedEmail;
+    }
+
+    function hasApprovedStaffInviteForSelf() {
+      return hasVerifiedGmailToken() &&
              exists(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())) &&
-             get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.status == 'APPROVED' &&
-             get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.gmailVerified == true &&
-             get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.email == request.auth.token.email.lower();
+             isApprovedInviteData(
+               get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data,
+               request.auth.token.email.lower()
+             );
+    }
+
+    function matchesApprovedStaffInviteAssignmentData(inv, data, normalizedEmail) {
+      return isApprovedInviteData(inv, normalizedEmail) &&
+             data.branchIds == inv.get('branchIds', []) &&
+             data.get('canUploadAnyBranch', false) == inv.get('canUploadAnyBranch', false) &&
+             data.get('canPublishDirectly', false) == inv.get('canPublishDirectly', false) &&
+             data.assignedBy == inv.get('invitedBy', '');
+    }
+
+    function matchesApprovedStaffInviteAssignment(data) {
+      return hasVerifiedGmailToken() &&
+             exists(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())) &&
+             matchesApprovedStaffInviteAssignmentData(
+               get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data,
+               data,
+               request.auth.token.email.lower()
+             );
     }
 
     function hasApprovedStudentInviteForSelf() {
-      return isSignedIn() &&
-             'email' in request.auth.token &&
-             request.auth.token.email_verified == true &&
-             request.auth.token.email is string &&
-             isValidGmailAddress(request.auth.token.email.lower()) &&
+      return hasVerifiedGmailToken() &&
              exists(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())) &&
-             get(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())).data.status == 'APPROVED' &&
-             get(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())).data.gmailVerified == true &&
-             get(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())).data.email == request.auth.token.email.lower();
+             isApprovedInviteData(
+               get(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())).data,
+               request.auth.token.email.lower()
+             );
+    }
+
+    function matchesApprovedStudentInviteScopeData(inv, data, normalizedEmail) {
+      return isApprovedInviteData(inv, normalizedEmail) &&
+             'allowedBranchIds' in data &&
+             'canAccessAllBranches' in data &&
+             data.allowedBranchIds == inv.get('branchIds', []) &&
+             data.canAccessAllBranches == inv.get('canAccessAllBranches', true);
     }
 
     function matchesApprovedStudentInviteScope(data) {
-      return hasApprovedStudentInviteForSelf() &&
-             'allowedBranchIds' in data &&
-             'canAccessAllBranches' in data &&
-             data.allowedBranchIds == get(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())).data.branchIds &&
-             data.canAccessAllBranches == get(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())).data.canAccessAllBranches;
+      return hasVerifiedGmailToken() &&
+             exists(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())) &&
+             matchesApprovedStudentInviteScopeData(
+               get(/databases/$(database)/documents/studentInvites/$(request.auth.token.email.lower())).data,
+               data,
+               request.auth.token.email.lower()
+             );
     }
 
     // ==================== VALIDATION BLUEPRINTS ====================
@@ -591,55 +639,69 @@ service cloud.firestore {
         )
       );
 
-      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) &&
+      // Action 1: Super Admin user governance (role, active suspension, branch access, profile)
+      allow update: if isSuperAdmin() && isValidId(userId) &&
                        incoming().uid == existing().uid &&
-                       incoming().createdAt == existing().createdAt && (
-        // Action 1: Super Admin user governance (role, active suspension, branch access, profile)
-        isSuperAdmin() ||
-        // Action 2: Active user updating own academic preferences only while operational
-        // (NEVER allowed to self-modify role, active, email, allowedBranchIds, or canAccessAllBranches)
-        (
-          isAppOperationalOrAdmin() &&
-          request.auth.uid == userId &&
-          existing().active == true &&
-          incoming().role == existing().role &&
-          incoming().active == existing().active &&
-          incoming().email == existing().email &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'photoUrl', 'stateId', 'boardId', 'collegeId',
-            'collegeName', 'courseName', 'mobileNumber',
-            'branchId', 'semester', 'onboardingCompleted', 'fcmToken',
-            'totalActiveMinutes', 'totalReadingMinutes', 'documentsReadCount',
-            'lastActiveAt', 'lastReadAt', 'lastReadTitle', 'updatedAt'
-          ])
-        ) ||
-        // Action 3: Verified Gmail Student claiming a Super-Admin-approved Staff invite
-        (
-          isAppOperationalOrAdmin() &&
-          request.auth.uid == userId &&
-          existing().role == 'STUDENT' &&
-          existing().active == true &&
-          incoming().role == 'STAFF' &&
-          incoming().active == true &&
-          incoming().email == existing().email &&
-          hasApprovedStaffInviteForSelf() &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'onboardingCompleted', 'updatedAt'])
-        ) ||
-        // Action 4: Verified Gmail Student claiming an Admin/Staff-approved Student branch invite
-        (
-          isAppOperationalOrAdmin() &&
-          request.auth.uid == userId &&
-          existing().role == 'STUDENT' &&
-          existing().active == true &&
-          incoming().role == 'STUDENT' &&
-          incoming().active == true &&
-          incoming().email == existing().email &&
-          matchesApprovedStudentInviteScope(incoming()) &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'allowedBranchIds', 'canAccessAllBranches', 'branchId', 'updatedAt'
-          ])
-        )
-      );
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUser(incoming());
+
+      // Action 2: Active user updating own academic preferences & reading telemetry while operational
+      // (NEVER allowed to self-modify role, active, email, allowedBranchIds, or canAccessAllBranches)
+      allow update: if isSignedIn() && isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       existing().active == true &&
+                       incoming().active == true &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().role == existing().role &&
+                       incoming().email == existing().email &&
+                       incoming().get('allowedBranchIds', []) == existing().get('allowedBranchIds', []) &&
+                       incoming().get('canAccessAllBranches', true) == existing().get('canAccessAllBranches', true) &&
+                       isAppOperationalOrAdmin() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'photoUrl', 'stateId', 'boardId', 'collegeId',
+                         'collegeName', 'courseName', 'mobileNumber',
+                         'branchId', 'semester', 'onboardingCompleted', 'fcmToken',
+                         'totalActiveMinutes', 'totalReadingMinutes', 'documentsReadCount',
+                         'lastActiveAt', 'lastReadAt', 'lastReadTitle', 'updatedAt'
+                       ]) &&
+                       isValidUser(incoming());
+
+      // Action 3: Verified Gmail Student claiming a Super-Admin-approved Staff invite
+      allow update: if isSignedIn() && isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       existing().role == 'STUDENT' &&
+                       incoming().role == 'STAFF' &&
+                       existing().active == true &&
+                       incoming().active == true &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().email == existing().email &&
+                       isAppOperationalOrAdmin() &&
+                       hasApprovedStaffInviteForSelf() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['role', 'onboardingCompleted', 'updatedAt']) &&
+                       isValidUser(incoming());
+
+      // Action 4: Verified Gmail Student claiming an Admin/Staff-approved Student branch invite
+      allow update: if isSignedIn() && isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       existing().role == 'STUDENT' &&
+                       incoming().role == 'STUDENT' &&
+                       existing().active == true &&
+                       incoming().active == true &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().email == existing().email &&
+                       (
+                         incoming().get('allowedBranchIds', []) != existing().get('allowedBranchIds', []) ||
+                         incoming().get('canAccessAllBranches', true) != existing().get('canAccessAllBranches', true)
+                       ) &&
+                       isAppOperationalOrAdmin() &&
+                       matchesApprovedStudentInviteScope(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'allowedBranchIds', 'canAccessAllBranches', 'branchId', 'updatedAt'
+                       ]) &&
+                       isValidUser(incoming());
 
       allow delete: if isSuperAdmin() && isValidId(userId);
     }
@@ -875,41 +937,11 @@ service cloud.firestore {
         (
           isAppOperationalOrAdmin() &&
           request.auth.uid == assignmentId &&
-          hasApprovedStaffInviteForSelf() &&
+          incoming().active == true &&
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
           incoming().staffEmail.lower() == request.auth.token.email.lower() &&
-          incoming().branchIds == get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.branchIds &&
-          (
-            !('canUploadAnyBranch' in incoming()) ||
-            (
-              incoming().canUploadAnyBranch == false &&
-              (
-                !('canUploadAnyBranch' in get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data) ||
-                get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.canUploadAnyBranch == false
-              )
-            ) ||
-            (
-              incoming().canUploadAnyBranch == true &&
-              'canUploadAnyBranch' in get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data &&
-              get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.canUploadAnyBranch == true
-            )
-          ) &&
-          (
-            !('canPublishDirectly' in incoming()) ||
-            (
-              incoming().canPublishDirectly == false &&
-              (
-                !('canPublishDirectly' in get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data) ||
-                get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.canPublishDirectly == false
-              )
-            ) ||
-            (
-              incoming().canPublishDirectly == true &&
-              'canPublishDirectly' in get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data &&
-              get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.canPublishDirectly == true
-            )
-          ) &&
-          incoming().assignedBy == get(/databases/$(database)/documents/staffInvites/$(request.auth.token.email.lower())).data.invitedBy &&
-          incoming().active == true
+          matchesApprovedStaffInviteAssignment(incoming())
         )
       );
       allow update: if isSuperAdmin() && isValidId(assignmentId) && isValidStaffAssignment(incoming()) &&

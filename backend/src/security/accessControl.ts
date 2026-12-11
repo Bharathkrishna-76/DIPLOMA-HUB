@@ -17,7 +17,10 @@ export interface AuthUserProfile {
   assignedBoardIds: string[];
   assignedCollegeIds: string[];
   assignedBranchIds: string[];
+  allowedBranchIds?: string[];
+  canAccessAllBranches?: boolean;
   canUploadAnyBranch?: boolean;
+  canPublishDirectly?: boolean;
 }
 
 export interface MaterialRecord {
@@ -94,6 +97,17 @@ export function evaluatePdfStreamAccess(
   // Check 6 & 7: Visibility scope & permitted access check
   if (user.role === 'STAFF') {
     return { allowed: true, statusCode: 200, reason: 'Published document accessible to active staff' };
+  }
+
+  // Enforce Admin/Staff assigned Student branch scope when restricted
+  if (
+    user.canAccessAllBranches === false &&
+    Array.isArray(user.allowedBranchIds) &&
+    user.allowedBranchIds.length > 0 &&
+    material.branchId &&
+    !user.allowedBranchIds.includes(material.branchId)
+  ) {
+    return { allowed: false, statusCode: 403, reason: 'Material is outside student assigned branch scope' };
   }
 
   switch (material.visibilityScope) {

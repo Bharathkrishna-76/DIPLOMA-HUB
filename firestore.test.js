@@ -192,6 +192,9 @@ test("PII Isolation: Student cannot read another student's profile", async () =>
 test("Materials RBAC: Student reads only PUBLISHED; cannot read PENDING or upload", async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
+    await db.collection("users").doc(STUDENT_A_UID).set(
+      validUserPayload(STUDENT_A_UID, "studentA@example.com", "STUDENT", true)
+    );
     await db.collection("materials").doc("mat_pub").set(
       validMaterialPayload(STAFF_UID, "PUBLISHED", "cse")
     );
@@ -348,7 +351,14 @@ test("Super Admin governance: manages academic catalog, approves materials, writ
 
 test("Bookmarks isolation: Student manages only own bookmarks on existing materials", async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await ctx.firestore().collection("materials").doc("mat_pub").set(
+    const db = ctx.firestore();
+    await db.collection("users").doc(STUDENT_A_UID).set(
+      validUserPayload(STUDENT_A_UID, "studentA@example.com", "STUDENT", true)
+    );
+    await db.collection("users").doc(STUDENT_B_UID).set(
+      validUserPayload(STUDENT_B_UID, "studentB@example.com", "STUDENT", true)
+    );
+    await db.collection("materials").doc("mat_pub").set(
       validMaterialPayload(STAFF_UID, "PUBLISHED", "cse")
     );
   });
@@ -973,5 +983,415 @@ test("Built-in cloud vault binary chunks enforce parent material RBAC and clean 
     staffDb.collection("materials").doc("mat_vault_rollback").delete()
   );
 });
+
+test("Maintenance Mode hard lockout blocks Students & Staff (including older APKs) while keeping Super Admin & public status working", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STUDENT_A_UID).set(
+      validUserPayload(STUDENT_A_UID, "studentA@gmail.com", "STUDENT", true)
+    );
+    await db.collection("users").doc(STAFF_UID).set(
+      validUserPayload(STAFF_UID, "staff@gmail.com", "STAFF", true)
+    );
+    await db.collection("staffAssignments").doc(STAFF_UID).set({
+      staffUid: STAFF_UID,
+      staffName: "Prof. Sharma",
+      staffEmail: "staff@gmail.com",
+      stateIds: [],
+      boardIds: [],
+      collegeIds: [],
+      branchIds: ["cse"],
+      canUploadAnyBranch: false,
+      canPublishDirectly: false,
+      canEditOwnPending: true,
+      canReplaceOwn: true,
+      active: true,
+      assignedBy: ADMIN_UID,
+      createdAt: pastDate(20000),
+      updatedAt: pastDate(20000),
+    });
+    await db.collection("branches").doc("cse").set({
+      name: "Computer Science Engineering",
+      shortCode: "CSE",
+      description: "CSE",
+      totalSemesters: 6,
+      active: true,
+      createdAt: pastDate(20000),
+      updatedAt: pastDate(20000),
+    });
+    await db.collection("materials").doc("mat_pub_maint").set(
+      validMaterialPayload(STAFF_UID, "PUBLISHED", "cse")
+    );
+    await db.collection("appConfig").doc("global").set({
+      maintenanceMode: true,
+      shareInviteEnabled: false,
+      allowNewUserSignup: true,
+      minAppVersionCode: 1,
+      maxUploadSizeMb: 25,
+      backendBaseUrl: "",
+      announcementsEnabled: true,
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(5000),
+    });
+    await db.collection("appConfig").doc("public").set({
+      shareInviteEnabled: false,
+      maintenanceMode: true,
+      updatedAt: pastDate(5000),
+    });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const studentDb = testEnv
+    .authenticatedContext(STUDENT_A_UID, { email: "studentA@gmail.com", email_verified: true })
+    .firestore();
+  const staffDb = testEnv
+    .authenticatedContext(STAFF_UID, { email: "staff@gmail.com", email_verified: true })
+    .firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+
+  // Public GitHub Pages status mirror is readable unauthenticated (get only; no list or global read)
+  await assertSucceeds(unauthDb.collection("appConfig").doc("public").get());
+  await assertFails(unauthDb.collection("appConfig").doc("global").get());
+  await assertFails(unauthDb.collection("appConfig").get());
+
+  // Signed-in Student & Staff can still read appConfig/global and own user doc so UI shows Maintenance screen
+  await assertSucceeds(studentDb.collection("appConfig").doc("global").get());
+  await assertSucceeds(studentDb.collection("users").doc(STUDENT_A_UID).get());
+
+  // All data collections & writes are strictly blocked for Students and Staff during maintenance
+  await assertFails(studentDb.collection("branches").where("active", "==", true).get());
+  await assertFails(studentDb.collection("materials").where("status", "==", "PUBLISHED").get());
+  await assertFails(studentDb.collection("materials").doc("mat_pub_maint").get());
+  await assertFails(staffDb.collection("materials").doc("mat_maint_upload").set(
+    validMaterialPayload(STAFF_UID, "PENDING", "cse")
+  ));
+
+  // Super Admin retains full read & write access to diagnose and disable Maintenance Mode
+  await assertSucceeds(adminDb.collection("branches").get());
+  await assertSucceeds(adminDb.collection("materials").get());
+  await assertSucceeds(
+    adminDb.collection("appConfig").doc("public").set({
+      shareInviteEnabled: true,
+      maintenanceMode: false,
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Extra fields on appConfig/public are rejected even for Super Admin
+  await assertFails(
+    adminDb.collection("appConfig").doc("public").set({
+      shareInviteEnabled: true,
+      maintenanceMode: false,
+      secretLeak: "nope",
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("Per-Staff Direct Publish toggle (canPublishDirectly) allows instant PUBLISHED upload only when Admin enables it", async () => {
+  const DIRECT_STAFF_UID = "staff_direct_501";
+  const REVIEW_STAFF_UID = "staff_review_502";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(DIRECT_STAFF_UID).set(
+      validUserPayload(DIRECT_STAFF_UID, "direct.staff@gmail.com", "STAFF", true)
+    );
+    await db.collection("users").doc(REVIEW_STAFF_UID).set(
+      validUserPayload(REVIEW_STAFF_UID, "review.staff@gmail.com", "STAFF", true)
+    );
+    await db.collection("staffAssignments").doc(DIRECT_STAFF_UID).set({
+      staffUid: DIRECT_STAFF_UID,
+      staffName: "Prof. Direct",
+      staffEmail: "direct.staff@gmail.com",
+      stateIds: [],
+      boardIds: [],
+      collegeIds: [],
+      branchIds: ["cse"],
+      canUploadAnyBranch: false,
+      canPublishDirectly: true,
+      canEditOwnPending: true,
+      canReplaceOwn: true,
+      active: true,
+      assignedBy: ADMIN_UID,
+      createdAt: pastDate(20000),
+      updatedAt: pastDate(20000),
+    });
+    await db.collection("staffAssignments").doc(REVIEW_STAFF_UID).set({
+      staffUid: REVIEW_STAFF_UID,
+      staffName: "Prof. Review",
+      staffEmail: "review.staff@gmail.com",
+      stateIds: [],
+      boardIds: [],
+      collegeIds: [],
+      branchIds: ["cse"],
+      canUploadAnyBranch: false,
+      canPublishDirectly: false,
+      canEditOwnPending: true,
+      canReplaceOwn: true,
+      active: true,
+      assignedBy: ADMIN_UID,
+      createdAt: pastDate(20000),
+      updatedAt: pastDate(20000),
+    });
+  });
+
+  const directDb = testEnv
+    .authenticatedContext(DIRECT_STAFF_UID, { email: "direct.staff@gmail.com", email_verified: true })
+    .firestore();
+  const reviewDb = testEnv
+    .authenticatedContext(REVIEW_STAFF_UID, { email: "review.staff@gmail.com", email_verified: true })
+    .firestore();
+
+  // Direct-publish Staff can publish immediately to assigned branch with approvedBy == self & approvedAt
+  await assertSucceeds(
+    directDb.collection("materials").doc("mat_direct_pub").set({
+      ...validMaterialPayload(DIRECT_STAFF_UID, "PUBLISHED", "cse"),
+      approvedBy: DIRECT_STAFF_UID,
+      approvedAt: pastDate(2000),
+    })
+  );
+
+  // Direct-publish Staff STILL cannot publish outside assigned branch
+  await assertFails(
+    directDb.collection("materials").doc("mat_direct_other_branch").set({
+      ...validMaterialPayload(DIRECT_STAFF_UID, "PUBLISHED", "mech"),
+      approvedBy: DIRECT_STAFF_UID,
+      approvedAt: pastDate(2000),
+    })
+  );
+
+  // Standard Staff (canPublishDirectly == false) is blocked from publishing directly
+  await assertFails(
+    reviewDb.collection("materials").doc("mat_review_pub").set({
+      ...validMaterialPayload(REVIEW_STAFF_UID, "PUBLISHED", "cse"),
+      approvedBy: REVIEW_STAFF_UID,
+      approvedAt: pastDate(2000),
+    })
+  );
+});
+
+test("New User Activation gate (allowNewUserSignup: false) & Verified Gmail Student Invites enforce branch scope", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STAFF_UID).set(
+      validUserPayload(STAFF_UID, "staff.cse@gmail.com", "STAFF", true)
+    );
+    await db.collection("staffAssignments").doc(STAFF_UID).set({
+      staffUid: STAFF_UID,
+      staffName: "Prof. CSE",
+      staffEmail: "staff.cse@gmail.com",
+      stateIds: [],
+      boardIds: [],
+      collegeIds: [],
+      branchIds: ["cse"],
+      canUploadAnyBranch: false,
+      canPublishDirectly: false,
+      canEditOwnPending: true,
+      canReplaceOwn: true,
+      active: true,
+      assignedBy: ADMIN_UID,
+      createdAt: pastDate(20000),
+      updatedAt: pastDate(20000),
+    });
+    await db.collection("materials").doc("mat_cse_pub").set(
+      validMaterialPayload(STAFF_UID, "PUBLISHED", "cse")
+    );
+    await db.collection("materials").doc("mat_mech_pub").set(
+      validMaterialPayload(STAFF_UID, "PUBLISHED", "mech")
+    );
+    await db.collection("appConfig").doc("global").set({
+      maintenanceMode: false,
+      shareInviteEnabled: true,
+      allowNewUserSignup: false,
+      minAppVersionCode: 1,
+      maxUploadSizeMb: 25,
+      backendBaseUrl: "",
+      announcementsEnabled: true,
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(5000),
+    });
+  });
+
+  const staffDb = testEnv
+    .authenticatedContext(STAFF_UID, { email: "staff.cse@gmail.com", email_verified: true })
+    .firestore();
+  const uninvitedDb = testEnv
+    .authenticatedContext("uninvited_student_1", { email: "random.newbie@gmail.com", email_verified: true })
+    .firestore();
+  const invitedGmail = "verified.student@gmail.com";
+  const invitedUid = "invited_student_cse_1";
+  const invitedDb = testEnv
+    .authenticatedContext(invitedUid, { email: invitedGmail, email_verified: true })
+    .firestore();
+
+  // When allowNewUserSignup == false, uninvited new Student is blocked from creating profile
+  await assertFails(
+    uninvitedDb.collection("users").doc("uninvited_student_1").set(
+      validUserPayload("uninvited_student_1", "random.newbie@gmail.com", "STUDENT", true)
+    )
+  );
+
+  // Scoped CSE Staff CANNOT invite a student to unassigned branch ('mech') or all branches
+  await assertFails(
+    staffDb.collection("studentInvites").doc(invitedGmail).set({
+      email: invitedGmail,
+      displayName: "Verified Student",
+      branchIds: ["mech"],
+      canAccessAllBranches: false,
+      gmailVerified: true,
+      status: "APPROVED",
+      invitedBy: STAFF_UID,
+      invitedByRole: "STAFF",
+      invitedByEmail: "staff.cse@gmail.com",
+      claimedByUid: "",
+      createdAt: pastDate(4000),
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertFails(
+    staffDb.collection("studentInvites").doc(invitedGmail).set({
+      email: invitedGmail,
+      displayName: "Verified Student",
+      branchIds: [],
+      canAccessAllBranches: true,
+      gmailVerified: true,
+      status: "APPROVED",
+      invitedBy: STAFF_UID,
+      invitedByRole: "STAFF",
+      invitedByEmail: "staff.cse@gmail.com",
+      claimedByUid: "",
+      createdAt: pastDate(4000),
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Scoped CSE Staff CAN approve a verified Gmail Student for 'cse'
+  await assertSucceeds(
+    staffDb.collection("studentInvites").doc(invitedGmail).set({
+      email: invitedGmail,
+      displayName: "Verified Student",
+      branchIds: ["cse"],
+      canAccessAllBranches: false,
+      gmailVerified: true,
+      status: "APPROVED",
+      invitedBy: STAFF_UID,
+      invitedByRole: "STAFF",
+      invitedByEmail: "staff.cse@gmail.com",
+      claimedByUid: "",
+      createdAt: pastDate(4000),
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Invited Student CANNOT tamper with branch scope on signup (trying canAccessAllBranches: true fails)
+  await assertFails(
+    invitedDb.collection("users").doc(invitedUid).set({
+      ...validUserPayload(invitedUid, invitedGmail, "STUDENT", true),
+      allowedBranchIds: [],
+      canAccessAllBranches: true,
+    })
+  );
+
+  // Invited Student CAN activate with exact invited branch scope even while allowNewUserSignup == false
+  await assertSucceeds(
+    invitedDb.collection("users").doc(invitedUid).set({
+      ...validUserPayload(invitedUid, invitedGmail, "STUDENT", true),
+      allowedBranchIds: ["cse"],
+      canAccessAllBranches: false,
+    })
+  );
+  await assertSucceeds(
+    invitedDb.collection("studentInvites").doc(invitedGmail).update({
+      status: "CLAIMED",
+      claimedByUid: invitedUid,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Branch-scoped Student CAN read CSE material, DENIED MECH material, and CANNOT self-widen allowedBranchIds
+  await assertSucceeds(invitedDb.collection("materials").doc("mat_cse_pub").get());
+  await assertFails(invitedDb.collection("materials").doc("mat_mech_pub").get());
+  await assertFails(
+    invitedDb.collection("users").doc(invitedUid).update({
+      canAccessAllBranches: true,
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("Existing Student can claim a newly approved Student branch invite or Staff invite via update", async () => {
+  const EXISTING_STUDENT_UID = "existing_student_601";
+  const EXISTING_STUDENT_GMAIL = "existing.student@gmail.com";
+  const PROMOTED_STUDENT_UID = "promoted_student_602";
+  const PROMOTED_STUDENT_GMAIL = "promoted.faculty@gmail.com";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(EXISTING_STUDENT_UID).set(
+      validUserPayload(EXISTING_STUDENT_UID, EXISTING_STUDENT_GMAIL, "STUDENT", true)
+    );
+    await db.collection("studentInvites").doc(EXISTING_STUDENT_GMAIL).set({
+      email: EXISTING_STUDENT_GMAIL,
+      displayName: "Existing Student",
+      branchIds: ["cse", "ece"],
+      canAccessAllBranches: false,
+      gmailVerified: true,
+      status: "APPROVED",
+      invitedBy: ADMIN_UID,
+      invitedByRole: "SUPER_ADMIN",
+      invitedByEmail: ADMIN_EMAIL,
+      claimedByUid: "",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    });
+
+    await db.collection("users").doc(PROMOTED_STUDENT_UID).set(
+      validUserPayload(PROMOTED_STUDENT_UID, PROMOTED_STUDENT_GMAIL, "STUDENT", true)
+    );
+    await db.collection("staffInvites").doc(PROMOTED_STUDENT_GMAIL).set({
+      email: PROMOTED_STUDENT_GMAIL,
+      displayName: "Prof. Promoted",
+      branchIds: ["cse"],
+      canUploadAnyBranch: false,
+      canPublishDirectly: true,
+      gmailVerified: true,
+      status: "APPROVED",
+      invitedBy: ADMIN_UID,
+      claimedByUid: "",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    });
+  });
+
+  const existingStudentDb = testEnv
+    .authenticatedContext(EXISTING_STUDENT_UID, { email: EXISTING_STUDENT_GMAIL, email_verified: true })
+    .firestore();
+  const promotedStudentDb = testEnv
+    .authenticatedContext(PROMOTED_STUDENT_UID, { email: PROMOTED_STUDENT_GMAIL, email_verified: true })
+    .firestore();
+
+  // Existing Student claims approved Student branch invite (Action 4)
+  await assertSucceeds(
+    existingStudentDb.collection("users").doc(EXISTING_STUDENT_UID).update({
+      allowedBranchIds: ["cse", "ece"],
+      canAccessAllBranches: false,
+      branchId: "cse",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Existing Student claims approved Staff invite (Action 3)
+  await assertSucceeds(
+    promotedStudentDb.collection("users").doc(PROMOTED_STUDENT_UID).update({
+      role: "STAFF",
+      onboardingCompleted: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+
 
 

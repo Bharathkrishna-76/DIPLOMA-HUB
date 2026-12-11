@@ -57,13 +57,26 @@ export async function requireAuthenticatedUser(
     }
 
     const data = userDoc.data() ?? {};
+    const role = (data.role as UserRole) ?? 'STUDENT';
+
+    // Enforce global Maintenance Mode for all non-admin clients (including older installed APKs)
+    if (role !== 'SUPER_ADMIN') {
+      const configDoc = await db.collection('appConfig').doc('global').get();
+      if (configDoc.exists && configDoc.data()?.maintenanceMode === true) {
+        res.status(503).json({ error: 'App is currently under maintenance. Please try again later.' });
+        return;
+      }
+    }
+
     let assignedStateIds = Array.isArray(data.assignedStateIds) ? data.assignedStateIds.map(String) : [];
     let assignedBoardIds = Array.isArray(data.assignedBoardIds) ? data.assignedBoardIds.map(String) : [];
     let assignedCollegeIds = Array.isArray(data.assignedCollegeIds) ? data.assignedCollegeIds.map(String) : [];
     let assignedBranchIds = Array.isArray(data.assignedBranchIds) ? data.assignedBranchIds.map(String) : [];
+    const allowedBranchIds = Array.isArray(data.allowedBranchIds) ? data.allowedBranchIds.map(String) : [];
+    const canAccessAllBranches = data.canAccessAllBranches !== false;
 
     let canUploadAnyBranch = false;
-    const role = (data.role as UserRole) ?? 'STUDENT';
+    let canPublishDirectly = false;
     if (role === 'STAFF') {
       const assignmentDoc = await db.collection('staffAssignments').doc(decoded.uid).get();
       if (assignmentDoc.exists) {
@@ -73,6 +86,7 @@ export async function requireAuthenticatedUser(
           return;
         }
         canUploadAnyBranch = assignment.canUploadAnyBranch === true;
+        canPublishDirectly = assignment.canPublishDirectly === true;
         if (Array.isArray(assignment.stateIds)) {
           assignedStateIds = Array.from(new Set([...assignedStateIds, ...assignment.stateIds.map(String)]));
         }
@@ -103,7 +117,10 @@ export async function requireAuthenticatedUser(
       assignedBoardIds,
       assignedCollegeIds,
       assignedBranchIds,
+      allowedBranchIds,
+      canAccessAllBranches,
       canUploadAnyBranch,
+      canPublishDirectly,
     };
 
     if (!profile.active) {
