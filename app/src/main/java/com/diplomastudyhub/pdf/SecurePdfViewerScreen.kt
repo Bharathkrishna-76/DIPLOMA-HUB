@@ -90,6 +90,7 @@ import com.diplomastudyhub.core.ui.GradientButton
 import com.diplomastudyhub.data.local.ReaderThemeMode
 import com.diplomastudyhub.data.local.StudyCompanionStore
 import com.diplomastudyhub.data.remote.BackendNetworkClient
+import com.diplomastudyhub.data.repository.ReadingProgressRepository
 import com.example.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -128,6 +129,8 @@ fun SecurePdfViewerScreen(
     fileNameHint: String = "",
     mimeTypeHint: String = "",
     studyCompanionStore: StudyCompanionStore? = null,
+    studentUserId: String? = null,
+    readingProgressRepository: ReadingProgressRepository? = null,
     subjectName: String = "",
     branchName: String = "",
     semester: Int = 1,
@@ -139,6 +142,7 @@ fun SecurePdfViewerScreen(
 
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val activeStudentUid = studentUserId?.trim()?.takeIf { it.isNotBlank() }
 
     val persistedTheme by (studyCompanionStore?.readerThemeFlow
         ?: kotlinx.coroutines.flow.flowOf(ReaderThemeMode.DAY))
@@ -146,16 +150,24 @@ fun SecurePdfViewerScreen(
     var localReaderTheme by remember { mutableStateOf(ReaderThemeMode.DAY) }
     val activeReaderTheme = if (studyCompanionStore != null) persistedTheme else localReaderTheme
 
-    val offlineEntries by (studyCompanionStore?.offlineEntriesFlow
-        ?: kotlinx.coroutines.flow.flowOf(emptyList()))
-        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val offlineEntries by remember(activeStudentUid, studyCompanionStore) {
+        if (activeStudentUid != null && studyCompanionStore != null) {
+            studyCompanionStore.offlineEntriesFlow(activeStudentUid)
+        } else {
+            kotlinx.coroutines.flow.flowOf(emptyList())
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
     val isSavedOffline = remember(offlineEntries, materialId) {
         offlineEntries.any { it.materialId == materialId }
     }
 
-    val allNotes by (studyCompanionStore?.documentNotesFlow
-        ?: kotlinx.coroutines.flow.flowOf(emptyList()))
-        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val allNotes by remember(activeStudentUid, studyCompanionStore) {
+        if (activeStudentUid != null && studyCompanionStore != null) {
+            studyCompanionStore.documentNotesFlow(activeStudentUid)
+        } else {
+            kotlinx.coroutines.flow.flowOf(emptyList())
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
     val existingNote = remember(allNotes, materialId) {
         allNotes.firstOrNull { it.materialId == materialId }
     }
@@ -185,7 +197,7 @@ fun SecurePdfViewerScreen(
         offset = if (nextScale > 1f) offset + panChange else Offset.Zero
     }
 
-    LaunchedEffect(materialId, retryNonce) {
+    LaunchedEffect(materialId, retryNonce, activeStudentUid) {
         loadState = DocumentLoadState.Loading
         renderedBitmap = null
         scale = 1f
@@ -193,18 +205,38 @@ fun SecurePdfViewerScreen(
         searchQuery = ""
         searchVisible = false
 
-        // Restore last saved page/slide for seamless auto-resume
-        val savedPage = runCatching {
-            studyCompanionStore?.readingProgressListFlow?.first()
-                ?.firstOrNull { it.materialId == materialId }?.currentPage ?: 0
-        }.getOrDefault(0)
+        // Strictly Student-only auto-resume (isolated per student UID).
+        // Staff and Super Admin ALWAYS open at Page 1 (index 0) and never read or sync progress.
+        val savedPage = if (activeStudentUid != null) {
+            val localEntry = runCatching {
+                studyCompanionStore?.readingProgressListFlow(activeStudentUid)?.first()
+                    ?.firstOrNull { it.materialId == materialId }
+            }.getOrNull()
+            val remoteEntry = runCatching {
+                readingProgressRepository?.getStudentReadingProgress(activeStudentUid, materialId)?.getOrNull()
+            }.getOrNull()
+            val bestEntry = when {
+                remoteEntry != null && localEntry != null ->
+                    if (remoteEntry.updatedAtMs >= localEntry.updatedAtMs) remoteEntry else localEntry
+                remoteEntry != null -> remoteEntry
+                else -> localEntry
+            }
+            bestEntry?.currentPage ?: 0
+        } else {
+            0
+        }
         currentPageIndex = savedPage.coerceAtLeast(0)
 
-        // Offline-first: check strictly app-private offline vault before hitting network
-        val offlineFile = studyCompanionStore?.getOfflineFile(materialId)
-        val offlineMeta = runCatching {
-            studyCompanionStore?.offlineEntriesFlow?.first()?.firstOrNull { it.materialId == materialId }
-        }.getOrNull()
+        // Offline-first strictly for the active Student's own private offline vault
+        val offlineFile = activeStudentUid?.let { uid -> studyCompanionStore?.getOfflineFile(uid, materialId) }
+        val offlineMeta = if (activeStudentUid != null) {
+            runCatching {
+                studyCompanionStore?.offlineEntriesFlow(activeStudentUid)?.first()
+                    ?.firstOrNull { it.materialId == materialId }
+            }.getOrNull()
+        } else {
+            null
+        }
 
         val sourceFile: File?
         val format: DocumentFormat
@@ -298,34 +330,58 @@ fun SecurePdfViewerScreen(
         if (currentPageIndex >= total) {
             currentPageIndex = 0
         }
-        if (parsedState !is DocumentLoadState.Error && parsedState !is DocumentLoadState.Loading) {
-            studyCompanionStore?.recordDocumentOpened()
+        if (activeStudentUid != null && parsedState !is DocumentLoadState.Error && parsedState !is DocumentLoadState.Loading) {
+            studyCompanionStore?.recordDocumentOpened(activeStudentUid)
             onDocumentOpened?.invoke(documentTitle)
+            val safePage = currentPageIndex.coerceIn(0, (total - 1).coerceAtLeast(0))
             studyCompanionStore?.saveReadingProgress(
+                userId = activeStudentUid,
                 materialId = materialId,
                 title = documentTitle,
                 fileName = activeResolvedFileName,
                 mimeType = activeResolvedMimeType,
-                currentPage = currentPageIndex,
+                currentPage = safePage,
+                totalPages = total,
+            )
+            readingProgressRepository?.saveStudentReadingProgress(
+                userId = activeStudentUid,
+                materialId = materialId,
+                title = documentTitle,
+                fileName = activeResolvedFileName,
+                mimeType = activeResolvedMimeType,
+                currentPage = safePage,
                 totalPages = total,
             )
         }
     }
 
-    // Persist reading progress whenever page/slide changes
-    LaunchedEffect(loadState, currentPageIndex) {
+    // Persist & cloud-sync reading progress strictly for Students whenever page/slide changes
+    LaunchedEffect(loadState, currentPageIndex, activeStudentUid) {
+        val studentUid = activeStudentUid ?: return@LaunchedEffect
         val total = when (val s = loadState) {
             is DocumentLoadState.PdfReady -> s.pageCount
             is DocumentLoadState.PowerPointReady -> s.presentation.slides.size
             else -> 0
         }
         if (total > 0) {
+            val safePage = currentPageIndex.coerceIn(0, total - 1)
             studyCompanionStore?.saveReadingProgress(
+                userId = studentUid,
                 materialId = materialId,
                 title = documentTitle,
                 fileName = activeResolvedFileName,
                 mimeType = activeResolvedMimeType,
-                currentPage = currentPageIndex.coerceIn(0, total - 1),
+                currentPage = safePage,
+                totalPages = total,
+            )
+            kotlinx.coroutines.delay(250L)
+            readingProgressRepository?.saveStudentReadingProgress(
+                userId = studentUid,
+                materialId = materialId,
+                title = documentTitle,
+                fileName = activeResolvedFileName,
+                mimeType = activeResolvedMimeType,
+                currentPage = safePage,
                 totalPages = total,
             )
         }
@@ -486,8 +542,8 @@ fun SecurePdfViewerScreen(
                     ) {
                         Icon(Icons.Filled.Contrast, contentDescription = "Switch reader theme (${activeReaderTheme.label})")
                     }
-                    // In-App Personal Study Notes
-                    if (studyCompanionStore != null && isDocumentLoaded) {
+                    // In-App Personal Study Notes (Strictly Student-only & per-student isolated)
+                    if (activeStudentUid != null && studyCompanionStore != null && isDocumentLoaded) {
                         IconButton(
                             onClick = { showNotesDialog = true },
                             modifier = Modifier.testTag("reader_notes_button"),
@@ -499,18 +555,19 @@ fun SecurePdfViewerScreen(
                             )
                         }
                     }
-                    // Strictly App-Private Offline Reading Locker Toggle (NO export / NO share)
-                    if (studyCompanionStore != null && isDocumentLoaded) {
+                    // Strictly App-Private Offline Reading Locker Toggle (Student-only, per-student isolated)
+                    if (activeStudentUid != null && studyCompanionStore != null && isDocumentLoaded) {
                         IconButton(
                             onClick = {
                                 scope.launch {
                                     if (isSavedOffline) {
-                                        studyCompanionStore.removeFromOfflineLocker(materialId)
+                                        studyCompanionStore.removeFromOfflineLocker(activeStudentUid, materialId)
                                         snackbarHostState.showSnackbar("Removed from in-app Offline Locker")
                                     } else {
                                         val src = activeFileRef
                                         if (src != null) {
                                             studyCompanionStore.saveToOfflineLocker(
+                                                userId = activeStudentUid,
                                                 materialId = materialId,
                                                 title = documentTitle,
                                                 fileName = activeResolvedFileName,
@@ -842,7 +899,7 @@ fun SecurePdfViewerScreen(
         }
     }
 
-    if (showNotesDialog && studyCompanionStore != null) {
+    if (showNotesDialog && activeStudentUid != null && studyCompanionStore != null) {
         var noteDraft by remember(materialId, existingNote?.noteText) {
             mutableStateOf(existingNote?.noteText.orEmpty())
         }
@@ -876,6 +933,7 @@ fun SecurePdfViewerScreen(
                     onClick = {
                         scope.launch {
                             studyCompanionStore.saveDocumentNote(
+                                userId = activeStudentUid,
                                 materialId = materialId,
                                 materialTitle = documentTitle,
                                 pageLabel = currentPageLabel,
@@ -895,7 +953,7 @@ fun SecurePdfViewerScreen(
                         TextButton(
                             onClick = {
                                 scope.launch {
-                                    studyCompanionStore.deleteDocumentNote(materialId)
+                                    studyCompanionStore.deleteDocumentNote(activeStudentUid, materialId)
                                     showNotesDialog = false
                                     snackbarHostState.showSnackbar("Study note deleted")
                                 }

@@ -94,6 +94,7 @@ import com.diplomastudyhub.core.ui.PortalQuickMenuSheet
 import com.diplomastudyhub.core.ui.ReferFriendsDialog
 import com.diplomastudyhub.data.local.StudyCompanionStore
 import com.diplomastudyhub.data.local.StudyInsights
+import com.diplomastudyhub.data.repository.ReadingProgressRepository
 import com.diplomastudyhub.security.RoleGuard
 import com.diplomastudyhub.updater.GitHubReleaseInfo
 import com.example.BuildConfig
@@ -128,6 +129,7 @@ fun StudentShell(
     onOpenAdminPortal: () -> Unit,
     onSignOut: () -> Unit,
     studyCompanionStore: StudyCompanionStore? = null,
+    readingProgressRepository: ReadingProgressRepository? = null,
     onOpenDocumentWithMeta: ((materialId: String, title: String, fileName: String, mimeType: String) -> Unit)? = null,
     githubRepoSlug: String = BuildConfig.GITHUB_RELEASES_REPO,
     newlyUpdatedMaterials: List<StudyMaterial> = emptyList(),
@@ -188,18 +190,65 @@ fun StudentShell(
     val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
 
-    val offlineEntries by (studyCompanionStore?.offlineEntriesFlow
-        ?: kotlinx.coroutines.flow.flowOf(emptyList()))
-        .collectAsStateWithLifecycle(initialValue = emptyList())
-    val readingProgressList by (studyCompanionStore?.readingProgressListFlow
-        ?: kotlinx.coroutines.flow.flowOf(emptyList()))
-        .collectAsStateWithLifecycle(initialValue = emptyList())
-    val documentNotes by (studyCompanionStore?.documentNotesFlow
-        ?: kotlinx.coroutines.flow.flowOf(emptyList()))
-        .collectAsStateWithLifecycle(initialValue = emptyList())
-    val studyInsights by (studyCompanionStore?.studyInsightsFlow
-        ?: kotlinx.coroutines.flow.flowOf(StudyInsights()))
-        .collectAsStateWithLifecycle(initialValue = StudyInsights())
+    val studentUid = user.uid.takeIf { user.parsedRole == com.diplomastudyhub.core.model.UserRole.STUDENT && it.isNotBlank() }
+
+    val offlineEntries by remember(studentUid, studyCompanionStore) {
+        if (studentUid != null && studyCompanionStore != null) {
+            studyCompanionStore.offlineEntriesFlow(studentUid)
+        } else {
+            kotlinx.coroutines.flow.flowOf(emptyList())
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val localReadingProgress by remember(studentUid, studyCompanionStore) {
+        if (studentUid != null && studyCompanionStore != null) {
+            studyCompanionStore.readingProgressListFlow(studentUid)
+        } else {
+            kotlinx.coroutines.flow.flowOf(emptyList())
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val cloudReadingProgress by remember(studentUid, readingProgressRepository) {
+        if (studentUid != null && readingProgressRepository != null) {
+            readingProgressRepository.observeStudentReadingProgress(studentUid)
+        } else {
+            kotlinx.coroutines.flow.flowOf(emptyList())
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    LaunchedEffect(studentUid, cloudReadingProgress) {
+        if (studentUid != null && cloudReadingProgress.isNotEmpty()) {
+            studyCompanionStore?.mergeSyncedReadingProgress(studentUid, cloudReadingProgress)
+        }
+    }
+
+    val readingProgressList = remember(localReadingProgress, cloudReadingProgress) {
+        val merged = LinkedHashMap<String, com.diplomastudyhub.data.local.ReadingProgressEntry>()
+        localReadingProgress.forEach { entry -> merged[entry.materialId] = entry }
+        cloudReadingProgress.forEach { remote ->
+            val existing = merged[remote.materialId]
+            if (existing == null || remote.updatedAtMs >= existing.updatedAtMs) {
+                merged[remote.materialId] = remote
+            }
+        }
+        merged.values.sortedByDescending { it.updatedAtMs }
+    }
+
+    val documentNotes by remember(studentUid, studyCompanionStore) {
+        if (studentUid != null && studyCompanionStore != null) {
+            studyCompanionStore.documentNotesFlow(studentUid)
+        } else {
+            kotlinx.coroutines.flow.flowOf(emptyList())
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val studyInsights by remember(studentUid, studyCompanionStore) {
+        if (studentUid != null && studyCompanionStore != null) {
+            studyCompanionStore.studyInsightsFlow(studentUid)
+        } else {
+            kotlinx.coroutines.flow.flowOf(StudyInsights())
+        }
+    }.collectAsStateWithLifecycle(initialValue = StudyInsights())
 
     val visibleBranches = remember(user, branches) {
         RoleGuard.allowedBranchesForStudent(user, branches)
@@ -330,7 +379,9 @@ fun StudentShell(
                             },
                             onFocusSessionCompleted = { minutes ->
                                 scope.launch {
-                                    studyCompanionStore?.recordFocusSession(minutes)
+                                    studentUid?.let { uid ->
+                                        studyCompanionStore?.recordFocusSession(uid, minutes)
+                                    }
                                     snackbarHostState.showSnackbar("Focus session complete (+${minutes}m)!")
                                 }
                             },
@@ -428,13 +479,17 @@ fun StudentShell(
                             },
                             onRemoveOfflineEntry = { materialId ->
                                 scope.launch {
-                                    studyCompanionStore?.removeFromOfflineLocker(materialId)
+                                    studentUid?.let { uid ->
+                                        studyCompanionStore?.removeFromOfflineLocker(uid, materialId)
+                                    }
                                     snackbarHostState.showSnackbar("Removed from Offline Locker")
                                 }
                             },
                             onDeleteDocumentNote = { materialId ->
                                 scope.launch {
-                                    studyCompanionStore?.deleteDocumentNote(materialId)
+                                    studentUid?.let { uid ->
+                                        studyCompanionStore?.deleteDocumentNote(uid, materialId)
+                                    }
                                     snackbarHostState.showSnackbar("Study note deleted")
                                 }
                             },

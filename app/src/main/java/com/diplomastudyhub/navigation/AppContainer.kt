@@ -8,6 +8,7 @@ import com.diplomastudyhub.data.remote.BackendNetworkClient
 import com.diplomastudyhub.data.repository.AcademicCatalogRepository
 import com.diplomastudyhub.data.repository.BookmarkRepository
 import com.diplomastudyhub.data.repository.MaterialRepository
+import com.diplomastudyhub.data.repository.ReadingProgressRepository
 import com.diplomastudyhub.data.repository.StaffAdminRepository
 import com.diplomastudyhub.data.repository.UserRepository
 import com.diplomastudyhub.updater.GitHubReleaseUpdater
@@ -49,5 +50,6 @@ class AppContainer(context: Context) {
         db = firestore,
         cachedBookmarkDao = roomDatabase.cachedBookmarkDao(),
     )
+    val readingProgressRepository: ReadingProgressRepository = ReadingProgressRepository(firestore)
     val staffAdminRepository: StaffAdminRepository = StaffAdminRepository(firestore)
 }

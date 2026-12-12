@@ -1392,6 +1392,164 @@ test("Existing Student can claim a newly approved Student branch invite or Staff
   );
 });
 
+test("Reading Progress Sync: Strictly Student-only & per-user isolated (Staff/Admin & cross-user denied)", async () => {
+  const matCseId = "mat_cse_pub_1";
+  const matMechId = "mat_mech_pub_2";
+  const matPendingId = "mat_cse_pending_3";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STUDENT_A_UID).set({
+      ...validUserPayload(STUDENT_A_UID, "studenta@gmail.com", "STUDENT", true),
+      allowedBranchIds: ["cse"],
+      canAccessAllBranches: false,
+    });
+    await db.collection("users").doc(STUDENT_B_UID).set({
+      ...validUserPayload(STUDENT_B_UID, "studentb@gmail.com", "STUDENT", true),
+      allowedBranchIds: ["cse"],
+      canAccessAllBranches: false,
+    });
+    await db.collection("users").doc(STAFF_UID).set(
+      validUserPayload(STAFF_UID, "staff@gmail.com", "STAFF", true)
+    );
+    await db.collection("users").doc(ADMIN_UID).set(
+      validUserPayload(ADMIN_UID, ADMIN_EMAIL, "SUPER_ADMIN", true)
+    );
+    await db.collection("materials").doc(matCseId).set(
+      validMaterialPayload(STAFF_UID, "PUBLISHED", "cse")
+    );
+    await db.collection("materials").doc(matMechId).set(
+      validMaterialPayload(STAFF_UID, "PUBLISHED", "mech")
+    );
+    await db.collection("materials").doc(matPendingId).set(
+      validMaterialPayload(STAFF_UID, "PENDING", "cse")
+    );
+  });
+
+  const studentADb = testEnv
+    .authenticatedContext(STUDENT_A_UID, { email: "studenta@gmail.com", email_verified: true })
+    .firestore();
+  const studentBDb = testEnv
+    .authenticatedContext(STUDENT_B_UID, { email: "studentb@gmail.com", email_verified: true })
+    .firestore();
+  const staffDb = testEnv
+    .authenticatedContext(STAFF_UID, { email: "staff@gmail.com", email_verified: true })
+    .firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const validProgress = {
+    materialId: matCseId,
+    title: "Data Structures Unit 1 Notes",
+    fileName: "ds_unit1.pdf",
+    mimeType: "application/pdf",
+    currentPage: 4,
+    totalPages: 20,
+    updatedAt: pastDate(1000),
+  };
+
+  // Student A can save, get, list, update, and delete own reading progress on allowed PUBLISHED doc
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).set(validProgress)
+  );
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).get()
+  );
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").get()
+  );
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).set({
+      ...validProgress,
+      currentPage: 8,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Student B CANNOT read, list, write, or delete Student A's reading progress (no user-to-user sync)
+  await assertFails(
+    studentBDb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).get()
+  );
+  await assertFails(
+    studentBDb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").get()
+  );
+  await assertFails(
+    studentBDb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).set(validProgress)
+  );
+  await assertFails(
+    studentBDb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).delete()
+  );
+
+  // Staff CANNOT save, read, or list reading progress (not even on own UID or any Student's UID)
+  await assertFails(
+    staffDb.collection("users").doc(STAFF_UID).collection("readingProgress").doc(matCseId).set(validProgress)
+  );
+  await assertFails(
+    staffDb.collection("users").doc(STAFF_UID).collection("readingProgress").get()
+  );
+  await assertFails(
+    staffDb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).get()
+  );
+  await assertFails(
+    staffDb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).set(validProgress)
+  );
+
+  // Super Admin CANNOT save/sync reading progress (strictly Student-only feature)
+  await assertFails(
+    adminDb.collection("users").doc(ADMIN_UID).collection("readingProgress").doc(matCseId).set(validProgress)
+  );
+  await assertFails(
+    adminDb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).set(validProgress)
+  );
+
+  // Unauthenticated CANNOT read or write reading progress
+  await assertFails(
+    unauthDb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).set(validProgress)
+  );
+
+  // Student A CANNOT save reading progress on restricted branch or PENDING doc or with invalid bounds/future timestamp
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matMechId).set({
+      ...validProgress,
+      materialId: matMechId,
+    })
+  );
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matPendingId).set({
+      ...validProgress,
+      materialId: matPendingId,
+    })
+  );
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).set({
+      ...validProgress,
+      currentPage: 20, // must be < totalPages (20)
+    })
+  );
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).set({
+      ...validProgress,
+      updatedAt: new Date(Date.now() + 60000), // future timestamp rejected
+    })
+  );
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).set({
+      ...validProgress,
+      id: matCseId, // extra @DocumentId field rejected
+    })
+  );
+
+  // Student A can delete own reading progress
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("readingProgress").doc(matCseId).delete()
+  );
+});
+
 
 
 

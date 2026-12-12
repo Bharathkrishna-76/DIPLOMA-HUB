@@ -595,6 +595,7 @@ private fun AuthenticatedWorkspace(
 
     when (activePortal) {
         ActivePortal.PDF_VIEWER -> {
+            val isStudentReader = profile.parsedRole == UserRole.STUDENT
             SecurePdfViewerScreen(
                 materialId = activePdfId,
                 documentTitle = activePdfTitle,
@@ -603,11 +604,13 @@ private fun AuthenticatedWorkspace(
                 fileNameHint = activeDocumentFileName,
                 mimeTypeHint = activeDocumentMimeType,
                 studyCompanionStore = container.studyCompanionStore,
+                studentUserId = if (isStudentReader) authoritativeUid else null,
+                readingProgressRepository = if (isStudentReader) container.readingProgressRepository else null,
                 subjectName = activeDocumentSubject,
                 branchName = activeDocumentBranch,
                 semester = activeDocumentSemester,
                 category = activeDocumentCategory,
-                onDocumentOpened = if (profile.parsedRole == UserRole.STUDENT) {
+                onDocumentOpened = if (isStudentReader) {
                     { openedTitle ->
                         scope.launch {
                             container.userRepository.recordUserActivity(
@@ -618,7 +621,7 @@ private fun AuthenticatedWorkspace(
                         }
                     }
                 } else null,
-                onReadingMinuteElapsed = if (profile.parsedRole == UserRole.STUDENT) {
+                onReadingMinuteElapsed = if (isStudentReader) {
                     { minutes ->
                         scope.launch {
                             container.userRepository.recordUserActivity(
@@ -750,6 +753,7 @@ private fun AuthenticatedWorkspace(
                 user = profile,
                 viewModel = studentViewModel,
                 studyCompanionStore = container.studyCompanionStore,
+                readingProgressRepository = container.readingProgressRepository,
                 themePreference = themePreference,
                 accentPalette = accentPalette,
                 availableUpdateRelease = availableUpdateRelease,

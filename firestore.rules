@@ -95,6 +95,13 @@ service cloud.firestore {
              isActiveStaffData(userDoc(request.auth.uid));
     }
 
+    function isActiveStudent() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             userDoc(request.auth.uid).get('role', '') == 'STUDENT' &&
+             userDoc(request.auth.uid).get('active', false) == true;
+    }
+
     function canUserAccessBranchData(u, branchId) {
       return u.get('active', false) == true && (
         u.get('role', '') == 'STAFF' ||
@@ -512,6 +519,24 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function isValidReadingProgress(data) {
+      return data.keys().hasAll([
+               'materialId', 'title', 'fileName', 'mimeType',
+               'currentPage', 'totalPages', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'materialId', 'title', 'fileName', 'mimeType',
+               'currentPage', 'totalPages', 'updatedAt'
+             ]) &&
+             isValidId(data.materialId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.fileName is string && data.fileName.size() <= 255 &&
+             data.mimeType is string && data.mimeType.size() <= 128 &&
+             data.currentPage is int && data.currentPage >= 0 && data.currentPage < data.totalPages &&
+             data.totalPages is int && data.totalPages >= 1 && data.totalPages <= 50000 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidNotification(data) {
       return data.keys().hasAll([
                'title', 'body', 'type', 'targetRole', 'targetBranchId',
@@ -704,6 +729,28 @@ service cloud.firestore {
                        isValidUser(incoming());
 
       allow delete: if isSuperAdmin() && isValidId(userId);
+
+      // 1b. Student-Only Reading Progress Sync ("Continue Reading")
+      // Strictly isolated per student UID — NEVER shared user-to-user; Staff & Super Admin cannot read/write/sync.
+      match /readingProgress/{materialId} {
+        allow get: if isSignedIn() && isAppOperationalOrAdmin() &&
+                      isValidId(userId) && isValidId(materialId) &&
+                      request.auth.uid == userId && isActiveStudent();
+        allow list: if isSignedIn() && isAppOperationalOrAdmin() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId && isActiveStudent();
+        allow create, update: if isSignedIn() && isAppOperationalOrAdmin() &&
+                                 isValidId(userId) && isValidId(materialId) &&
+                                 request.auth.uid == userId && isActiveStudent() &&
+                                 isValidReadingProgress(incoming()) &&
+                                 incoming().materialId == materialId &&
+                                 exists(/databases/$(database)/documents/materials/$(materialId)) &&
+                                 get(/databases/$(database)/documents/materials/$(materialId)).data.status == 'PUBLISHED' &&
+                                 canUserAccessBranch(get(/databases/$(database)/documents/materials/$(materialId)).data.branchId);
+        allow delete: if isSignedIn() && isAppOperationalOrAdmin() &&
+                         isValidId(userId) && isValidId(materialId) &&
+                         request.auth.uid == userId && isActiveStudent();
+      }
     }
 
     // 2. Super Admin Registry

@@ -7,9 +7,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.diplomastudyhub.core.model.DocumentFormat
-import com.diplomastudyhub.core.model.StudyMaterial
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -81,50 +81,87 @@ data class StudyInsights(
 )
 
 /**
- * Strictly app-private study companion store (DataStore + internal filesDir/secure_offline_vault/).
- * Never writes to Downloads or external storage, and never exposes shareable URIs.
+ * Strictly app-private, per-student-UID study companion store
+ * (DataStore + internal filesDir/secure_offline_vault/<uid>/).
+ *
+ * Security & isolation guarantees:
+ * - Every reading progress list, personal note, study streak, and offline vault entry
+ *   is strictly partitioned by `userId` (`v2_<uid>` keys), so reading state can NEVER
+ *   leak between users or from Staff/Super Admin into a Student account on the same device.
+ * - Legacy unscoped v1 keys are intentionally never read so prior Staff/shared reads
+ *   cannot bleed into any Student session.
+ * - Never writes to Downloads or external storage, and never exposes shareable URIs.
  */
 class StudyCompanionStore(private val context: Context) {
 
-    private val offlineVaultKey = stringPreferencesKey("offline_vault_entries_v1")
-    private val readingProgressKey = stringPreferencesKey("reading_progress_v1")
-    private val documentNotesKey = stringPreferencesKey("document_notes_v1")
     private val readerThemeKey = stringPreferencesKey("reader_theme_mode_v1")
-    private val studyInsightsKey = stringPreferencesKey("study_insights_v1")
 
-    private val vaultDir: File
-        get() = File(context.filesDir, "secure_offline_vault").apply {
+    private fun safeUserScope(userId: String): String =
+        userId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(96)
+
+    private fun offlineVaultKey(userId: String) =
+        stringPreferencesKey("offline_vault_entries_v2_${safeUserScope(userId)}")
+
+    private fun readingProgressKey(userId: String) =
+        stringPreferencesKey("reading_progress_v2_${safeUserScope(userId)}")
+
+    private fun documentNotesKey(userId: String) =
+        stringPreferencesKey("document_notes_v2_${safeUserScope(userId)}")
+
+    private fun studyInsightsKey(userId: String) =
+        stringPreferencesKey("study_insights_v2_${safeUserScope(userId)}")
+
+    private fun vaultDirForUser(userId: String): File {
+        val scope = safeUserScope(userId).ifBlank { "unassigned" }
+        return File(File(context.filesDir, "secure_offline_vault"), scope).apply {
             if (!exists()) mkdirs()
         }
+    }
 
-    private fun vaultFileFor(materialId: String): File {
+    private fun vaultFileFor(userId: String, materialId: String): File {
         val safeId = materialId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(80).ifBlank { "doc" }
-        return File(vaultDir, "$safeId.vault")
+        return File(vaultDirForUser(userId), "$safeId.vault")
     }
 
     val readerThemeFlow: Flow<ReaderThemeMode> = context.studyCompanionDataStore.data.map { prefs ->
         ReaderThemeMode.fromRaw(prefs[readerThemeKey])
     }
 
-    val offlineEntriesFlow: Flow<List<OfflineVaultEntry>> = context.studyCompanionDataStore.data.map { prefs ->
-        parseOfflineEntries(prefs[offlineVaultKey])
-            .filter { entry ->
-                val f = vaultFileFor(entry.materialId)
-                f.exists() && f.length() > 0L
-            }
-            .sortedByDescending { it.savedAtMs }
+    fun offlineEntriesFlow(userId: String): Flow<List<OfflineVaultEntry>> {
+        if (userId.isBlank()) return flowOf(emptyList())
+        val key = offlineVaultKey(userId)
+        return context.studyCompanionDataStore.data.map { prefs ->
+            parseOfflineEntries(prefs[key])
+                .filter { entry ->
+                    val f = vaultFileFor(userId, entry.materialId)
+                    f.exists() && f.length() > 0L
+                }
+                .sortedByDescending { it.savedAtMs }
+        }
     }
 
-    val readingProgressListFlow: Flow<List<ReadingProgressEntry>> = context.studyCompanionDataStore.data.map { prefs ->
-        parseReadingProgress(prefs[readingProgressKey]).sortedByDescending { it.updatedAtMs }
+    fun readingProgressListFlow(userId: String): Flow<List<ReadingProgressEntry>> {
+        if (userId.isBlank()) return flowOf(emptyList())
+        val key = readingProgressKey(userId)
+        return context.studyCompanionDataStore.data.map { prefs ->
+            parseReadingProgress(prefs[key]).sortedByDescending { it.updatedAtMs }
+        }
     }
 
-    val documentNotesFlow: Flow<List<DocumentNoteEntry>> = context.studyCompanionDataStore.data.map { prefs ->
-        parseDocumentNotes(prefs[documentNotesKey]).sortedByDescending { it.updatedAtMs }
+    fun documentNotesFlow(userId: String): Flow<List<DocumentNoteEntry>> {
+        if (userId.isBlank()) return flowOf(emptyList())
+        val key = documentNotesKey(userId)
+        return context.studyCompanionDataStore.data.map { prefs ->
+            parseDocumentNotes(prefs[key]).sortedByDescending { it.updatedAtMs }
+        }
     }
 
-    val studyInsightsFlow: Flow<StudyInsights> = context.studyCompanionDataStore.data.map { prefs ->
-        parseInsights(prefs[studyInsightsKey])
+    fun studyInsightsFlow(userId: String): Flow<StudyInsights> {
+        if (userId.isBlank()) return flowOf(StudyInsights())
+        val key = studyInsightsKey(userId)
+        return context.studyCompanionDataStore.data.map { prefs ->
+            parseInsights(prefs[key])
+        }
     }
 
     suspend fun setReaderTheme(mode: ReaderThemeMode) {
@@ -134,10 +171,11 @@ class StudyCompanionStore(private val context: Context) {
     }
 
     /**
-     * Copies an already-streamed document into app-private storage (filesDir/secure_offline_vault/).
-     * Invisible to system Downloads, file managers, and third-party apps; readable ONLY inside the app.
+     * Copies an already-streamed document into app-private, per-user storage
+     * (`filesDir/secure_offline_vault/<uid>/`). Invisible to Downloads/other apps.
      */
     suspend fun saveToOfflineLocker(
+        userId: String,
         materialId: String,
         title: String,
         fileName: String,
@@ -149,11 +187,13 @@ class StudyCompanionStore(private val context: Context) {
         category: String = "",
     ): Result<OfflineVaultEntry> = withContext(Dispatchers.IO) {
         runCatching {
+            require(userId.isNotBlank()) { "Student session required." }
             require(sourceFile.exists() && sourceFile.length() > 0L) {
                 "Document is not loaded yet."
             }
-            val dest = vaultFileFor(materialId)
-            val tmp = File(vaultDir, "${dest.name}.tmp")
+            val userVaultDir = vaultDirForUser(userId)
+            val dest = vaultFileFor(userId, materialId)
+            val tmp = File(userVaultDir, "${dest.name}.tmp")
             sourceFile.inputStream().use { input ->
                 tmp.outputStream().use { output ->
                     input.copyTo(output)
@@ -176,42 +216,51 @@ class StudyCompanionStore(private val context: Context) {
                 fileSizeBytes = dest.length(),
                 savedAtMs = System.currentTimeMillis(),
             )
+            val key = offlineVaultKey(userId)
             context.studyCompanionDataStore.edit { prefs ->
-                val current = parseOfflineEntries(prefs[offlineVaultKey])
+                val current = parseOfflineEntries(prefs[key])
                     .filterNot { it.materialId == materialId }
                     .toMutableList()
                 current.add(0, entry)
-                prefs[offlineVaultKey] = serializeOfflineEntries(current.take(60))
+                prefs[key] = serializeOfflineEntries(current.take(60))
             }
             entry
         }
     }
 
-    fun getOfflineFile(materialId: String): File? {
-        val f = vaultFileFor(materialId)
+    fun getOfflineFile(userId: String, materialId: String): File? {
+        if (userId.isBlank() || materialId.isBlank()) return null
+        val f = vaultFileFor(userId, materialId)
         return if (f.exists() && f.length() > 0L) f else null
     }
 
-    suspend fun removeFromOfflineLocker(materialId: String) = withContext(Dispatchers.IO) {
-        runCatching { vaultFileFor(materialId).delete() }
+    suspend fun removeFromOfflineLocker(userId: String, materialId: String) = withContext(Dispatchers.IO) {
+        if (userId.isBlank() || materialId.isBlank()) return@withContext
+        runCatching { vaultFileFor(userId, materialId).delete() }
+        val key = offlineVaultKey(userId)
         context.studyCompanionDataStore.edit { prefs ->
-            val updated = parseOfflineEntries(prefs[offlineVaultKey])
+            val updated = parseOfflineEntries(prefs[key])
                 .filterNot { it.materialId == materialId }
-            prefs[offlineVaultKey] = serializeOfflineEntries(updated)
+            prefs[key] = serializeOfflineEntries(updated)
         }
     }
 
     suspend fun saveReadingProgress(
+        userId: String,
         materialId: String,
         title: String,
         fileName: String,
         mimeType: String,
         currentPage: Int,
         totalPages: Int,
+        updatedAtMs: Long = System.currentTimeMillis(),
     ) {
-        if (materialId.isBlank()) return
+        if (userId.isBlank() || materialId.isBlank()) return
+        val safeTotal = totalPages.coerceAtLeast(1)
+        val safePage = currentPage.coerceIn(0, safeTotal - 1)
+        val key = readingProgressKey(userId)
         context.studyCompanionDataStore.edit { prefs ->
-            val current = parseReadingProgress(prefs[readingProgressKey])
+            val current = parseReadingProgress(prefs[key])
                 .filterNot { it.materialId == materialId }
                 .toMutableList()
             current.add(
@@ -221,25 +270,53 @@ class StudyCompanionStore(private val context: Context) {
                     title = title.ifBlank { "Document" },
                     fileName = fileName,
                     mimeType = mimeType,
-                    currentPage = currentPage.coerceAtLeast(0),
-                    totalPages = totalPages.coerceAtLeast(1),
-                    updatedAtMs = System.currentTimeMillis(),
+                    currentPage = safePage,
+                    totalPages = safeTotal,
+                    updatedAtMs = updatedAtMs,
                 )
             )
-            prefs[readingProgressKey] = serializeReadingProgress(current.take(25))
+            prefs[key] = serializeReadingProgress(current.take(25))
+        }
+    }
+
+    /**
+     * Merges synced Firestore reading progress entries into the student's local cache,
+     * keeping whichever copy has the newer timestamp per materialId.
+     */
+    suspend fun mergeSyncedReadingProgress(
+        userId: String,
+        syncedEntries: List<ReadingProgressEntry>,
+    ) {
+        if (userId.isBlank() || syncedEntries.isEmpty()) return
+        val key = readingProgressKey(userId)
+        context.studyCompanionDataStore.edit { prefs ->
+            val merged = LinkedHashMap<String, ReadingProgressEntry>()
+            parseReadingProgress(prefs[key]).forEach { local ->
+                merged[local.materialId] = local
+            }
+            syncedEntries.forEach { remote ->
+                val existing = merged[remote.materialId]
+                if (existing == null || remote.updatedAtMs >= existing.updatedAtMs) {
+                    merged[remote.materialId] = remote
+                }
+            }
+            val ordered = merged.values.sortedByDescending { it.updatedAtMs }.take(25)
+            prefs[key] = serializeReadingProgress(ordered)
         }
     }
 
     suspend fun saveDocumentNote(
+        userId: String,
         materialId: String,
         materialTitle: String,
         pageLabel: String,
         noteText: String,
     ) {
-        if (materialId.isBlank()) return
+        if (userId.isBlank() || materialId.isBlank()) return
         val clean = noteText.trim()
+        val key = documentNotesKey(userId)
         context.studyCompanionDataStore.edit { prefs ->
-            val current = parseDocumentNotes(prefs[documentNotesKey])
+            val current = parseDocumentNotes(prefs[key])
                 .filterNot { it.materialId == materialId }
                 .toMutableList()
             if (clean.isNotBlank()) {
@@ -254,23 +331,27 @@ class StudyCompanionStore(private val context: Context) {
                     )
                 )
             }
-            prefs[documentNotesKey] = serializeDocumentNotes(current.take(100))
+            prefs[key] = serializeDocumentNotes(current.take(100))
         }
     }
 
-    suspend fun deleteDocumentNote(materialId: String) {
+    suspend fun deleteDocumentNote(userId: String, materialId: String) {
+        if (userId.isBlank() || materialId.isBlank()) return
+        val key = documentNotesKey(userId)
         context.studyCompanionDataStore.edit { prefs ->
-            val updated = parseDocumentNotes(prefs[documentNotesKey])
+            val updated = parseDocumentNotes(prefs[key])
                 .filterNot { it.materialId == materialId }
-            prefs[documentNotesKey] = serializeDocumentNotes(updated)
+            prefs[key] = serializeDocumentNotes(updated)
         }
     }
 
-    suspend fun recordDocumentOpened() {
+    suspend fun recordDocumentOpened(userId: String) {
+        if (userId.isBlank()) return
         val today = todayIso()
         val yesterday = yesterdayIso()
+        val key = studyInsightsKey(userId)
         context.studyCompanionDataStore.edit { prefs ->
-            val cur = parseInsights(prefs[studyInsightsKey])
+            val cur = parseInsights(prefs[key])
             val nextStreak = when (cur.lastStudyDateIso) {
                 today -> cur.currentStreakDays.coerceAtLeast(1)
                 yesterday -> cur.currentStreakDays + 1
@@ -281,16 +362,18 @@ class StudyCompanionStore(private val context: Context) {
                 lastStudyDateIso = today,
                 totalDocsRead = cur.totalDocsRead + 1,
             )
-            prefs[studyInsightsKey] = serializeInsights(updated)
+            prefs[key] = serializeInsights(updated)
         }
     }
 
-    suspend fun recordFocusSession(minutes: Int) {
+    suspend fun recordFocusSession(userId: String, minutes: Int) {
+        if (userId.isBlank()) return
         val safeMinutes = minutes.coerceIn(1, 180)
         val today = todayIso()
         val yesterday = yesterdayIso()
+        val key = studyInsightsKey(userId)
         context.studyCompanionDataStore.edit { prefs ->
-            val cur = parseInsights(prefs[studyInsightsKey])
+            val cur = parseInsights(prefs[key])
             val nextStreak = when (cur.lastStudyDateIso) {
                 today -> cur.currentStreakDays.coerceAtLeast(1)
                 yesterday -> cur.currentStreakDays + 1
@@ -302,7 +385,7 @@ class StudyCompanionStore(private val context: Context) {
                 focusSessionsCompleted = cur.focusSessionsCompleted + 1,
                 totalFocusMinutes = cur.totalFocusMinutes + safeMinutes,
             )
-            prefs[studyInsightsKey] = serializeInsights(updated)
+            prefs[key] = serializeInsights(updated)
         }
     }
 

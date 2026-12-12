@@ -304,12 +304,31 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "displayName", "branchIds", "gmailVerified", "status", "invitedBy", "claimedByUid", "createdAt", "updatedAt"]
+    },
+    "StudentReadingProgress": {
+      "title": "StudentReadingProgress",
+      "description": "Strictly Student-only per-user synced document reading progress (Continue Reading). Staff and Super Admin cannot read, write, or sync reading progress.",
+      "type": "object",
+      "properties": {
+        "materialId": { "type": "string", "description": "StudyMaterial document ID" },
+        "title": { "type": "string", "description": "Document title (1-200 chars)" },
+        "fileName": { "type": "string", "description": "Original file name (<= 255 chars)" },
+        "mimeType": { "type": "string", "description": "Document MIME type (<= 128 chars)" },
+        "currentPage": { "type": "integer", "description": "Zero-based current page or slide index" },
+        "totalPages": { "type": "integer", "description": "Total pages or slides (>= 1)" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["materialId", "title", "fileName", "mimeType", "currentPage", "totalPages", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "User profiles partitioned by Firebase Auth UID with strict PII isolation"
+    },
+    "/users/{userId}/readingProgress/{materialId}": {
+      "schema": { "$ref": "#/entities/StudentReadingProgress" },
+      "description": "Strictly Student-only per-user synced Continue Reading page progress (never shared user-to-user; Staff & Super Admin excluded)"
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminRegistry" },
