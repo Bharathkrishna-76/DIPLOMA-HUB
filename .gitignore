@@ -23,4 +23,3 @@ serviceAccountKey.json
 backend/node_modules/
 backend/dist/
 backend/.env
-Staff_User_Guide.pdf
