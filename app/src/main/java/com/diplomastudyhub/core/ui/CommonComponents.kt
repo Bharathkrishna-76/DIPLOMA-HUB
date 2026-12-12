@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.diplomastudyhub.core.model.MaterialCategory
 import com.diplomastudyhub.core.model.MaterialStatus
 import com.diplomastudyhub.core.model.StudyMaterial
@@ -344,6 +345,7 @@ fun EmptyStateCard(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    emojiBadge: String? = null,
 ) {
     val gradients = LocalDesignGradients.current
     GlassSurfaceCard(
@@ -358,17 +360,25 @@ fun EmptyStateCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(54.dp)
+                    .size(56.dp)
                     .clip(CircleShape)
                     .background(gradients.primaryButton),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Filled.FolderOpen,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(26.dp),
-                )
+                if (!emojiBadge.isNullOrBlank()) {
+                    Text(
+                        text = emojiBadge,
+                        fontSize = 26.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.FolderOpen,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
             }
             Text(
                 text = title,

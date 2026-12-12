@@ -1748,7 +1748,7 @@ fun AdminSettingsTab(
     onVerifyAdminDrive: (String) -> Unit,
     onTestBackend: (String) -> Unit = {},
     onSwitchToBuiltInCloud: () -> Unit = {},
-    onSave: (Boolean, Boolean, Boolean, Int, Int, String, Boolean, String, String) -> Unit,
+    onSave: (Boolean, Boolean, Boolean, Boolean, Int, Int, String, Boolean, String, String) -> Unit,
     themePreference: ThemePreference = ThemePreference.SYSTEM,
     accentPalette: AccentPalette = AccentPalette.AURORA,
     onThemeChange: (ThemePreference) -> Unit = {},
@@ -1757,6 +1757,7 @@ fun AdminSettingsTab(
 ) {
     var maintenance by remember(config) { mutableStateOf(config.maintenanceMode) }
     var shareInviteEnabled by remember(config) { mutableStateOf(config.shareInviteEnabled) }
+    var webDownloadEnabled by remember(config) { mutableStateOf(config.webDownloadEnabled) }
     var allowNewUserSignup by remember(config) { mutableStateOf(config.allowNewUserSignup) }
     var announcements by remember(config) { mutableStateOf(config.announcementsEnabled) }
     var maxUploadMb by remember(config) { mutableStateOf(config.maxUploadSizeMb.toString()) }
@@ -1830,12 +1831,12 @@ fun AdminSettingsTab(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Share & Invite Option (App + Web)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("Refer Friends Option (In-App)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
                                 text = if (shareInviteEnabled) {
-                                    "Enabled: Staff & Students see Share/Invite options and the download webpage link is active."
+                                    "Enabled: Staff & Students see Refer Friends / Share invite buttons inside the app."
                                 } else {
-                                    "Disabled: Share/Invite options are hidden for Staff & Students and the download webpage link is disabled."
+                                    "Disabled: Refer Friends & Share buttons are hidden inside the app (does not affect the website)."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1846,6 +1847,33 @@ fun AdminSettingsTab(
                             checked = shareInviteEnabled,
                             onCheckedChange = { shareInviteEnabled = it },
                             modifier = Modifier.testTag("admin_settings_share_invite_switch"),
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Web Download Page (Website)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (webDownloadEnabled) {
+                                    "Enabled: Public GitHub Pages website shows the APK download buttons and QR code."
+                                } else {
+                                    "Disabled: Public website APK download buttons & QR code are paused independently of in-app Refer."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = webDownloadEnabled,
+                            onCheckedChange = { webDownloadEnabled = it },
+                            modifier = Modifier.testTag("admin_settings_web_download_switch"),
                         )
                     }
 
@@ -1930,6 +1958,7 @@ fun AdminSettingsTab(
                     onSave(
                         maintenance,
                         shareInviteEnabled,
+                        webDownloadEnabled,
                         allowNewUserSignup,
                         minVersion.toIntOrNull() ?: 1,
                         maxUploadMb.toIntOrNull() ?: 25,

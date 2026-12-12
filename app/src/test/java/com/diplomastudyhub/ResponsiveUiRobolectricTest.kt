@@ -479,7 +479,7 @@ class ResponsiveUiRobolectricTest {
                         onConnectAdminDrive = { _, _ -> },
                         onVerifyAdminDrive = { _ -> },
                         onTestBackend = { _ -> },
-                        onSave = { _, _, _, _, _, _, _, _, _ -> },
+                        onSave = { _, _, _, _, _, _, _, _, _, _ -> },
                     )
                 }
             }
@@ -491,6 +491,10 @@ class ResponsiveUiRobolectricTest {
             .assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("admin_settings_share_invite_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("admin_settings_web_download_switch")
             .performScrollTo()
             .assertIsDisplayed()
 

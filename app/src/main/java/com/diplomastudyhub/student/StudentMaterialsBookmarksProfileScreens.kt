@@ -352,12 +352,20 @@ fun StudentMaterialsScreen(
                         MaterialSortOption.TITLE_AZ -> materialsState.data.sortedBy { it.title.lowercase() }
                     }
                     if (sortedMaterials.isEmpty()) {
+                        val hasFilters = filterState != MaterialFilterState()
                         item {
                             EmptyStateCard(
-                                title = "No Materials Found",
-                                subtitle = "Try clearing active filters.",
-                                actionLabel = "Reset",
-                                onAction = onClearFilters,
+                                title = "Coming Soon ✨",
+                                subtitle = if (filterState.query.isNotBlank()) {
+                                    "No documents match your search yet — new study materials are being uploaded soon! 📚🚀"
+                                } else if (hasFilters) {
+                                    "Study notes & papers for this section will be uploaded shortly. Stay tuned! 🎓🚀"
+                                } else {
+                                    "Study notes, question papers & lab manuals are on the way. Stay tuned! 🎓🚀"
+                                },
+                                actionLabel = if (hasFilters) "Reset Filters" else null,
+                                onAction = if (hasFilters) onClearFilters else null,
+                                emojiBadge = if (filterState.query.isNotBlank()) "🔍" else "📚",
                             )
                         }
                     } else {

@@ -1025,6 +1025,7 @@ test("Maintenance Mode hard lockout blocks Students & Staff (including older APK
     await db.collection("appConfig").doc("global").set({
       maintenanceMode: true,
       shareInviteEnabled: false,
+      webDownloadEnabled: true,
       allowNewUserSignup: true,
       minAppVersionCode: 1,
       maxUploadSizeMb: 25,
@@ -1035,6 +1036,7 @@ test("Maintenance Mode hard lockout blocks Students & Staff (including older APK
     });
     await db.collection("appConfig").doc("public").set({
       shareInviteEnabled: false,
+      webDownloadEnabled: true,
       maintenanceMode: true,
       updatedAt: pastDate(5000),
     });
@@ -1074,6 +1076,7 @@ test("Maintenance Mode hard lockout blocks Students & Staff (including older APK
   await assertSucceeds(
     adminDb.collection("appConfig").doc("public").set({
       shareInviteEnabled: true,
+      webDownloadEnabled: false,
       maintenanceMode: false,
       updatedAt: pastDate(1000),
     })
@@ -1082,6 +1085,7 @@ test("Maintenance Mode hard lockout blocks Students & Staff (including older APK
   await assertFails(
     adminDb.collection("appConfig").doc("public").set({
       shareInviteEnabled: true,
+      webDownloadEnabled: true,
       maintenanceMode: false,
       secretLeak: "nope",
       updatedAt: pastDate(500),

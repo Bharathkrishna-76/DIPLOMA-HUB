@@ -202,6 +202,7 @@ data class AppConfig(
     @DocumentId val id: String = "global",
     val maintenanceMode: Boolean = false,
     val shareInviteEnabled: Boolean = true,
+    val webDownloadEnabled: Boolean = true,
     val allowNewUserSignup: Boolean = true,
     val minAppVersionCode: Int = 1,
     val maxUploadSizeMb: Int = 25,

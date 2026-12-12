@@ -215,27 +215,34 @@
       window.DSH.initRevealAnimations();
     }
 
-    (function showReferralBanner() {
+    const rawRefParam = (function getRefParam() {
       try {
         const params = new URLSearchParams(window.location.search);
         const ref = (params.get('ref') || '').trim();
-        if (/^[A-Za-z0-9_-]{3,24}$/.test(ref)) {
-          const banner = document.getElementById('referral-banner');
-          banner.textContent = `Invited by a friend • Code: ${ref}`;
-          banner.style.display = 'inline-flex';
-        }
-      } catch {}
+        return /^[A-Za-z0-9_-]{3,24}$/.test(ref) ? ref : '';
+      } catch {
+        return '';
+      }
     })();
 
-    let latestApkUrl = window.location.href;
-    const websiteUrl = window.location.origin && window.location.origin !== 'null'
-      ? window.location.origin + window.location.pathname
-      : 'https://github.com';
+    if (rawRefParam) {
+      const banner = document.getElementById('referral-banner');
+      banner.textContent = `Invited by a friend • Code: ${rawRefParam}`;
+      banner.style.display = 'inline-flex';
+    }
+
+    const websiteUrl = (window.DSH && window.DSH.resolveBaseWebsiteUrl && window.DSH.resolveBaseWebsiteUrl())
+      || (window.location.origin && window.location.origin !== 'null'
+        ? window.location.origin + window.location.pathname
+        : '');
+    const directDownloadUrl = (window.DSH && window.DSH.resolveDirectDownloadPageUrl && window.DSH.resolveDirectDownloadPageUrl(rawRefParam))
+      || websiteUrl;
     let currentQrMode = 'apk';
-    let currentQrUrl = websiteUrl;
+    let currentQrUrl = directDownloadUrl || websiteUrl;
     let currentQrSvg = null;
 
     function renderQr(targetUrl, label) {
+      if (!targetUrl) return;
       currentQrUrl = targetUrl;
       const container = document.getElementById('qr-container');
       const caption = document.getElementById('qr-caption');
@@ -263,8 +270,8 @@
       pageBtn.classList.toggle('active', mode === 'page');
       pageBtn.setAttribute('aria-selected', String(mode === 'page'));
 
-      if (mode === 'apk' && latestApkUrl) {
-        renderQr(latestApkUrl, 'Direct Android app download');
+      if (mode === 'apk' && directDownloadUrl) {
+        renderQr(directDownloadUrl, 'Direct Android APK download');
       } else {
         renderQr(websiteUrl, 'Shareable download page');
       }
@@ -279,62 +286,76 @@
       window.DSH.downloadSvg(currentQrSvg, 'diploma-study-hub-qr.svg');
     });
 
-    async function loadLatestRelease() {
+    function bindApkButtons(match) {
       const metaEl = document.getElementById('release-meta');
       const downloadBtn = document.getElementById('download-apk-btn');
       const downloadLabel = document.getElementById('download-apk-label');
       const navBtn = document.getElementById('nav-download-btn');
       const bottomBtn = document.getElementById('bottom-download-btn');
       const bottomLabel = document.getElementById('bottom-download-label');
+      const buttons = [downloadBtn, navBtn, bottomBtn].filter(Boolean);
+
+      if (match && match.apkAsset) {
+        const { release, apkAsset } = match;
+        buttons.forEach((btn) => {
+          btn.href = apkAsset.browser_download_url;
+          btn.setAttribute('download', apkAsset.name);
+          btn.setAttribute('rel', 'noopener');
+          btn.removeAttribute('aria-disabled');
+          btn.style.pointerEvents = '';
+          btn.style.opacity = '';
+        });
+        downloadLabel.textContent = `Download ${release.tag_name}`;
+        bottomLabel.textContent = `Download ${release.tag_name}`;
+        metaEl.textContent = `Version ${release.tag_name} • ${window.DSH.formatBytes(apkAsset.size)} • Android 7.0+`;
+        return true;
+      }
+
+      buttons.forEach((btn) => {
+        btn.href = '#';
+        btn.removeAttribute('download');
+        btn.setAttribute('aria-disabled', 'true');
+        btn.style.pointerEvents = 'none';
+        btn.style.opacity = '0.65';
+      });
+      downloadLabel.textContent = 'Coming Soon ✨';
+      bottomLabel.textContent = 'Coming Soon ✨';
+      metaEl.textContent = 'Android APK is being prepared • Check back soon';
+      return false;
+    }
+
+    async function loadLatestRelease() {
+      setQrMode(currentQrMode);
+
+      const preloadedMatch = window.DSH.findBestApkRelease(window.DSH.getPreloadedReleases());
+      if (preloadedMatch) {
+        bindApkButtons(preloadedMatch);
+      }
+
       const repo = window.DSH.resolveGitHubRepo();
-
-      renderQr(websiteUrl, 'Shareable download page');
-      if (!repo) return;
-
-      const releasesUrl = `https://github.com/${repo}/releases`;
-      downloadBtn.href = releasesUrl;
-      navBtn.href = releasesUrl;
-      bottomBtn.href = releasesUrl;
-      latestApkUrl = releasesUrl;
+      if (!repo) {
+        if (!preloadedMatch) bindApkButtons(null);
+        return;
+      }
 
       try {
         const releases = await window.DSH.fetchReleases(repo, 15);
-        const stable = releases.find((r) => !r.prerelease);
-        const data = stable || releases.find((r) => (r.assets || []).some((a) => a.name.endsWith('.apk'))) || releases[0] || null;
-
-        if (!data) {
-          renderQr(releasesUrl, 'App download page');
-          return;
-        }
-
-        const apkAsset = (data.assets || []).find((a) => a.name.endsWith('.apk'));
-        if (apkAsset && window.DSH.isTrustedGitHubUrl(apkAsset.browser_download_url)) {
-          downloadBtn.href = apkAsset.browser_download_url;
-          navBtn.href = apkAsset.browser_download_url;
-          bottomBtn.href = apkAsset.browser_download_url;
-          downloadLabel.textContent = `Download ${data.tag_name}`;
-          bottomLabel.textContent = `Download ${data.tag_name}`;
-          latestApkUrl = apkAsset.browser_download_url;
-          metaEl.textContent = `Version ${data.tag_name} • ${window.DSH.formatBytes(apkAsset.size)} • Android 7.0+`;
-          setQrMode(currentQrMode);
-        } else if (data.html_url && window.DSH.isTrustedGitHubUrl(data.html_url)) {
-          downloadBtn.href = data.html_url;
-          navBtn.href = data.html_url;
-          bottomBtn.href = data.html_url;
-          latestApkUrl = data.html_url;
-          metaEl.textContent = `Version ${data.tag_name} • Free Android App`;
-          setQrMode(currentQrMode);
+        const liveMatch = window.DSH.findBestApkRelease(releases);
+        if (liveMatch) {
+          bindApkButtons(liveMatch);
+        } else if (!preloadedMatch) {
+          bindApkButtons(null);
         }
       } catch {
-        // Keep clean default download state
+        if (!preloadedMatch) bindApkButtons(null);
       }
     }
 
     function applyPublicAccessStatus(status) {
       if (!status) return false;
       const isMaintenance = Boolean(status.maintenanceMode);
-      const isShareDisabled = status.shareInviteEnabled === false;
-      if (!isMaintenance && !isShareDisabled) return false;
+      const isWebDisabled = status.webDownloadEnabled === false;
+      const isReferDisabled = status.shareInviteEnabled === false;
 
       const noticeEl = document.getElementById('status-notice-banner');
       const refBanner = document.getElementById('referral-banner');
@@ -345,9 +366,17 @@
       const metaEl = document.getElementById('release-meta');
       const shareBenefit = document.getElementById('benefit-share-card');
 
+      // Refer Friends OFF only hides referral banner & referral card; website APK download stays live if Web Download is ON
+      if (isReferDisabled) {
+        if (refBanner) refBanner.style.display = 'none';
+        if (shareBenefit) shareBenefit.style.display = 'none';
+      }
+
+      if (!isMaintenance && !isWebDisabled) return false;
+
       const noticeText = isMaintenance
         ? 'App Temporarily Under Maintenance — Download & access will resume shortly.'
-        : 'App Sharing & Download Links Are Currently Paused by the Administrator.';
+        : 'Public Website Download Is Currently Paused by the Administrator.';
 
       if (noticeEl) {
         noticeEl.textContent = noticeText;
@@ -360,23 +389,22 @@
         downloadBtn.removeAttribute('href');
       }
       if (bottomCta) bottomCta.style.display = 'none';
-      if (shareBenefit && isShareDisabled) shareBenefit.style.display = 'none';
       if (metaEl) {
         metaEl.textContent = isMaintenance
           ? 'Maintenance in progress • Please check back soon'
-          : 'Download link disabled • Contact your administrator for access';
+          : 'Web download paused • Contact your administrator for access';
       }
       if (qrCard) {
         qrCard.innerHTML = '';
         const title = document.createElement('div');
         title.className = 'qr-card-title';
-        title.textContent = isMaintenance ? 'Under Maintenance' : 'Links Paused';
+        title.textContent = isMaintenance ? 'Under Maintenance' : 'Web Download Paused';
         const sub = document.createElement('div');
         sub.className = 'qr-card-sub';
         sub.style.marginTop = '8px';
         sub.textContent = isMaintenance
           ? 'Diploma Study Hub is undergoing scheduled maintenance. Downloads and invites will return once maintenance completes.'
-          : 'Public app sharing and install links are currently disabled by the Administrator.';
+          : 'Public website APK downloads are currently paused by the Administrator.';
         qrCard.appendChild(title);
         qrCard.appendChild(sub);
       }
@@ -386,7 +414,14 @@
     async function initPage() {
       const status = window.DSH && window.DSH.fetchPublicAppStatus
         ? await window.DSH.fetchPublicAppStatus()
-        : { shareInviteEnabled: true, maintenanceMode: false };
+        : { shareInviteEnabled: true, webDownloadEnabled: true, maintenanceMode: false };
+
+      // Legacy referral links (?ref=...) go straight to direct APK download without showing the full website or GitHub
+      if (rawRefParam && !status.maintenanceMode && status.shareInviteEnabled !== false) {
+        window.location.replace(`download.html?ref=${encodeURIComponent(rawRefParam)}`);
+        return;
+      }
+
       if (applyPublicAccessStatus(status)) {
         return;
       }

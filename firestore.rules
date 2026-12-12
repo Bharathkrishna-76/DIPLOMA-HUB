@@ -583,7 +583,7 @@ service cloud.firestore {
                'backendBaseUrl', 'announcementsEnabled', 'updatedBy', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'maintenanceMode', 'shareInviteEnabled', 'allowNewUserSignup',
+               'maintenanceMode', 'shareInviteEnabled', 'webDownloadEnabled', 'allowNewUserSignup',
                'minAppVersionCode', 'maxUploadSizeMb',
                'backendBaseUrl', 'announcementsEnabled',
                'adminDriveEmail', 'driveConnected', 'driveRootFolderName',
@@ -591,6 +591,7 @@ service cloud.firestore {
              ]) &&
              data.maintenanceMode is bool &&
              (!('shareInviteEnabled' in data) || data.shareInviteEnabled is bool) &&
+             (!('webDownloadEnabled' in data) || data.webDownloadEnabled is bool) &&
              (!('allowNewUserSignup' in data) || data.allowNewUserSignup is bool) &&
              data.minAppVersionCode is int && data.minAppVersionCode >= 1 && data.minAppVersionCode <= 2147483647 &&
              data.maxUploadSizeMb is int && data.maxUploadSizeMb >= 1 && data.maxUploadSizeMb <= 100 &&
@@ -606,8 +607,9 @@ service cloud.firestore {
 
     function isValidPublicAppConfig(data) {
       return data.keys().hasAll(['shareInviteEnabled', 'maintenanceMode', 'updatedAt']) &&
-             data.keys().hasOnly(['shareInviteEnabled', 'maintenanceMode', 'updatedAt']) &&
+             data.keys().hasOnly(['shareInviteEnabled', 'webDownloadEnabled', 'maintenanceMode', 'updatedAt']) &&
              data.shareInviteEnabled is bool &&
+             (!('webDownloadEnabled' in data) || data.webDownloadEnabled is bool) &&
              data.maintenanceMode is bool &&
              isValidTimestamp(data.updatedAt);
     }

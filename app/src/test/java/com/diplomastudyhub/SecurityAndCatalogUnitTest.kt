@@ -443,6 +443,7 @@ class SecurityAndCatalogUnitTest {
         val defaultConfig = com.diplomastudyhub.core.model.AppConfig()
         assertTrue(defaultConfig.driveConnected)
         assertTrue(defaultConfig.shareInviteEnabled)
+        assertTrue(defaultConfig.webDownloadEnabled)
         assertTrue(defaultConfig.allowNewUserSignup)
         assertFalse(defaultConfig.maintenanceMode)
         assertEquals("echo.cloud76@gmail.com", defaultConfig.adminDriveEmail)

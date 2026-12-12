@@ -464,6 +464,7 @@ class StaffAdminRepository(
         driveRootFolderName: String = com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER,
         githubRepo: String = "",
         shareInviteEnabled: Boolean = true,
+        webDownloadEnabled: Boolean = true,
         allowNewUserSignup: Boolean = true,
     ): Result<Unit> {
         val path = "appConfig/global"
@@ -476,6 +477,7 @@ class StaffAdminRepository(
                 mapOf(
                     "maintenanceMode" to maintenanceMode,
                     "shareInviteEnabled" to shareInviteEnabled,
+                    "webDownloadEnabled" to webDownloadEnabled,
                     "allowNewUserSignup" to allowNewUserSignup,
                     "minAppVersionCode" to minAppVersionCode.coerceIn(1, Int.MAX_VALUE),
                     "maxUploadSizeMb" to maxUploadSizeMb.coerceIn(1, 100),
@@ -492,12 +494,13 @@ class StaffAdminRepository(
                 )
             )
             // Mirror ONLY non-sensitive public status booleans to `appConfig/public`
-            // so the GitHub Pages download page automatically mirrors Share & Maintenance toggles.
+            // so the GitHub Pages download page mirrors Web Download, Refer & Maintenance toggles independently.
             val publicRef = db.collection("appConfig").document("public")
             batch.set(
                 publicRef,
                 mapOf(
                     "shareInviteEnabled" to shareInviteEnabled,
+                    "webDownloadEnabled" to webDownloadEnabled,
                     "maintenanceMode" to maintenanceMode,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
@@ -534,6 +537,7 @@ class StaffAdminRepository(
             val cleanUrl = if (isStalePlaceholder) "" else rawUrl
             val needsWrite = current == null ||
                 publicSnap?.exists() != true ||
+                publicSnap.contains("webDownloadEnabled") != true ||
                 isStalePlaceholder ||
                 (!current.driveConnected && cleanUrl.isBlank()) ||
                 current.adminDriveEmail != com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL
@@ -553,6 +557,7 @@ class StaffAdminRepository(
                     },
                     githubRepo = base.githubRepo,
                     shareInviteEnabled = base.shareInviteEnabled,
+                    webDownloadEnabled = base.webDownloadEnabled,
                     allowNewUserSignup = base.allowNewUserSignup,
                 ).getOrThrow()
                 val updated = base.copy(

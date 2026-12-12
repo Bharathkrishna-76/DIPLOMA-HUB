@@ -43,13 +43,25 @@ class ReferralAndIntegrityTest {
             githubRepoSlug = "MyOrg/DiplomaStudyHub",
             referralCode = "DSH-7K4M9P",
         )
-        assertEquals("https://myorg.github.io/DiplomaStudyHub/?ref=DSH-7K4M9P", url)
+        assertEquals("https://myorg.github.io/DiplomaStudyHub/download.html?ref=DSH-7K4M9P", url)
+
+        val fromFullGithubUrl = ReferralShareManager.buildDownloadShareUrl(
+            githubRepoSlug = "https://github.com/MyOrg/DiplomaStudyHub.git",
+            referralCode = "DSH-7K4M9P",
+        )
+        assertEquals("https://myorg.github.io/DiplomaStudyHub/download.html?ref=DSH-7K4M9P", fromFullGithubUrl)
+
+        val fromPagesUrl = ReferralShareManager.buildDownloadShareUrl(
+            githubRepoSlug = "https://myorg.github.io/DiplomaStudyHub/",
+            referralCode = "DSH-7K4M9P",
+        )
+        assertEquals("https://myorg.github.io/DiplomaStudyHub/download.html?ref=DSH-7K4M9P", fromPagesUrl)
 
         val sanitized = ReferralShareManager.buildDownloadShareUrl(
             githubRepoSlug = "MyOrg/DiplomaStudyHub",
             referralCode = "DSH-7K<script>",
         )
-        assertEquals("https://myorg.github.io/DiplomaStudyHub/?ref=DSH-7Kscript", sanitized)
+        assertEquals("https://myorg.github.io/DiplomaStudyHub/download.html?ref=DSH-7Kscript", sanitized)
 
         assertEquals(
             "",
@@ -77,7 +89,7 @@ class ReferralAndIntegrityTest {
 
         assertTrue(payload.referralCode.startsWith("DSH-"))
         assertEquals(
-            "https://echocloud.github.io/DiplomaStudyHub/?ref=${payload.referralCode}",
+            "https://echocloud.github.io/DiplomaStudyHub/download.html?ref=${payload.referralCode}",
             payload.shareUrl,
         )
         assertTrue(payload.message.contains("Priya Nair"))

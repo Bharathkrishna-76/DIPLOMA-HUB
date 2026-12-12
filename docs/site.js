@@ -522,7 +522,7 @@
     'https://firestore.googleapis.com/v1/projects/gen-lang-client-0916654373/databases/ai-studio-android-diplomas-8fd53a9a-c50e-481a-ba53-680facfdb5fd/documents/appConfig/public';
 
   async function fetchPublicAppStatus() {
-    const fallback = { shareInviteEnabled: true, maintenanceMode: false };
+    const fallback = { shareInviteEnabled: true, webDownloadEnabled: true, maintenanceMode: false };
     try {
       const res = await fetch(PUBLIC_STATUS_ENDPOINT, {
         headers: { Accept: 'application/json' },
@@ -536,14 +536,77 @@
         fields.shareInviteEnabled && typeof fields.shareInviteEnabled.booleanValue === 'boolean'
           ? fields.shareInviteEnabled.booleanValue
           : true;
+      const webDownloadEnabled =
+        fields.webDownloadEnabled && typeof fields.webDownloadEnabled.booleanValue === 'boolean'
+          ? fields.webDownloadEnabled.booleanValue
+          : true;
       const maintenanceMode =
         fields.maintenanceMode && typeof fields.maintenanceMode.booleanValue === 'boolean'
           ? fields.maintenanceMode.booleanValue
           : false;
-      return { shareInviteEnabled, maintenanceMode };
+      return { shareInviteEnabled, webDownloadEnabled, maintenanceMode };
     } catch {
       return fallback;
     }
+  }
+
+  function findBestApkRelease(releases) {
+    if (!Array.isArray(releases) || releases.length === 0) return null;
+    const withApk = (r) => {
+      if (!r || r.draft || !Array.isArray(r.assets)) return null;
+      const apkAsset = r.assets.find(
+        (a) => a && typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk') && isTrustedGitHubUrl(a.browser_download_url)
+      );
+      return apkAsset ? { release: r, apkAsset } : null;
+    };
+    for (const rel of releases) {
+      if (rel && !rel.prerelease) {
+        const match = withApk(rel);
+        if (match) return match;
+      }
+    }
+    for (const rel of releases) {
+      const match = withApk(rel);
+      if (match) return match;
+    }
+    return null;
+  }
+
+  function isDirectApkAssetUrl(rawUrl) {
+    if (!isTrustedGitHubUrl(rawUrl)) return false;
+    try {
+      const parsed = new URL(rawUrl);
+      return parsed.pathname.toLowerCase().endsWith('.apk');
+    } catch {
+      return false;
+    }
+  }
+
+  function triggerApkDownload(apkUrl) {
+    if (!isDirectApkAssetUrl(apkUrl)) return false;
+    window.location.assign(apkUrl);
+    return true;
+  }
+
+  function resolveBaseWebsiteUrl() {
+    if (window.location && window.location.origin && window.location.origin !== 'null') {
+      const path = (window.location.pathname || '/').replace(/[^/]*\.html?$/i, '');
+      const normalizedPath = path.endsWith('/') ? path : `${path}/`;
+      return `${window.location.origin}${normalizedPath}`;
+    }
+    const repo = resolveGitHubRepo();
+    if (repo) {
+      const [owner, name] = repo.split('/');
+      return `https://${owner.toLowerCase()}.github.io/${name}/`;
+    }
+    return '';
+  }
+
+  function resolveDirectDownloadPageUrl(refCode) {
+    const base = resolveBaseWebsiteUrl();
+    if (!base) return '';
+    const cleanRef = typeof refCode === 'string' ? refCode.trim().replace(/[^A-Za-z0-9_-]/g, '') : '';
+    return cleanRef ? `${base}download.html?ref=${encodeURIComponent(cleanRef)}` : `${base}download.html`;
   }
 
   window.DSH = {
@@ -555,6 +618,10 @@
     getPagesUpdatedAt,
     fetchReleases,
     fetchPublicAppStatus,
+    findBestApkRelease,
+    triggerApkDownload,
+    resolveBaseWebsiteUrl,
+    resolveDirectDownloadPageUrl,
     copyText,
     makeQrMatrix,
     buildQrSvgElement,

@@ -643,10 +643,11 @@ fun StudentHomeScreen(
                     if (recentMaterials.isEmpty()) {
                         item {
                             EmptyStateCard(
-                                title = "No Materials Yet",
-                                subtitle = "Published notes and papers appear here.",
-                                actionLabel = "Browse",
+                                title = "Coming Soon ✨",
+                                subtitle = "Fresh study notes, question papers & lab manuals are on the way! 🚀📖",
+                                actionLabel = "Browse Library",
                                 onAction = onOpenAllMaterials,
+                                emojiBadge = "📚",
                             )
                         }
                     } else {
@@ -771,8 +772,9 @@ fun StudentBranchesScreen(
             if (displayBranches.isEmpty()) {
                 item {
                     EmptyStateCard(
-                        title = "No Standard Branches Yet",
-                        subtitle = "Branches created by the Administrator will appear here automatically.",
+                        title = "Coming Soon ✨",
+                        subtitle = "Diploma branches & study resources are being set up and will appear here soon! 📚🚀",
+                        emojiBadge = "🎓",
                     )
                 }
             } else {
@@ -854,10 +856,11 @@ fun StudentBranchesScreen(
                 if (matchingSubjects.isEmpty()) {
                     item {
                         EmptyStateCard(
-                            title = "No Subjects for Sem $selectedSemester",
-                            subtitle = "",
-                            actionLabel = "View PDFs",
+                            title = "Coming Soon ✨",
+                            subtitle = "Subjects & study materials for Sem $selectedSemester are being added soon! 🎓🚀",
+                            actionLabel = "View Documents",
                             onAction = { onSelectBranchMaterials(selectedBranch.id, selectedSemester) },
+                            emojiBadge = "📖",
                         )
                     }
                 } else {

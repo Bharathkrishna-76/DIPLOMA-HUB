@@ -274,6 +274,9 @@
       "type": "object",
       "properties": {
         "maintenanceMode": { "type": "boolean" },
+        "shareInviteEnabled": { "type": "boolean", "description": "In-app Refer Friends / Invite visibility toggle" },
+        "webDownloadEnabled": { "type": "boolean", "description": "Independent public website (GitHub Pages) APK download toggle" },
+        "allowNewUserSignup": { "type": "boolean" },
         "minAppVersionCode": { "type": "integer" },
         "maxUploadSizeMb": { "type": "integer" },
         "backendBaseUrl": { "type": "string" },

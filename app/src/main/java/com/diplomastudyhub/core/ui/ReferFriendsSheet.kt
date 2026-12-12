@@ -195,11 +195,14 @@ fun ReferFriendsCard(
 
                 OutlinedButton(
                     onClick = {
-                        val copyText = payload.shareUrl.ifBlank { payload.message }
-                        val res = ReferralShareManager.copyToClipboard(context, "Diploma Study Hub Invite", copyText)
+                        if (payload.shareUrl.isBlank()) {
+                            onFeedback("Download link not configured yet — set GitHub Repo in Admin Settings.")
+                            return@OutlinedButton
+                        }
+                        val res = ReferralShareManager.copyToClipboard(context, "Diploma Study Hub Download Link", payload.shareUrl)
                         if (res == ReferralShareResult.COPIED) {
                             recentlyCopied = true
-                            onFeedback(if (payload.shareUrl.isNotBlank()) "Invite link copied!" else "Invite message copied!")
+                            onFeedback("Direct APK download link copied!")
                         }
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -441,14 +444,20 @@ fun ReferFriendsDialog(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp),
                             )
-                            Text(
-                                text = payload.shareUrl,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "DIRECT APK DOWNLOAD LINK",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = payload.shareUrl,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             Surface(
                                 color = if (linkCopied) EmeraldScale.S500.copy(alpha = 0.15f) else MaterialTheme.colorScheme.primaryContainer,
                                 shape = RoundedCornerShape(8.dp),
@@ -511,10 +520,13 @@ fun ReferFriendsDialog(
                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             onClick = {
-                                val textToCopy = payload.shareUrl.ifBlank { payload.message }
-                                if (ReferralShareManager.copyToClipboard(context, "Diploma Study Hub", textToCopy) == ReferralShareResult.COPIED) {
+                                if (payload.shareUrl.isBlank()) {
+                                    onFeedback("Download link not configured yet — set GitHub Repo in Admin Settings.")
+                                    return@ShareChannelPill
+                                }
+                                if (ReferralShareManager.copyToClipboard(context, "Diploma Study Hub Download Link", payload.shareUrl) == ReferralShareResult.COPIED) {
                                     linkCopied = true
-                                    onFeedback("Invite copied to clipboard!")
+                                    onFeedback("Direct APK download link copied!")
                                 }
                             },
                             modifier = Modifier.testTag("refer_dialog_copy_button"),

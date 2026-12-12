@@ -477,8 +477,9 @@ fun NotificationCenterScreen(
                         if (sortedDocs.isEmpty()) {
                             item {
                                 EmptyStateCard(
-                                    title = "No Newly Updated Documents",
-                                    subtitle = "Newly uploaded or updated notes, question papers, and lab manuals will appear here.",
+                                    title = "Coming Soon ✨",
+                                    subtitle = "Newly uploaded notes, question papers & lab manuals will appear here soon! 🚀📖",
+                                    emojiBadge = "📚",
                                 )
                             }
                         } else {

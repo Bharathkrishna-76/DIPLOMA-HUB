@@ -140,6 +140,7 @@ class AdminViewModel(
                 driveRootFolderName = com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER,
                 githubRepo = current.githubRepo,
                 shareInviteEnabled = current.shareInviteEnabled,
+                webDownloadEnabled = current.webDownloadEnabled,
                 allowNewUserSignup = current.allowNewUserSignup,
             ).getOrThrow()
             onBackendUrlUpdated("")
@@ -1193,6 +1194,7 @@ class AdminViewModel(
                 driveRootFolderName = resolvedRoot,
                 githubRepo = current.githubRepo,
                 shareInviteEnabled = current.shareInviteEnabled,
+                webDownloadEnabled = current.webDownloadEnabled,
                 allowNewUserSignup = current.allowNewUserSignup,
             )
             status.message.ifBlank {
@@ -1227,6 +1229,7 @@ class AdminViewModel(
     fun saveAppSettings(
         maintenanceMode: Boolean,
         shareInviteEnabled: Boolean,
+        webDownloadEnabled: Boolean,
         allowNewUserSignup: Boolean,
         minAppVersionCode: Int,
         maxUploadSizeMb: Int,
@@ -1238,8 +1241,13 @@ class AdminViewModel(
         val lockedAdminEmail = com.diplomastudyhub.core.model.DocumentFormat.LOCKED_ADMIN_DRIVE_EMAIL
         val lockedRootFolder = com.diplomastudyhub.core.model.DocumentFormat.APP_DRIVE_ROOT_FOLDER
         val cleanBackendUrl = backendBaseUrl.trim()
-        val normalizedGithubRepo = githubRepo.trim()
-        if (normalizedGithubRepo.isNotBlank() && !GitHubReleaseUpdater.isValidRepoSlug(normalizedGithubRepo)) {
+        val rawGithubRepo = githubRepo.trim()
+        val normalizedGithubRepo = if (rawGithubRepo.isBlank()) {
+            ""
+        } else {
+            com.diplomastudyhub.core.util.ReferralShareManager.normalizeRepoSlug(rawGithubRepo)
+        }
+        if (rawGithubRepo.isNotBlank() && normalizedGithubRepo.isBlank()) {
             _isMessageError.value = true
             _message.value = "GitHub repository must be formatted as owner/repo (e.g., my-org/diploma-study-hub)."
             return
@@ -1260,6 +1268,7 @@ class AdminViewModel(
                 driveRootFolderName = lockedRootFolder,
                 githubRepo = normalizedGithubRepo,
                 shareInviteEnabled = shareInviteEnabled,
+                webDownloadEnabled = webDownloadEnabled,
                 allowNewUserSignup = allowNewUserSignup,
             ).getOrThrow()
             onBackendUrlUpdated(cleanBackendUrl)
@@ -1268,7 +1277,7 @@ class AdminViewModel(
                 action = "UPDATE_APP_CONFIG",
                 targetType = "appConfig",
                 targetId = "global",
-                summary = "Updated config: maintenance=$maintenanceMode, shareInvite=$shareInviteEnabled, allowNewSignup=$allowNewUserSignup, maxUpload=${maxUploadSizeMb}MB",
+                summary = "Updated config: maintenance=$maintenanceMode, referApp=$shareInviteEnabled, webDownload=$webDownloadEnabled, allowNewSignup=$allowNewUserSignup, maxUpload=${maxUploadSizeMb}MB",
             )
             null
         }

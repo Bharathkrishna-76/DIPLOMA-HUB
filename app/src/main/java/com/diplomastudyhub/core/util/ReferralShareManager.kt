@@ -51,17 +51,56 @@ object ReferralShareManager {
     }
 
     /**
-     * Resolves the official GitHub Pages download URL (`https://<owner>.github.io/<repo>/?ref=<CODE>`)
-     * from a validated `owner/repo` slug. Returns an empty string if [githubRepoSlug] is unset or invalid.
+     * Normalizes `owner/repo`, `https://github.com/owner/repo(.git)`, or
+     * `https://<owner>.github.io/<repo>/...` into a validated `owner/repo` slug.
+     * Rejects arbitrary or untrusted domains by returning an empty string.
+     */
+    fun normalizeRepoSlug(rawInput: String): String {
+        val trimmed = rawInput.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return ""
+        if (GitHubReleaseUpdater.isValidRepoSlug(trimmed)) return trimmed
+
+        return try {
+            val uri = java.net.URI(trimmed)
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "https" && scheme != "http") return ""
+            val host = uri.host?.lowercase() ?: return ""
+            val segments = (uri.path ?: "")
+                .split('/')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+
+            val candidate = when {
+                host == "github.com" || host == "www.github.com" -> {
+                    if (segments.size < 2) ""
+                    else "${segments[0]}/${segments[1].removeSuffix(".git")}"
+                }
+                host.endsWith(".github.io") -> {
+                    val owner = host.removeSuffix(".github.io")
+                    val repo = segments.firstOrNull().orEmpty()
+                    if (owner.isBlank() || repo.isBlank()) "" else "$owner/$repo"
+                }
+                else -> ""
+            }
+            if (GitHubReleaseUpdater.isValidRepoSlug(candidate)) candidate else ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    /**
+     * Resolves the direct APK downloader URL (`https://<owner>.github.io/<repo>/download.html?ref=<CODE>`)
+     * from a validated `owner/repo` slug (or GitHub/Pages URL). Opening or pasting this URL in a browser
+     * immediately starts downloading ONLY the latest APK without redirecting to a GitHub page.
      */
     fun buildDownloadShareUrl(githubRepoSlug: String, referralCode: String): String {
-        val cleanRepo = githubRepoSlug.trim()
-        if (!GitHubReleaseUpdater.isValidRepoSlug(cleanRepo)) return ""
+        val cleanRepo = normalizeRepoSlug(githubRepoSlug)
+        if (cleanRepo.isEmpty()) return ""
         val parts = cleanRepo.split('/', limit = 2)
         if (parts.size != 2) return ""
         val owner = parts[0].lowercase()
         val repo = parts[1]
-        val baseUrl = "https://$owner.github.io/$repo/"
+        val baseUrl = "https://$owner.github.io/$repo/download.html"
         val cleanCode = referralCode.trim().replace(Regex("[^A-Za-z0-9_-]"), "")
         return if (cleanCode.isNotEmpty()) "$baseUrl?ref=$cleanCode" else baseUrl
     }

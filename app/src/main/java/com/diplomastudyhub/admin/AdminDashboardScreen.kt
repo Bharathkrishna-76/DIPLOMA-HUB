@@ -748,7 +748,8 @@ fun AdminDashboardScreen(
                                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                                 ) {
                                                     ScopePill(if (appConfig.maintenanceMode) "MAINTENANCE ON" else "SYSTEM LIVE")
-                                                    ScopePill(if (appConfig.shareInviteEnabled) "SHARING ON" else "SHARING OFF")
+                                                    ScopePill(if (appConfig.shareInviteEnabled) "REFER ON" else "REFER OFF")
+                                                    ScopePill(if (appConfig.webDownloadEnabled) "WEB ON" else "WEB OFF")
                                                     ScopePill(if (appConfig.allowNewUserSignup) "SIGNUP OPEN" else "INVITE ONLY")
                                                 }
                                             }
