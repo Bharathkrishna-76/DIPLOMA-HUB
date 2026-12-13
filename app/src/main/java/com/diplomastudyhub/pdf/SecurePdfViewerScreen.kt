@@ -1,16 +1,12 @@
 package com.diplomastudyhub.pdf
 
-import android.graphics.Bitmap
-import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +26,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -37,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
+import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
@@ -55,8 +53,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,20 +73,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.diplomastudyhub.core.model.DocumentFormat
 import com.diplomastudyhub.core.ui.ErrorRetryCard
 import com.diplomastudyhub.core.ui.GradientButton
+import com.diplomastudyhub.data.local.DocumentHighlightEntry
+import com.diplomastudyhub.data.local.HighlightColor
 import com.diplomastudyhub.data.local.ReaderThemeMode
 import com.diplomastudyhub.data.local.StudyCompanionStore
 import com.diplomastudyhub.data.remote.BackendNetworkClient
@@ -172,12 +171,19 @@ fun SecurePdfViewerScreen(
         allNotes.firstOrNull { it.materialId == materialId }
     }
 
+    val documentHighlights by remember(activeStudentUid, studyCompanionStore, materialId) {
+        if (activeStudentUid != null && studyCompanionStore != null) {
+            studyCompanionStore.documentHighlightsFlow(activeStudentUid, materialId)
+        } else {
+            kotlinx.coroutines.flow.flowOf(emptyList())
+        }
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val pdfListState = rememberLazyListState()
     var loadState by remember { mutableStateOf<DocumentLoadState>(DocumentLoadState.Loading) }
     var retryNonce by remember { mutableIntStateOf(0) }
     var currentPageIndex by remember { mutableIntStateOf(0) }
-    var renderedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
     var activeFileRef by remember { mutableStateOf<File?>(null) }
     var activeFileIsTempCache by remember { mutableStateOf(false) }
     var activeResolvedFileName by remember { mutableStateOf(fileNameHint) }
@@ -185,25 +191,24 @@ fun SecurePdfViewerScreen(
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showNotesDialog by remember { mutableStateOf(false) }
+    var highlightMode by remember { mutableStateOf(false) }
+    var selectedHighlightColor by remember { mutableStateOf(HighlightColor.YELLOW) }
+    var editingHighlight by remember { mutableStateOf<DocumentHighlightEntry?>(null) }
+    var showAllHighlightsDialog by remember { mutableStateOf(false) }
+    var showQuickHighlightDialog by remember { mutableStateOf(false) }
+    var showJumpToPageDialog by remember { mutableStateOf(false) }
 
     // Uniform zoom bounds across ALL 4 document formats (75% .. 300%)
     val minZoom = 0.75f
     val maxZoom = 3.0f
     val zoomStep = 0.25f
 
-    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
-        val nextScale = (scale * zoomChange).coerceIn(minZoom, maxZoom)
-        scale = nextScale
-        offset = if (nextScale > 1f) offset + panChange else Offset.Zero
-    }
-
     LaunchedEffect(materialId, retryNonce, activeStudentUid) {
         loadState = DocumentLoadState.Loading
-        renderedBitmap = null
         scale = 1f
-        offset = Offset.Zero
         searchQuery = ""
         searchVisible = false
+        highlightMode = false
 
         // Strictly Student-only auto-resume (isolated per student UID).
         // Staff and Super Admin ALWAYS open at Page 1 (index 0) and never read or sync progress.
@@ -387,26 +392,13 @@ fun SecurePdfViewerScreen(
         }
     }
 
-    // Render active PDF page cleanly on Dispatchers.IO
-    LaunchedEffect(loadState, currentPageIndex) {
+    // Scroll continuous PDF reader to the resumed page once PdfReady loads
+    LaunchedEffect(loadState) {
         val ready = loadState as? DocumentLoadState.PdfReady ?: return@LaunchedEffect
-        val bitmap = withContext(Dispatchers.IO) {
-            runCatching {
-                ParcelFileDescriptor.open(ready.file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                    PdfRenderer(pfd).use { renderer ->
-                        renderer.openPage(currentPageIndex.coerceIn(0, renderer.pageCount - 1)).use { page ->
-                            val targetWidth = 1440
-                            val targetHeight = ((page.height.toFloat() / page.width.coerceAtLeast(1)) * targetWidth).toInt().coerceAtLeast(1)
-                            val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                            bmp.eraseColor(AndroidColor.WHITE)
-                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            bmp
-                        }
-                    }
-                }
-            }.getOrNull()
+        val target = currentPageIndex.coerceIn(0, (ready.pageCount - 1).coerceAtLeast(0))
+        if (target > 0) {
+            pdfListState.scrollToItem(target)
         }
-        renderedBitmap = bitmap
     }
 
     val supportsTextSearch = loadState is DocumentLoadState.WordReady || loadState is DocumentLoadState.NotebookReady
@@ -542,6 +534,29 @@ fun SecurePdfViewerScreen(
                     ) {
                         Icon(Icons.Filled.Contrast, contentDescription = "Switch reader theme (${activeReaderTheme.label})")
                     }
+                    // Student Highlighter Toggle (PDF drag-to-highlight + snippet highlight for Word/PPTX/Notebook)
+                    if (activeStudentUid != null && studyCompanionStore != null && isDocumentLoaded) {
+                        IconButton(
+                            onClick = {
+                                if (loadState is DocumentLoadState.PdfReady) {
+                                    highlightMode = !highlightMode
+                                } else {
+                                    showQuickHighlightDialog = true
+                                }
+                            },
+                            modifier = Modifier.testTag("reader_highlight_toggle"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BorderColor,
+                                contentDescription = if (highlightMode) "Exit highlight mode" else "Highlight content",
+                                tint = if (highlightMode || documentHighlights.isNotEmpty()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                        }
+                    }
                     // In-App Personal Study Notes (Strictly Student-only & per-student isolated)
                     if (activeStudentUid != null && studyCompanionStore != null && isDocumentLoaded) {
                         IconButton(
@@ -610,115 +625,129 @@ fun SecurePdfViewerScreen(
                             )
                         ),
                 ) {
-                    Box(
+                    BoxWithConstraints(
                         modifier = Modifier.fillMaxWidth(),
                         contentAlignment = Alignment.Center,
                     ) {
+                        val isCompact = maxWidth < 360.dp
+                        val pillHorizontalPad = if (isCompact) 7.dp else 10.dp
+                        val pillFontSize = if (isCompact) 11.sp else 12.sp
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 640.dp)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .padding(horizontal = if (isCompact) 4.dp else 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // Uniform Zoom Controls for ALL 4 Formats (PDF, Word, PPTX, Notebook)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            // Uniform Zoom Controls — guaranteed to fit cleanly inside screen width
+                            IconButton(
+                                onClick = {
+                                    scale = (scale - zoomStep).coerceAtLeast(minZoom)
+                                },
+                                enabled = scale > minZoom + 0.01f,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("pdf_zoom_out"),
                             ) {
-                                IconButton(
-                                    onClick = {
-                                        scale = (scale - zoomStep).coerceAtLeast(minZoom)
-                                        if (scale <= 1f) offset = Offset.Zero
-                                    },
-                                    enabled = scale > minZoom + 0.01f,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("pdf_zoom_out"),
+                                Icon(Icons.Filled.ZoomOut, contentDescription = stringResource(R.string.cd_zoom_out))
+                            }
+                            Surface(
+                                onClick = { scale = 1f },
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .testTag("pdf_fit_width"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = pillHorizontalPad, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
-                                    Icon(Icons.Filled.ZoomOut, contentDescription = stringResource(R.string.cd_zoom_out))
-                                }
-                                Surface(
-                                    onClick = { scale = 1f; offset = Offset.Zero },
-                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    shape = RoundedCornerShape(50),
-                                    modifier = Modifier.testTag("pdf_fit_width"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
+                                    if (!isCompact) {
                                         Icon(
                                             Icons.Filled.FitScreen,
                                             contentDescription = stringResource(R.string.cd_fit_width),
                                             modifier = Modifier.size(14.dp),
                                         )
-                                        Text(
-                                            text = "$zoomPercent%",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
                                     }
+                                    Text(
+                                        text = "$zoomPercent%",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontSize = pillFontSize,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
                                 }
-                                IconButton(
-                                    onClick = { scale = (scale + zoomStep).coerceAtMost(maxZoom) },
-                                    enabled = scale < maxZoom - 0.01f,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("pdf_zoom_in"),
-                                ) {
-                                    Icon(Icons.Filled.ZoomIn, contentDescription = stringResource(R.string.cd_zoom_in))
-                                }
+                            }
+                            IconButton(
+                                onClick = { scale = (scale + zoomStep).coerceAtMost(maxZoom) },
+                                enabled = scale < maxZoom - 0.01f,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("pdf_zoom_in"),
+                            ) {
+                                Icon(Icons.Filled.ZoomIn, contentDescription = stringResource(R.string.cd_zoom_in))
                             }
 
                             // Page / Slide Navigation when applicable
                             if (totalPagesOrSlides > 0) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                IconButton(
+                                    onClick = {
+                                        if (currentPageIndex > 0) {
+                                            val target = currentPageIndex - 1
+                                            currentPageIndex = target
+                                            if (loadState is DocumentLoadState.PdfReady) {
+                                                scope.launch { pdfListState.animateScrollToItem(target) }
+                                            }
+                                        }
+                                    },
+                                    enabled = currentPageIndex > 0,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("pdf_prev_page"),
                                 ) {
-                                    IconButton(
-                                        onClick = {
-                                            if (currentPageIndex > 0) {
-                                                currentPageIndex--
-                                                offset = Offset.Zero
+                                    Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = stringResource(R.string.cd_prev_page))
+                                }
+                                Surface(
+                                    onClick = { showJumpToPageDialog = true },
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .heightIn(min = 36.dp)
+                                        .testTag("pdf_page_indicator_pill"),
+                                ) {
+                                    Text(
+                                        text = "${currentPageIndex + 1}/$totalPagesOrSlides",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontSize = pillFontSize,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = pillHorizontalPad, vertical = 6.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (currentPageIndex < totalPagesOrSlides - 1) {
+                                            val target = currentPageIndex + 1
+                                            currentPageIndex = target
+                                            if (loadState is DocumentLoadState.PdfReady) {
+                                                scope.launch { pdfListState.animateScrollToItem(target) }
                                             }
-                                        },
-                                        enabled = currentPageIndex > 0,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("pdf_prev_page"),
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.NavigateBefore, contentDescription = stringResource(R.string.cd_prev_page))
-                                    }
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = RoundedCornerShape(50),
-                                    ) {
-                                        Text(
-                                            text = "${currentPageIndex + 1}/$totalPagesOrSlides",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (currentPageIndex < totalPagesOrSlides - 1) {
-                                                currentPageIndex++
-                                                offset = Offset.Zero
-                                            }
-                                        },
-                                        enabled = currentPageIndex < totalPagesOrSlides - 1,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("pdf_next_page"),
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = stringResource(R.string.cd_next_page))
-                                    }
+                                        }
+                                    },
+                                    enabled = currentPageIndex < totalPagesOrSlides - 1,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("pdf_next_page"),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.NavigateNext, contentDescription = stringResource(R.string.cd_next_page))
                                 }
                             } else {
                                 Surface(
@@ -729,6 +758,9 @@ fun SecurePdfViewerScreen(
                                         text = "${activeReaderTheme.label} • View Only",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     )
                                 }
@@ -768,6 +800,16 @@ fun SecurePdfViewerScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+
+            if (highlightMode && activeStudentUid != null && studyCompanionStore != null && loadState is DocumentLoadState.PdfReady) {
+                StudentHighlightToolbarStrip(
+                    selectedColor = selectedHighlightColor,
+                    highlightCount = documentHighlights.size,
+                    onSelectColor = { selectedHighlightColor = it },
+                    onOpenAllHighlights = { showAllHighlightsDialog = true },
+                    onDone = { highlightMode = false },
+                )
             }
 
             if (supportsTextSearch && searchVisible) {
@@ -822,45 +864,55 @@ fun SecurePdfViewerScreen(
                     }
 
                     is DocumentLoadState.PdfReady -> {
-                        val bmp = renderedBitmap
-                        if (bmp == null) {
-                            CircularProgressIndicator()
-                        } else {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "$documentTitle $pagerLabel ${currentPageIndex + 1}",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(12.dp)
-                                        .graphicsLayer(
-                                            scaleX = scale,
-                                            scaleY = scale,
-                                            translationX = offset.x,
-                                            translationY = offset.y,
-                                        )
-                                        .transformable(state = transformState),
-                                )
-                                // Subtle warm sepia or night comfort overlay tint for PDF pages
-                                if (activeReaderTheme == ReaderThemeMode.SEPIA) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(Color(0x28D4A359)),
-                                    )
-                                } else if (activeReaderTheme == ReaderThemeMode.NIGHT) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(Color(0x330B1020)),
-                                    )
+                        ContinuousPdfDocumentView(
+                            pdfFile = state.file,
+                            pageCount = state.pageCount,
+                            documentTitle = documentTitle,
+                            listState = pdfListState,
+                            scale = scale,
+                            onScaleChange = { next -> scale = next.coerceIn(minZoom, maxZoom) },
+                            readerTheme = activeReaderTheme,
+                            highlights = documentHighlights,
+                            highlightMode = highlightMode,
+                            selectedHighlightColor = selectedHighlightColor,
+                            canHighlight = activeStudentUid != null && studyCompanionStore != null,
+                            onVisiblePageChanged = { visibleIdx ->
+                                if (visibleIdx != currentPageIndex) {
+                                    currentPageIndex = visibleIdx
                                 }
-                            }
-                        }
+                            },
+                            onCreateHighlight = { pageIdx, left, top, right, bottom ->
+                                val studentUid = activeStudentUid ?: return@ContinuousPdfDocumentView
+                                val store = studyCompanionStore ?: return@ContinuousPdfDocumentView
+                                val newEntry = DocumentHighlightEntry(
+                                    id = "hl_${System.currentTimeMillis()}_${(100..999).random()}",
+                                    materialId = materialId,
+                                    pageIndex = pageIdx,
+                                    leftFraction = left,
+                                    topFraction = top,
+                                    rightFraction = right,
+                                    bottomFraction = bottom,
+                                    colorName = selectedHighlightColor.name,
+                                    createdAtMs = System.currentTimeMillis(),
+                                )
+                                scope.launch {
+                                    store.addDocumentHighlight(studentUid, newEntry)
+                                    val result = snackbarHostState.showSnackbar(
+                                        message = "Highlighted on Page ${pageIdx + 1}",
+                                        actionLabel = "Add Note",
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        editingHighlight = newEntry
+                                    }
+                                }
+                            },
+                            onTapHighlight = { tapped ->
+                                if (activeStudentUid != null && studyCompanionStore != null) {
+                                    editingHighlight = tapped
+                                }
+                            },
+                        )
                     }
 
                     is DocumentLoadState.WordReady -> {
@@ -878,7 +930,6 @@ fun SecurePdfViewerScreen(
                             currentSlideIndex = currentPageIndex,
                             onSlideSelect = { next ->
                                 currentPageIndex = next
-                                offset = Offset.Zero
                             },
                             fontScale = scale.coerceIn(0.75f, 2.2f),
                             readerTheme = activeReaderTheme,
@@ -925,6 +976,19 @@ fun SecurePdfViewerScreen(
                             .fillMaxWidth()
                             .testTag("reader_note_input"),
                     )
+                    if (documentHighlights.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                showNotesDialog = false
+                                showAllHighlightsDialog = true
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Filled.BorderColor, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("View ${documentHighlights.size} Highlight${if (documentHighlights.size == 1) "" else "s"}")
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -967,6 +1031,146 @@ fun SecurePdfViewerScreen(
                     ) { Text("Close") }
                 }
             },
+        )
+    }
+
+    val targetHighlight = editingHighlight
+    if (targetHighlight != null && activeStudentUid != null && studyCompanionStore != null) {
+        HighlightNoteEditorDialog(
+            highlight = targetHighlight,
+            onSave = { updatedNote, updatedColor ->
+                scope.launch {
+                    studyCompanionStore.updateDocumentHighlightNote(
+                        userId = activeStudentUid,
+                        highlightId = targetHighlight.id,
+                        note = updatedNote,
+                        colorName = updatedColor.name,
+                    )
+                    editingHighlight = null
+                    snackbarHostState.showSnackbar("Highlight saved")
+                }
+            },
+            onAppendToStudyNotes = { noteText ->
+                scope.launch {
+                    val snippet = buildString {
+                        append("[Page ${targetHighlight.pageIndex + 1} Highlight]")
+                        if (targetHighlight.excerpt.isNotBlank()) append(" ${targetHighlight.excerpt}")
+                        if (noteText.isNotBlank()) append(" — ${noteText.trim()}")
+                    }
+                    val combined = listOf(existingNote?.noteText.orEmpty().trim(), snippet)
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n\n")
+                    studyCompanionStore.updateDocumentHighlightNote(
+                        userId = activeStudentUid,
+                        highlightId = targetHighlight.id,
+                        note = noteText,
+                    )
+                    studyCompanionStore.saveDocumentNote(
+                        userId = activeStudentUid,
+                        materialId = materialId,
+                        materialTitle = documentTitle,
+                        pageLabel = "Page ${targetHighlight.pageIndex + 1}",
+                        noteText = combined,
+                    )
+                    editingHighlight = null
+                    snackbarHostState.showSnackbar("Added highlight to My Study Notes")
+                }
+            },
+            onDelete = {
+                scope.launch {
+                    studyCompanionStore.deleteDocumentHighlight(activeStudentUid, targetHighlight.id)
+                    editingHighlight = null
+                    snackbarHostState.showSnackbar("Highlight removed")
+                }
+            },
+            onDismiss = { editingHighlight = null },
+        )
+    }
+
+    if (showAllHighlightsDialog && activeStudentUid != null && studyCompanionStore != null) {
+        AllHighlightsListDialog(
+            highlights = documentHighlights,
+            onJumpToPage = { targetPage ->
+                showAllHighlightsDialog = false
+                currentPageIndex = targetPage
+                if (loadState is DocumentLoadState.PdfReady) {
+                    scope.launch { pdfListState.animateScrollToItem(targetPage) }
+                }
+            },
+            onEditHighlight = { hl ->
+                showAllHighlightsDialog = false
+                editingHighlight = hl
+            },
+            onDeleteHighlight = { hl ->
+                scope.launch {
+                    studyCompanionStore.deleteDocumentHighlight(activeStudentUid, hl.id)
+                    snackbarHostState.showSnackbar("Highlight removed")
+                }
+            },
+            onCopyAllToStudyNotes = {
+                scope.launch {
+                    val summary = documentHighlights.joinToString("\n") { hl ->
+                        val body = listOf(hl.excerpt, hl.note).filter { it.isNotBlank() }.joinToString(" — ")
+                        "• [Page ${hl.pageIndex + 1} • ${hl.parsedColor.label}] ${body.ifBlank { "Marked section" }}"
+                    }
+                    val combined = listOf(existingNote?.noteText.orEmpty().trim(), summary)
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n\n")
+                    studyCompanionStore.saveDocumentNote(
+                        userId = activeStudentUid,
+                        materialId = materialId,
+                        materialTitle = documentTitle,
+                        pageLabel = currentPageLabel,
+                        noteText = combined,
+                    )
+                    showAllHighlightsDialog = false
+                    snackbarHostState.showSnackbar("Copied highlights to My Study Notes")
+                }
+            },
+            onDismiss = { showAllHighlightsDialog = false },
+        )
+    }
+
+    if (showQuickHighlightDialog && activeStudentUid != null && studyCompanionStore != null) {
+        QuickHighlightSnippetDialog(
+            pageLabel = currentPageLabel.ifBlank { "Document" },
+            initialColor = selectedHighlightColor,
+            onSave = { excerpt, note, color ->
+                selectedHighlightColor = color
+                scope.launch {
+                    studyCompanionStore.addDocumentHighlight(
+                        userId = activeStudentUid,
+                        entry = DocumentHighlightEntry(
+                            id = "hl_${System.currentTimeMillis()}_${(100..999).random()}",
+                            materialId = materialId,
+                            pageIndex = currentPageIndex,
+                            colorName = color.name,
+                            excerpt = excerpt,
+                            note = note,
+                            createdAtMs = System.currentTimeMillis(),
+                        ),
+                    )
+                    showQuickHighlightDialog = false
+                    snackbarHostState.showSnackbar("Highlight saved to notes")
+                }
+            },
+            onDismiss = { showQuickHighlightDialog = false },
+        )
+    }
+
+    if (showJumpToPageDialog && totalPagesOrSlides > 0) {
+        JumpToPageDialog(
+            currentPageOneBased = currentPageIndex + 1,
+            totalPages = totalPagesOrSlides,
+            label = pagerLabel,
+            onJump = { targetIdx ->
+                showJumpToPageDialog = false
+                currentPageIndex = targetIdx
+                if (loadState is DocumentLoadState.PdfReady) {
+                    scope.launch { pdfListState.animateScrollToItem(targetIdx) }
+                }
+            },
+            onDismiss = { showJumpToPageDialog = false },
         )
     }
 }

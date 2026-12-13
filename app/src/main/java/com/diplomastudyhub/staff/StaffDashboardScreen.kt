@@ -382,6 +382,7 @@ fun StaffDashboardScreen(
                         windowInsets = WindowInsets.navigationBars,
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 3.dp,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         StaffNavCategory.entries.forEach { category ->
                             val selected = category == activeCategory
@@ -408,7 +409,15 @@ fun StaffDashboardScreen(
                                         )
                                     }
                                 },
-                                label = { Text(category.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                label = {
+                                    Text(
+                                        text = category.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                             )
                         }
                     }

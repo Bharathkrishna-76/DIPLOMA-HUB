@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,6 +79,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import com.diplomastudyhub.core.model.StudyMaterial
@@ -279,7 +281,7 @@ fun StudentShell(
         val density = LocalDensity.current
         val fontScale = density.fontScale
         val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-        val showBottomLabels = maxWidth >= 340.dp && fontScale <= 1.25f
+        val showBottomLabels = maxWidth >= 320.dp && fontScale <= 1.25f
         val alwaysShowRailLabels = maxHeight >= 480.dp && fontScale <= 1.25f
 
         Scaffold(
@@ -627,33 +629,38 @@ private fun FloatingPillNavBar(
     onSelectTab: (StudentTab) -> Unit,
 ) {
     val gradients = LocalDesignGradients.current
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
+        val isCompactWidth = maxWidth < 360.dp
+        val activePillHorizontalPadding = if (isCompactWidth) 10.dp else 14.dp
+        val labelFontSize = if (isCompactWidth) 10.sp else 11.sp
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 560.dp)
                 .shadow(
-                    elevation = 12.dp,
-                    shape = RoundedCornerShape(26.dp),
+                    elevation = 10.dp,
+                    shape = RoundedCornerShape(24.dp),
                     ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
                     spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
                 )
-                .clip(RoundedCornerShape(26.dp))
+                .clip(RoundedCornerShape(24.dp))
                 .background(gradients.glassSurface)
-                .border(1.dp, gradients.cardBorder, RoundedCornerShape(26.dp))
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .border(1.dp, gradients.cardBorder, RoundedCornerShape(24.dp))
+                .padding(horizontal = 4.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StudentTab.entries.forEach { tab ->
                 val selected = activeTab == tab
                 val scale by animateFloatAsState(
-                    targetValue = if (selected) 1.04f else 1f,
+                    targetValue = if (selected) 1.02f else 1f,
                     animationSpec = spring(stiffness = Spring.StiffnessMedium),
                     label = "nav_scale_${tab.name}",
                 )
@@ -668,13 +675,13 @@ private fun FloatingPillNavBar(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .scale(scale)
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = ripple(color = MaterialTheme.colorScheme.primary),
                             onClick = { onSelectTab(tab) },
                         )
-                        .padding(vertical = 4.dp)
+                        .padding(horizontal = 2.dp, vertical = 4.dp)
                         .testTag("student_nav_${tab.name.lowercase()}"),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
@@ -686,7 +693,7 @@ private fun FloatingPillNavBar(
                                 if (selected) Modifier.background(gradients.primaryButton)
                                 else Modifier
                             )
-                            .padding(horizontal = 14.dp, vertical = 5.dp),
+                            .padding(horizontal = activePillHorizontalPadding, vertical = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         val iconTint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
@@ -716,6 +723,7 @@ private fun FloatingPillNavBar(
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall,
+                            fontSize = labelFontSize,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = labelColor,
                             maxLines = 1,

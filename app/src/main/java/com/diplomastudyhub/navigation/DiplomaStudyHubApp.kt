@@ -89,12 +89,40 @@ fun DiplomaStudyHubApp(container: AppContainer) {
         .collectAsStateWithLifecycle(initialValue = ThemePreference.SYSTEM)
     val accentPalette by container.preferencesDataStore.accentPaletteFlow
         .collectAsStateWithLifecycle(initialValue = AccentPalette.AURORA)
+    val cachedWelcomeInfo by remember(currentUser?.uid) {
+        container.preferencesDataStore.cachedWelcomeInfoFlow(currentUser?.uid)
+    }.collectAsStateWithLifecycle(initialValue = "" to "")
+    val splashWelcomeName = remember(currentUser?.uid, currentUser?.displayName, currentUser?.email, cachedWelcomeInfo) {
+        val user = currentUser ?: return@remember null
+        cachedWelcomeInfo.first.trim()
+            .ifBlank { user.displayName?.trim().orEmpty() }
+            .ifBlank {
+                user.email?.substringBefore('@')
+                    ?.replace('.', ' ')
+                    ?.replace('_', ' ')
+                    ?.split(' ')
+                    ?.filter { it.isNotBlank() }
+                    ?.joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+                    .orEmpty()
+            }
+            .takeIf { it.isNotBlank() }
+    }
+    val splashRoleBadge = remember(currentUser?.uid, currentUser?.email, cachedWelcomeInfo) {
+        val user = currentUser ?: return@remember null
+        cachedWelcomeInfo.second.trim().ifBlank {
+            if (user.email?.trim()?.equals(RoleGuard.BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true) == true) {
+                "Super Admin"
+            } else {
+                ""
+            }
+        }.takeIf { it.isNotBlank() }
+    }
     val scope = rememberCoroutineScope()
     var showSplash by rememberSaveable { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
         if (showSplash) {
-            delay(950)
+            delay(if (currentUser != null) 1450L else 950L)
             showSplash = false
         }
     }
@@ -144,7 +172,10 @@ fun DiplomaStudyHubApp(container: AppContainer) {
             label = "app_splash_transition",
         ) { splashActive ->
             if (splashActive) {
-                BrandedSplashScreen()
+                BrandedSplashScreen(
+                    welcomeName = splashWelcomeName,
+                    roleBadge = splashRoleBadge,
+                )
             } else {
                 val user = currentUser
                 if (user == null) {
@@ -242,7 +273,25 @@ private fun AuthenticatedWorkspace(
         container.dynamicBackendBaseUrl = appConfig.backendBaseUrl.trim()
     }
 
+    LaunchedEffect(userProfile?.uid, userProfile?.displayName, userProfile?.role) {
+        val loaded = userProfile ?: return@LaunchedEffect
+        val resolvedName = loaded.displayName.trim()
+            .ifBlank { firebaseUser.displayName?.trim().orEmpty() }
+            .ifBlank { loaded.email.substringBefore('@') }
+        val resolvedRoleLabel = when (loaded.parsedRole) {
+            UserRole.SUPER_ADMIN -> "Super Admin"
+            UserRole.STAFF -> "Staff"
+            UserRole.STUDENT -> "Student"
+        }
+        container.preferencesDataStore.saveLastSignedInUser(
+            uid = loaded.uid,
+            displayName = resolvedName,
+            roleLabel = resolvedRoleLabel,
+        )
+    }
+
     val handleSignOut: () -> Unit = {
+        scope.launch { container.preferencesDataStore.clearLastSignedInUser() }
         signOutUser(credentialManager = credentialManager, scope = scope)
     }
 
@@ -297,6 +346,9 @@ private fun AuthenticatedWorkspace(
 
     val profile: UserProfile? = userProfile
     if (!profileReady || profile == null) {
+        val loadingGreeting = firebaseUser.displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?.let { "Welcome, $it..." }
+            ?: "Loading account..."
         Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
             Box(
                 modifier = Modifier
@@ -305,7 +357,7 @@ private fun AuthenticatedWorkspace(
                     .padding(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                BrandedLoadingView(label = "Loading account...")
+                BrandedLoadingView(label = loadingGreeting)
             }
         }
         return

@@ -128,11 +128,15 @@ fun BrandedDotLoader(
 
 @Composable
 fun BrandedSplashScreen(
+    welcomeName: String? = null,
+    roleBadge: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val gradients = LocalDesignGradients.current
     val logoScale = remember { Animatable(0.82f) }
     val contentAlpha = remember { Animatable(0f) }
+    val cleanWelcomeName = welcomeName?.trim().orEmpty()
+    val cleanRoleBadge = roleBadge?.trim().orEmpty()
 
     LaunchedEffect(Unit) {
         launch {
@@ -212,7 +216,58 @@ fun BrandedSplashScreen(
                 color = CyanScale.S200.copy(alpha = 0.85f),
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(22.dp))
+            if (cleanWelcomeName.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.White.copy(alpha = 0.12f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = CyanScale.S200.copy(alpha = 0.35f),
+                    ),
+                    modifier = Modifier.testTag("splash_welcome_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "Welcome,",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CyanScale.S200,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = cleanWelcomeName,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("splash_welcome_name"),
+                        )
+                        if (cleanRoleBadge.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = AmberScale.S400.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, AmberScale.S400.copy(alpha = 0.45f)),
+                                modifier = Modifier.padding(top = 4.dp),
+                            ) {
+                                Text(
+                                    text = cleanRoleBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(22.dp))
+            } else {
+                Spacer(Modifier.height(6.dp))
+            }
             BrandedDotLoader()
         }
     }

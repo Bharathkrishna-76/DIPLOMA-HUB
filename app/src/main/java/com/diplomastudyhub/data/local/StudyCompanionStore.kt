@@ -72,6 +72,35 @@ data class DocumentNoteEntry(
     val updatedAtMs: Long = 0L,
 )
 
+enum class HighlightColor(val label: String, val argbHex: Long, val dotArgbHex: Long) {
+    YELLOW("Yellow", 0x6BFFEB3B, 0xFFFACC15),
+    GREEN("Green", 0x624ADE80, 0xFF22C55E),
+    PINK("Pink", 0x62FB7185, 0xFFF43F5E),
+    BLUE("Blue", 0x6238BDF8, 0xFF0EA5E9);
+
+    companion object {
+        fun fromRaw(raw: String?): HighlightColor =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: YELLOW
+    }
+}
+
+data class DocumentHighlightEntry(
+    val id: String,
+    val materialId: String,
+    val pageIndex: Int = 0,
+    val leftFraction: Float = 0.08f,
+    val topFraction: Float = 0.1f,
+    val rightFraction: Float = 0.92f,
+    val bottomFraction: Float = 0.16f,
+    val colorName: String = HighlightColor.YELLOW.name,
+    val note: String = "",
+    val excerpt: String = "",
+    val createdAtMs: Long = 0L,
+) {
+    val parsedColor: HighlightColor
+        get() = HighlightColor.fromRaw(colorName)
+}
+
 data class StudyInsights(
     val currentStreakDays: Int = 0,
     val lastStudyDateIso: String = "",
@@ -107,6 +136,9 @@ class StudyCompanionStore(private val context: Context) {
 
     private fun documentNotesKey(userId: String) =
         stringPreferencesKey("document_notes_v2_${safeUserScope(userId)}")
+
+    private fun documentHighlightsKey(userId: String) =
+        stringPreferencesKey("document_highlights_v2_${safeUserScope(userId)}")
 
     private fun studyInsightsKey(userId: String) =
         stringPreferencesKey("study_insights_v2_${safeUserScope(userId)}")
@@ -153,6 +185,16 @@ class StudyCompanionStore(private val context: Context) {
         val key = documentNotesKey(userId)
         return context.studyCompanionDataStore.data.map { prefs ->
             parseDocumentNotes(prefs[key]).sortedByDescending { it.updatedAtMs }
+        }
+    }
+
+    fun documentHighlightsFlow(userId: String, materialId: String): Flow<List<DocumentHighlightEntry>> {
+        if (userId.isBlank() || materialId.isBlank()) return flowOf(emptyList())
+        val key = documentHighlightsKey(userId)
+        return context.studyCompanionDataStore.data.map { prefs ->
+            parseDocumentHighlights(prefs[key])
+                .filter { it.materialId == materialId }
+                .sortedWith(compareBy<DocumentHighlightEntry> { it.pageIndex }.thenBy { it.topFraction }.thenBy { it.createdAtMs })
         }
     }
 
@@ -345,6 +387,74 @@ class StudyCompanionStore(private val context: Context) {
         }
     }
 
+    suspend fun addDocumentHighlight(
+        userId: String,
+        entry: DocumentHighlightEntry,
+    ) {
+        if (userId.isBlank() || entry.materialId.isBlank()) return
+        val sanitized = entry.copy(
+            id = entry.id.ifBlank { "hl_${System.currentTimeMillis()}_${(100..999).random()}" },
+            pageIndex = entry.pageIndex.coerceAtLeast(0),
+            leftFraction = entry.leftFraction.coerceIn(0f, 1f),
+            topFraction = entry.topFraction.coerceIn(0f, 1f),
+            rightFraction = entry.rightFraction.coerceIn(0f, 1f),
+            bottomFraction = entry.bottomFraction.coerceIn(0f, 1f),
+            colorName = HighlightColor.fromRaw(entry.colorName).name,
+            note = entry.note.trim().take(1000),
+            excerpt = entry.excerpt.trim().take(500),
+            createdAtMs = if (entry.createdAtMs > 0L) entry.createdAtMs else System.currentTimeMillis(),
+        )
+        val key = documentHighlightsKey(userId)
+        context.studyCompanionDataStore.edit { prefs ->
+            val current = parseDocumentHighlights(prefs[key])
+                .filterNot { it.id == sanitized.id }
+                .toMutableList()
+            current.add(0, sanitized)
+            prefs[key] = serializeDocumentHighlights(current.take(400))
+        }
+    }
+
+    suspend fun updateDocumentHighlightNote(
+        userId: String,
+        highlightId: String,
+        note: String,
+        colorName: String? = null,
+    ) {
+        if (userId.isBlank() || highlightId.isBlank()) return
+        val key = documentHighlightsKey(userId)
+        context.studyCompanionDataStore.edit { prefs ->
+            val updated = parseDocumentHighlights(prefs[key]).map { item ->
+                if (item.id == highlightId) {
+                    item.copy(
+                        note = note.trim().take(1000),
+                        colorName = colorName?.let { HighlightColor.fromRaw(it).name } ?: item.colorName,
+                    )
+                } else {
+                    item
+                }
+            }
+            prefs[key] = serializeDocumentHighlights(updated)
+        }
+    }
+
+    suspend fun deleteDocumentHighlight(userId: String, highlightId: String) {
+        if (userId.isBlank() || highlightId.isBlank()) return
+        val key = documentHighlightsKey(userId)
+        context.studyCompanionDataStore.edit { prefs ->
+            val updated = parseDocumentHighlights(prefs[key]).filterNot { it.id == highlightId }
+            prefs[key] = serializeDocumentHighlights(updated)
+        }
+    }
+
+    suspend fun clearMaterialHighlights(userId: String, materialId: String) {
+        if (userId.isBlank() || materialId.isBlank()) return
+        val key = documentHighlightsKey(userId)
+        context.studyCompanionDataStore.edit { prefs ->
+            val updated = parseDocumentHighlights(prefs[key]).filterNot { it.materialId == materialId }
+            prefs[key] = serializeDocumentHighlights(updated)
+        }
+    }
+
     suspend fun recordDocumentOpened(userId: String) {
         if (userId.isBlank()) return
         val today = todayIso()
@@ -511,6 +621,54 @@ class StudyCompanionStore(private val context: Context) {
                     put("pageLabel", e.pageLabel)
                     put("noteText", e.noteText)
                     put("updatedAtMs", e.updatedAtMs)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun parseDocumentHighlights(raw: String?): List<DocumentHighlightEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = obj.optString("id")
+                val materialId = obj.optString("materialId")
+                if (id.isBlank() || materialId.isBlank()) return@mapNotNull null
+                DocumentHighlightEntry(
+                    id = id,
+                    materialId = materialId,
+                    pageIndex = obj.optInt("pageIndex", 0).coerceAtLeast(0),
+                    leftFraction = obj.optDouble("leftFraction", 0.08).toFloat().coerceIn(0f, 1f),
+                    topFraction = obj.optDouble("topFraction", 0.1).toFloat().coerceIn(0f, 1f),
+                    rightFraction = obj.optDouble("rightFraction", 0.92).toFloat().coerceIn(0f, 1f),
+                    bottomFraction = obj.optDouble("bottomFraction", 0.16).toFloat().coerceIn(0f, 1f),
+                    colorName = HighlightColor.fromRaw(obj.optString("colorName")).name,
+                    note = obj.optString("note"),
+                    excerpt = obj.optString("excerpt"),
+                    createdAtMs = obj.optLong("createdAtMs", 0L),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeDocumentHighlights(list: List<DocumentHighlightEntry>): String {
+        val arr = JSONArray()
+        list.forEach { e ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", e.id)
+                    put("materialId", e.materialId)
+                    put("pageIndex", e.pageIndex)
+                    put("leftFraction", e.leftFraction.toDouble())
+                    put("topFraction", e.topFraction.toDouble())
+                    put("rightFraction", e.rightFraction.toDouble())
+                    put("bottomFraction", e.bottomFraction.toDouble())
+                    put("colorName", e.colorName)
+                    put("note", e.note)
+                    put("excerpt", e.excerpt)
+                    put("createdAtMs", e.createdAtMs)
                 }
             )
         }

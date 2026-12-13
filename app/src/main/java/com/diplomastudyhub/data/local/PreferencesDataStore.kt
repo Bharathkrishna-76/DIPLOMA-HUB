@@ -17,6 +17,9 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 class PreferencesDataStore(private val context: Context) {
     private val themeKey = stringPreferencesKey("theme_preference")
     private val accentKey = stringPreferencesKey("accent_palette")
+    private val lastSignedInUidKey = stringPreferencesKey("last_signed_in_uid")
+    private val lastSignedInNameKey = stringPreferencesKey("last_signed_in_name")
+    private val lastSignedInRoleKey = stringPreferencesKey("last_signed_in_role")
 
     private fun readDocKeysKey(uid: String) =
         stringSetPreferencesKey("read_update_doc_keys_${uid.ifBlank { "default" }}")
@@ -30,6 +33,20 @@ class PreferencesDataStore(private val context: Context) {
 
     val accentPaletteFlow: Flow<AccentPalette> = context.dataStore.data.map { prefs ->
         AccentPalette.fromRaw(prefs[accentKey])
+    }
+
+    fun cachedWelcomeInfoFlow(uid: String?): Flow<Pair<String, String>> = context.dataStore.data.map { prefs ->
+        val cleanUid = uid?.trim().orEmpty()
+        if (cleanUid.isBlank()) {
+            "" to ""
+        } else {
+            val storedUid = prefs[lastSignedInUidKey].orEmpty()
+            if (storedUid == cleanUid) {
+                prefs[lastSignedInNameKey].orEmpty() to prefs[lastSignedInRoleKey].orEmpty()
+            } else {
+                "" to ""
+            }
+        }
     }
 
     fun readDocumentUpdateKeysFlow(uid: String): Flow<Set<String>> =
@@ -47,6 +64,25 @@ class PreferencesDataStore(private val context: Context) {
     suspend fun setAccentPalette(palette: AccentPalette) {
         context.dataStore.edit { prefs ->
             prefs[accentKey] = palette.name
+        }
+    }
+
+    suspend fun saveLastSignedInUser(uid: String, displayName: String, roleLabel: String) {
+        val cleanUid = uid.trim()
+        val cleanName = displayName.trim()
+        if (cleanUid.isBlank() || cleanName.isBlank()) return
+        context.dataStore.edit { prefs ->
+            prefs[lastSignedInUidKey] = cleanUid
+            prefs[lastSignedInNameKey] = cleanName.take(80)
+            prefs[lastSignedInRoleKey] = roleLabel.trim().take(40)
+        }
+    }
+
+    suspend fun clearLastSignedInUser() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(lastSignedInUidKey)
+            prefs.remove(lastSignedInNameKey)
+            prefs.remove(lastSignedInRoleKey)
         }
     }
 
